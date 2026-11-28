@@ -1,0 +1,9 @@
+{
+  "name": "software-factory",
+  "version": "0.2.0",
+  "description": "Policy-governed intent -> plan -> isolated agent run -> verification -> apply, with Docker-sandboxed Codex execution and evidence per run.",
+  "author": {
+    "name": "Panit Wechasil"
+  },
+  "keywords": ["factory", "policy", "verification", "codex", "docker"]
+}

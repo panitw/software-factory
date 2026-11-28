@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Software Factory launcher. Runs the bundled engine against the project found
+# from the current directory (or --project / $FACTORY_PROJECT).
+#
+# Python: $FACTORY_PYTHON if set, otherwise a private venv with the pinned
+# requirements, created once under ${FACTORY_HOME:-~/.cache/software-factory}.
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENGINE="$SKILL_DIR/engine"
+
+check_python() {
+  "$1" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
+}
+
+if [[ -n "${FACTORY_PYTHON:-}" ]]; then
+  PY="$FACTORY_PYTHON"
+  check_python "$PY" || { echo "Factory error: FACTORY_PYTHON must be Python 3.11+" >&2; exit 1; }
+else
+  REQ_HASH="$(shasum -a 256 "$ENGINE/requirements.txt" | cut -c1-12)"
+  VENV="${FACTORY_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/software-factory}/venv-$REQ_HASH"
+  if [[ ! -f "$VENV/.ready" ]]; then
+    BASE="${FACTORY_BOOTSTRAP_PYTHON:-python3}"
+    check_python "$BASE" || { echo "Factory error: Python 3.11+ is required (set FACTORY_BOOTSTRAP_PYTHON)" >&2; exit 1; }
+    echo "Software Factory: creating Python environment in $VENV" >&2
+    rm -rf "$VENV"
+    "$BASE" -m venv "$VENV"
+    "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check -r "$ENGINE/requirements.txt" >&2
+    touch "$VENV/.ready"
+  fi
+  PY="$VENV/bin/python"
+fi
+
+# -P: never put the current directory on sys.path, so a project folder named
+# "factory" cannot shadow the engine. PYTHONPATH is replaced, not extended.
+PYTHONPATH="$ENGINE" PYTHONDONTWRITEBYTECODE=1 exec "$PY" -P -m factory "$@"

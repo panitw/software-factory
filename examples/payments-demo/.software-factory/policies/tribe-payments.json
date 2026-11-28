@@ -1,0 +1,8 @@
+{
+  "policy_id": "payments-demo",
+  "version": "0.2.0",
+  "required_checks": [
+    "intent_test_coverage"
+  ],
+  "max_file_bytes": 50000
+}

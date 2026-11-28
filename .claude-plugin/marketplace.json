@@ -1,0 +1,14 @@
+{
+  "name": "software-factory",
+  "owner": {
+    "name": "Panit Wechasil"
+  },
+  "description": "Software Factory: governed, sandboxed agent execution with verification evidence.",
+  "plugins": [
+    {
+      "name": "software-factory",
+      "source": "./",
+      "description": "Software Factory v0.2: governed, sandboxed agent execution with verification evidence."
+    }
+  ]
+}

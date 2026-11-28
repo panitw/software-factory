@@ -1,0 +1,15 @@
+{
+  "issue_key": "JIRA-DEMO-1",
+  "tribe": "payments",
+  "summary": "Add a payment reference validation function",
+  "intent": "Add validate_payment_reference(value) to sample-app/app.py. Accept 6-12 uppercase ASCII letters or digits only; reject other inputs.",
+  "acceptance_criteria": [
+    "ABC123 is valid",
+    "A12345 is valid",
+    "abc123 is invalid",
+    "ABC-123 is invalid",
+    "Empty string is invalid",
+    "13 characters are invalid"
+  ],
+  "risk": "demo-only"
+}

@@ -1,0 +1,42 @@
+{
+  "policy_id": "enterprise-base",
+  "version": "0.2.0",
+  "tech_stack": "python-stdlib",
+  "workspace": "sample-app",
+  "required_checks": [
+    "unit_tests",
+    "no_secrets",
+    "repository_structure",
+    "scope"
+  ],
+  "required_paths": [
+    "sample-app/app.py",
+    "sample-app/tests/test_app.py"
+  ],
+  "max_file_bytes": 100000,
+  "forbidden_patterns": [
+    "-----BEGIN PRIVATE KEY-----",
+    "AKIA[0-9A-Z]{16}"
+  ],
+  "allowed_paths": [
+    "sample-app/app.py",
+    "sample-app/tests/**"
+  ],
+  "allowed_adapters": [
+    "codex",
+    "manual",
+    "fixture"
+  ],
+  "require_tests": true,
+  "allow_dependency_changes": false,
+  "execution_timeout_seconds": 300,
+  "verification_timeout_seconds": 30,
+  "verification_image": "software-factory-runtime:0.2",
+  "agent_image": "software-factory-codex:0.2",
+  "network": "deny-except-model-proxy",
+  "model_hosts": [
+    "chatgpt.com",
+    "api.openai.com",
+    "auth.openai.com"
+  ]
+}
