@@ -19,7 +19,8 @@ LIST_RULES = ("required_checks", "required_gate_kinds", "dependency_manifests", 
 NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 
 SECTIONS: dict[str, dict[str, type]] = {
-    "workspace": {"name": str, "repo_root": str, "git_host": str, "git_org": str, "branch_pattern": str},
+    "workspace": {"name": str, "repo_root": str, "git_host": str, "git_org": str, "base_branch": str,
+                  "branch_pattern": str},
     "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
@@ -42,7 +43,8 @@ CHOICES = {
     ("publish", "diagrams"): {"mermaid-macro", "image"},
 }
 DEFAULTS: dict[str, dict[str, Any]] = {
-    "workspace": {"repo_root": "..", "git_host": "none", "git_org": "", "branch_pattern": "feature/{key}-{slug}"},
+    "workspace": {"repo_root": "..", "git_host": "none", "git_org": "", "base_branch": "",
+                  "branch_pattern": "feature/{key}-{slug}"},
     "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": ""},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},

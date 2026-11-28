@@ -32,22 +32,40 @@ def cmd_workspace(a: argparse.Namespace) -> Any:
             root = cfgmod.find_workspace(Path.cwd())  # inside an existing workspace: complete that one
         except cfgmod.ConfigError:
             root = Path.cwd()
-        created = workspace.init(root)
-        return {"message": "created: " + ", ".join(created) if created else "already initialised; nothing changed",
-                "created": created}
+        created, editor = workspace.init(root)
+        lines = ["created: " + ", ".join(created) if created else "already initialised; nothing created"]
+        if editor["added"] and not editor["created"]:
+            lines.append(f"{editor['file']}: added {', '.join(editor['added'])}")
+        if editor["problem"]:
+            lines.append(editor["problem"])
+        return {"message": "\n".join(lines), "created": created, "editor_file": editor}
     cfg = _cfg()
     if a.action == "sync":
         cloned = workspace.sync(cfg)
         return {"message": f"cloned {cloned}" if cloned else "every repo in repos.txt is present", "cloned": cloned}
+    if a.action == "checkout":
+        result = workspace.checkout(cfg, _split(a.repos))
+        lines = [f"switched {s}" for s in result["switched"]] + [f"left {k}: {v}" for k, v in result["skipped"].items()]
+        return {"message": "\n".join(lines) or "every repo is on its Base Branch", **result}
     if not a.name:
         raise FactoryError("add-app needs an App name")
     if a.list:
         prefix = a.prefix or next((x["prefix"] for x in cfg.apps if x["name"] == a.name), a.name.lower() + "-")
         found = workspace.discover(cfg, prefix)
-        lines = [f"  {r['name']} ({r['branch']})" for r in found] or ["  (none)"]
+        base = cfg.get("workspace", "base_branch")
+        lines = [f"  {r['name']} ({r['branch']}" + ("" if r["on_base"] else f"; no {base} branch") + ")"
+                 for r in found] or ["  (none)"]
         return {"message": f"repos with prefix '{prefix}':\n" + "\n".join(lines), "candidates": found}
     result = workspace.add_app(cfg, a.name, a.prefix, _split(a.repos), _split(a.write) or [], a.page_id or "")
-    result["message"] = f"added App {a.name}: {', '.join(result['repos'])}\nnext: {result['next']}"
+    msg = [f"added App {a.name}: {', '.join(result['repos'])}"]
+    if result["not_on_base_branch"]:
+        msg.append(f"no {result['base_branch']} branch, so repos.txt uses: "
+                   + ", ".join(f"{k} {v}" for k, v in result["not_on_base_branch"].items()))
+    if result["editor_file"]["added"]:
+        msg.append(f"{result['editor_file']['file']}: added {', '.join(result['editor_file']['added'])}")
+    if result["editor_file"]["problem"]:
+        msg.append(result["editor_file"]["problem"])
+    result["message"] = "\n".join(msg + [f"next: {result['next']}"])
     return result
 
 
@@ -205,8 +223,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print JSON")
     sub = p.add_subparsers(dest="command", required=True)
 
-    w = sub.add_parser("workspace", help="init, add-app, sync")
-    w.add_argument("action", choices=["init", "add-app", "sync"])
+    w = sub.add_parser("workspace", help="init, add-app, sync, checkout")
+    w.add_argument("action", choices=["init", "add-app", "sync", "checkout"])
     w.add_argument("name", nargs="?")
     w.add_argument("--list", action="store_true")
     w.add_argument("--prefix")

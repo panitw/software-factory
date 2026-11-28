@@ -414,6 +414,122 @@ class PreflightTests(TempCase):
         self.assertIn("already exists", w.run("workspace", "add-app", "PAY", "--page-id", "1", ok=False)["error"])
 
 
+def add_origin(tmp: Path, repo: Path) -> Path:
+    """Give `repo` a bare origin and push main; returns a second clone that can push new commits."""
+    bare = tmp / f"{repo.name}.git"
+    subprocess.run(["git", "clone", "--quiet", "--bare", str(repo), str(bare)], check=True, capture_output=True)
+    git(repo, "remote", "add", "origin", str(bare))
+    git(repo, "fetch", "--quiet", "origin")
+    git(repo, "branch", "--quiet", "--set-upstream-to", "origin/main", "main")
+    other = tmp / f"{repo.name}-other"
+    subprocess.run(["git", "clone", "--quiet", str(bare), str(other)], check=True, capture_output=True)
+    git(other, "config", "user.email", "other@example.com")
+    git(other, "config", "user.name", "Other Dev")
+    return other
+
+
+class BaseBranchTests(TempCase):
+    def editor(self, w: Workspace) -> dict:
+        return json.loads((w.ws / "pay-workspace.code-workspace").read_text())
+
+    def test_init_writes_and_extends_the_editor_workspace(self):
+        w = Workspace(self.tmp)  # init ran before repos.txt was filled
+        self.assertEqual([f["path"] for f in self.editor(w)["folders"]], ["."])
+        data = {"folders": [{"path": "."}, {"path": "../notes"}], "settings": {"editor.tabSize": 2}}
+        (w.ws / "pay-workspace.code-workspace").write_text(json.dumps(data))
+        result = w.run("workspace", "init")
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["editor_file"]["added"], ["../pay-api", "../pay-deploy"])
+        after = self.editor(w)
+        self.assertEqual([f["path"] for f in after["folders"]], [".", "../notes", "../pay-api", "../pay-deploy"])
+        self.assertEqual(after["settings"], {"editor.tabSize": 2})
+        self.assertEqual(by_id(w.run("preflight"))["editor-workspace"]["status"], "ok")
+        commented = '{\n  // my folders\n  "folders": [{"path": "."}]\n}\n'
+        (w.ws / "pay-workspace.code-workspace").write_text(commented)
+        result = w.run("workspace", "init")
+        self.assertIn("isn't plain JSON", result["editor_file"]["problem"])
+        self.assertEqual((w.ws / "pay-workspace.code-workspace").read_text(), commented)
+        self.assertEqual(by_id(w.run("preflight"))["editor-workspace"]["status"], "warn")
+
+    def test_add_app_uses_the_base_branch_where_it_exists(self):
+        w = Workspace(self.tmp, knowledge="")
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('name = "pay"', 'name = "pay"\nbase_branch = "develop"', 1))
+        make_repo(self.tmp / "web-ui", {"a": "a"})
+        git(self.tmp / "web-ui", "branch", "develop")
+        make_repo(self.tmp / "web-portal", {"a": "a"})
+        listed = w.run("workspace", "add-app", "WEB", "--list")
+        self.assertIn("web-portal (main; no develop branch)", listed["message"])
+        result = w.run("workspace", "add-app", "WEB", "--write", "web-ui")
+        manifest = (w.ws / "repos.txt").read_text()
+        self.assertIn("web-ui develop", manifest)
+        self.assertIn("web-portal main", manifest)
+        self.assertEqual(result["not_on_base_branch"], {"web-portal": "main"})
+        self.assertIn("../web-ui", [f["path"] for f in self.editor(w)["folders"]])
+
+    def test_checkout_switches_only_clean_repos_off_their_base_branch(self):
+        w = Workspace(self.tmp)
+        deploy = self.tmp / "pay-deploy"
+        git(deploy, "switch", "--quiet", "-c", "experiment")
+        warn = by_id(w.run("preflight"))["checkout:pay-deploy"]
+        self.assertEqual(warn["status"], "warn")
+        self.assertIn("on experiment, work starts from main", warn["detail"])
+        (deploy / "k8s" / "app.yaml").write_text("replicas: 2\n")
+        result = w.run("workspace", "checkout")
+        self.assertIn("uncommitted", result["skipped"]["pay-deploy"])
+        git(deploy, "checkout", "--quiet", "--", ".")
+        result = w.run("workspace", "checkout")
+        self.assertEqual(result["switched"], ["pay-deploy: experiment → main"])
+        self.assertEqual(git(deploy, "branch", "--show-current").strip(), "main")
+        self.assertNotIn("checkout:pay-deploy", by_id(w.run("preflight")))
+        self.assertIn("not in repos.txt", w.run("workspace", "checkout", "--repos", "nope", ok=False)["error"])
+
+    def test_checkout_leaves_a_repo_on_its_intent_branch(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        self.assertNotIn("checkout:pay-api", by_id(w.run("preflight")))
+        result = w.run("workspace", "checkout")
+        self.assertIn("Intent branch feature/PAY-1-retry-payment", result["skipped"]["pay-api"])
+
+    def test_checkout_creates_the_base_branch_from_origin(self):
+        w = Workspace(self.tmp)
+        api = self.tmp / "pay-api"
+        other = add_origin(self.tmp, api)
+        git(other, "switch", "--quiet", "-c", "develop")
+        git(other, "push", "--quiet", "origin", "develop")
+        git(api, "fetch", "--quiet", "origin")
+        (w.ws / "repos.txt").write_text("pay-api develop\npay-deploy main\n")
+        self.assertEqual(w.run("workspace", "checkout")["switched"], ["pay-api: main → develop"])
+        self.assertEqual(git(api, "rev-parse", "--abbrev-ref", "develop@{upstream}").strip(), "origin/develop")
+
+    def test_branch_create_starts_from_the_latest_origin_base(self):
+        w = Workspace(self.tmp)
+        api = self.tmp / "pay-api"
+        other = add_origin(self.tmp, api)
+        (other / "NEW.md").write_text("pushed by someone else\n")
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "newer work")
+        git(other, "push", "--quiet", "origin", "main")
+        newest = git(other, "rev-parse", "HEAD").strip()
+        w.to_verified()
+        w.to_approved()
+        state = w.run("branch", "create", "PAY-1")
+        self.assertEqual(state["repos"]["pay-api"]["base_sha"], newest)
+        self.assertTrue((api / "NEW.md").exists())
+
+    def test_branch_create_refuses_unpushed_base_commits(self):
+        w = Workspace(self.tmp)
+        api = self.tmp / "pay-api"
+        add_origin(self.tmp, api)
+        (api / "LOCAL.md").write_text("not pushed\n")
+        git(api, "add", "-A")
+        git(api, "commit", "--quiet", "-m", "local only")
+        w.to_verified()
+        w.to_approved()
+        error = w.run("branch", "create", "PAY-1", ok=False)["error"]
+        self.assertIn("1 commit(s) that aren't on origin/main", error)
+
+
 class LifecycleTests(TempCase):
     def test_happy_path_to_building(self):
         w = Workspace(self.tmp)

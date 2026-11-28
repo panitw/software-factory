@@ -6,6 +6,7 @@ name = "{{name}}"
 repo_root = ".."                         # App repos are cloned beside the workspace
 git_host = "none"                        # github | none
 # git_org = "your-org"                   # required for github
+# base_branch = "develop"                # Base Branch for new repos; else each repo's default branch
 branch_pattern = "feature/{key}-{slug}"
 
 [sources]

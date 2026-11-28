@@ -44,10 +44,11 @@ def create_branches(trail: Trail) -> dict[str, Any]:
         if existing:
             prepared[name] = existing
             continue
+        latest = base_commit(repo, base_branch)
         if gitutil.branch_exists(repo, branch):
-            base_sha = gitutil.git(repo, "merge-base", branch, gitutil.resolve_commit(repo, base_branch)).strip()
+            base_sha = gitutil.git(repo, "merge-base", branch, latest).strip()
         else:
-            base_sha = gitutil.resolve_commit(repo, base_branch)
+            base_sha = latest
         prepared[name] = {"branch": branch, "base_branch": base_branch, "base_sha": base_sha}
     for name, info in prepared.items():
         repo = cfg.repo_path(name)
@@ -178,6 +179,24 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         trail.advance("escalated", "ai", f"{state['repair_rounds']} failed Repair Rounds", internal=True)
     record["state"] = trail.load()["state"]
     return record
+
+
+def base_commit(repo: Path, base_branch: str) -> str:
+    """The latest Base Branch commit: fetched from origin when the repo has one, else the local branch."""
+    if not gitutil.has_origin(repo):
+        return gitutil.resolve_commit(repo, base_branch)
+    proc = subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", base_branch],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise FactoryError(f"cannot fetch {base_branch} from origin in {repo.name}: {proc.stderr.strip()[:300]}; "
+                           "check your network and access, then retry")
+    remote = f"refs/remotes/origin/{base_branch}"
+    if gitutil.branch_exists(repo, base_branch):
+        ahead = int(gitutil.git(repo, "rev-list", "--count", f"{remote}..refs/heads/{base_branch}").strip() or 0)
+        if ahead:
+            raise FactoryError(f"{repo.name}: local {base_branch} has {ahead} commit(s) that aren't on origin/{base_branch}; "
+                               f"push them, or reset {base_branch} to origin/{base_branch}, then retry")
+    return gitutil.git(repo, "rev-parse", f"{remote}^{{commit}}").strip()
 
 
 def _run_command(cwd: Path, argv: list[str], timeout: int) -> dict[str, Any]:

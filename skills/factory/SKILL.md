@@ -77,12 +77,14 @@ Everyone runs `/factory init` once, on their own machine, and may run it again a
    - **`workspace-git` fails:** ask "This folder isn't a git repo. Is it the new Factory Workspace? I can run `git init` here." Run `git init` only on a yes. Otherwise ask the DEV to clone the team's workspace, or `cd` into it, and stop.
 2. **Set up what's missing.** Run `factoryctl workspace init`. It adds only missing files, and names what it created.
    - **It created `factory.toml`:** this is the workspace's first run. Do the first-run setup below.
+   - **Either way,** it creates or extends `<folder>.code-workspace`, which lists the workspace and each repo in `repos.txt`. The repos are cloned beside the workspace, so tell the DEV to open this file in an editor that reads it, such as VS Code, to see them all.
    - **Otherwise:** run `factoryctl workspace sync`, which clones every repo in `repos.txt` that isn't cloned yet. Don't change `factory.toml`. If a clone fails, note the error and carry on: step 3 reports the repo with its fix.
 3. **Check again.** Run `factoryctl preflight --json`, with `--deep` if the DEV wrote `init --deep`. Then run its `agent_checks` (below).
+   - **A `checkout:<repo>` warning that offers a switch** means a clean clone sits on another branch than its Base Branch, the `repos.txt` branch. List them and ask: "Switch `<repo>` from `<current>` to `<base>`?" On a yes, run `factoryctl workspace checkout --repos <r1,r2>`. Repos with uncommitted changes, or on an Intent branch, are never switched.
 4. **Report** (below).
 
 **First-run setup.** Go through `factory.toml` with the DEV one group at a time. Ask for each value, and write only what they confirm. Where the Atlassian MCP can list the options, show them and let the DEV choose. If it isn't connected yet, ask the DEV to type the value; step 3 then reports the sign-in.
-- **`[workspace]`:** `name`, `git_host` and `git_org`.
+- **`[workspace]`:** `name`, `git_host`, `git_org` and `base_branch`: the Base Branch that work starts from and PRs merge into, such as `develop`. `add-app` puts it in `repos.txt` for every repo that has that branch; leave it out to use each repo's default branch.
 - **`[sources]`:** `tracker`. When Jira or Confluence is used (tracker `jira`, `existing_apps = "confluence"` or `publish.target = "confluence"`):
   - **`atlassian_site`:** list the sites with `getAccessibleAtlassianResources`, and write the host the DEV picks, such as `example.atlassian.net`.
   - **`jira_ac_field`** (tracker `jira`): show the Jira fields with "acceptance" in their name, plus "none: the acceptance criteria are in the description". Write the chosen display name, or leave the key out.
@@ -90,7 +92,7 @@ Everyone runs `/factory init` once, on their own machine, and may run it again a
 - **`[publish]`:** `target`, `diagrams` and `local_dir`.
 - **Apps:** ask which Apps this workspace works on, and do `add-app` (below) for each one.
 
-Then run `factoryctl config check` and fix what it reports with the DEV. Suggest committing `factory.toml`, `repos.txt` and `.gitignore`, so the rest of the team gets the same setup by running `/factory init`.
+Then run `factoryctl config check` and fix what it reports with the DEV. Suggest committing `factory.toml`, `repos.txt`, `.gitignore` and `<folder>.code-workspace`, so the rest of the team gets the same setup by running `/factory init`.
 
 **Agent checks.** The helper lists in `agent_checks` the checks only this agent can do, and only those the configuration needs. Run each one:
 
@@ -111,7 +113,7 @@ A missing tool or an error is ✗, with the check's `fix`. If `atlassian-signin`
 Machine     ✓ Python 3.12  ✓ git  ✓ git user: Dev Example <dev@example.com>
 Workspace   ✓ git repo  ✓ factory.toml  ✓ repos.txt  ✓ .gitignore
 GitHub      ✓ gh  ✓ signed in  ✓ can see example-org
-Repos       ✓ pay-api (write, main)  ✗ pay-api gates  ✓ pay-config (read, main)
+Repos       ✓ editor workspace  ✓ pay-api (write, develop)  ✗ pay-api gates  ✓ pay-config (read, develop)
 Knowledge   ✓ Tech Gov KB  ! no App page for PAY yet
 Atlassian   ✓ signed in as Dev Example  ✓ example.atlassian.net  ✓ PAY page "Payments"  – write access not checked
 ✗ pay-api gates: not found: golangci-lint. Install the tools the gate commands need, or fix them in factory.toml.
@@ -125,7 +127,7 @@ Atlassian   ✓ signed in as Dev Example  ✓ example.atlassian.net  ✓ PAY pag
 
 ### `add-app NAME`
 
-Run `factoryctl workspace add-app NAME --list` and show the candidate repos. Ask which to add and which may be written to; `read` is the default. When App pages are in Confluence, search Confluence for the App's name, show the pages found, and ask which is the App's page. Then run `factoryctl workspace add-app NAME --repos <r1,r2> --write <r1> [--page-id <id>]`. Ask the DEV for each write repo's test and lint commands, and add them to `factory.toml` as argv arrays, exactly as given. Never invent a command. Then run `factoryctl config check`.
+Run `factoryctl workspace add-app NAME --list` and show the candidate repos, each with the Base Branch it would get. Ask which to add and which may be written to; `read` is the default. A repo without the workspace's `base_branch` gets its default branch instead: name it, so the DEV can change its `repos.txt` line. When App pages are in Confluence, search Confluence for the App's name, show the pages found, and ask which is the App's page. Then run `factoryctl workspace add-app NAME --repos <r1,r2> --write <r1> [--page-id <id>]`. Ask the DEV for each write repo's test and lint commands, and add them to `factory.toml` as argv arrays, exactly as given. Never invent a command. Then run `factoryctl config check`.
 
 ## 6. Start or resume
 

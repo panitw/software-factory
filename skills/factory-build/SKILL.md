@@ -49,7 +49,7 @@ Fill `plan.json` `tasks` with small, ordered Development Tasks:
 {"id": "DT-1", "title": "Add retry policy to payment client", "repos": ["pay-api"], "status": "todo"}
 ```
 
-Each Development Task should be one reviewable commit, and tests belong with the code they test. Run `factoryctl plan check <ID>`, then `factoryctl branch create <ID>`. That switches each plan repo to the Intent branch and moves the Intent to `building`.
+Each Development Task should be one reviewable commit, and tests belong with the code they test. Run `factoryctl plan check <ID>`, then `factoryctl branch create <ID>`. That switches each plan repo to the Intent branch, started from the latest Base Branch (fetched from `origin` when the repo has one), and moves the Intent to `building`. If it refuses because the fetch failed or the local Base Branch has unpushed commits, show the DEV its message and stop. Never push, reset or discard their commits yourself.
 
 ### 3. Implement (state `building`)
 
