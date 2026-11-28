@@ -16,9 +16,9 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 | ส่วน | สถานะ |
 |---|---|
 | `factoryctl` helper (workspace, lifecycle, Quality Gate, PR, Publish) | ✅ มี unit tests |
-| `factory-intake`, `factory-scope`, `factory-build`, `factory-accept` | ✅ |
+| `factory-intake`, `factory-scope`, `factory-design`, `factory-build`, `factory-accept` | ✅ |
 | Demo แบบ offline | ✅ |
-| `factory-design`, entry skill `/factory` | ⏳ [#10–#11](https://github.com/panitw/software-factory/issues/1) |
+| entry skill `/factory` | ⏳ [#11](https://github.com/panitw/software-factory/issues/11) |
 
 ## โครงสร้าง
 
@@ -28,10 +28,11 @@ skills/
   factory/                    entry skill + helper
     scripts/factoryctl        launcher (Python 3.11+ standard library เท่านั้น)
     factoryctl/               helper: deterministic ไม่เรียก AI
-    templates/                factory.toml, intent.md, readiness.md, questions.md, breakdown.md, review.md, delivery.md
+    templates/                factory.toml, intent.md, readiness.md, questions.md, breakdown.md, impact.md, solution.md, tech-review.md, app-overview.md, review.md, delivery.md
     references/               gate-rules.default.toml, definition-of-ready.md
   factory-intake/SKILL.md
   factory-scope/SKILL.md
+  factory-design/SKILL.md
   factory-build/SKILL.md
   factory-accept/SKILL.md
 examples/demo/                demo แบบ offline (setup.sh)

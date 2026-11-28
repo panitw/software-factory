@@ -128,9 +128,15 @@ class Workspace:
         path.write_text(text)
 
     def plan(self, iid: str = "PAY-1", paths: tuple[str, ...] = ("src/**", "tests/**"), **extra) -> None:
-        plan = {"repos": [{"name": "pay-api", "paths": list(paths)}],
-                "tasks": [{"id": "DT-1", "title": "retry", "repos": ["pay-api"]}], **extra}
+        plan = {"repos": [{"name": "pay-api", "paths": list(paths)}], "tasks": [], **extra}
         self.write("plan.json", json.dumps(plan), iid)
+
+    def review(self, result: str, iid: str = "PAY-1", ok: bool = True) -> dict:
+        """Append a round to tech-review.md, then record it."""
+        path = self.trail(iid) / "tech-review.md"
+        text = path.read_text() if path.exists() else "# Technical Review\n"
+        path.write_text(text + f"\n## Round {text.count('## Round') + 1} · {result}\n")
+        return self.run("tech-review", iid, result, ok=ok)
 
     def to_verified(self, iid: str = "PAY-1") -> None:
         self.run("intent", "new", iid, "--kind", "story", "--title", "Retry payment", "--source", str(self.source))
@@ -159,7 +165,7 @@ class Workspace:
         self.write("solution.md", "solution", iid)
         self.plan(iid, **plan_extra)
         self.run("intent", "advance", iid, "solution-proposed")
-        self.run("tech-review", iid, "pass")
+        self.review("pass", iid)
         self.run("intent", "advance", iid, "solution-approved", "--by", "dev")
 
     def to_building(self, iid: str = "PAY-1", **plan_extra) -> None:  # plan_extra: paths=, dependency_changes=, ...
@@ -319,9 +325,88 @@ class LifecycleTests(TempCase):
         w.plan()
         w.run("intent", "advance", "PAY-1", "solution-proposed")
         w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev", ok=False)  # no review yet
-        w.run("tech-review", "PAY-1", "pass")
+        w.run("tech-review", "PAY-1", "pass", ok=False)  # no round written in tech-review.md
+        w.review("pass")
+        w.run("tech-review", "PAY-1", "pass", ok=False)  # the same round recorded twice
         w.run("intent", "advance", "PAY-1", "solution-approved", ok=False)  # confirm_solution needs dev
+        w.write("design/decisions.md", "changed after review")
+        self.assertIn("review it again", w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev", ok=False)["error"])
+        w.review("pass")
         w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+
+    def test_plan_with_overrides_needs_dev_even_without_confirm(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace("max_review_rounds = 2", "max_review_rounds = 2\nconfirm_solution = false"))
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "i")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.plan(dependency_changes=[{"repo": "pay-api", "file": "go.mod", "reason": "client lib"}])
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        self.assertIn("DEV must approve", w.run("intent", "advance", "PAY-1", "solution-approved", ok=False)["error"])
+        w.plan()  # no dependency change: the AI may approve when confirm_solution = false
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved")
+
+    def _proposed(self, w: Workspace, **plan_extra) -> None:
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "i")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.plan(**plan_extra)
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_review_rounds_count_fails_in_a_row(self):
+        w = Workspace(self.tmp)
+        self._proposed(w)
+        w.review("fail")
+        w.write("solution.md", "s2")
+        w.review("pass")
+        w.write("solution.md", "s3")  # the DEV asked for a change
+        self.assertEqual(w.review("fail")["state"], "solution-proposed")  # 1 fail in a row, cap is 2
+        self.assertEqual(w.review("question")["state"], "escalated")  # a question needs no revision first
+        self.assertEqual(len(w.run("status", "PAY-1")["reviews"]), 4)
+
+    def test_review_escalation_cannot_skip_approval(self):
+        w = Workspace(self.tmp)
+        self._proposed(w)
+        w.review("question")
+        self.assertIn("not from building", w.run("intent", "advance", "PAY-1", "building", "--by", "dev", ok=False)["error"])
+        w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "use option a")
+
+    def test_branch_create_refuses_a_plan_widened_after_approval(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.to_approved()
+        w.plan(paths=("**",))
+        self.assertIn("changed after the DEV approved", w.run("branch", "create", "PAY-1", ok=False)["error"])
+
+    def test_plan_check_matches_design_and_config(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('mode = "write"', 'mode = "write"\napi_spec = "api/openapi.yaml"', 1))
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "i")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.write("design/api/pay-api/spec.yaml", "openapi: 3.0.0\n")
+        w.write("design/api/pay-deploy/openapi.yaml", "openapi: 3.0.0\n")
+        w.plan(dependency_changes=[{"repo": "pay-api", "file": "src/app.py", "reason": "x"}],
+               read_overrides=[{"repo": "pay-deploy", "reason": "x", "approved_by_dev": True}],
+               tasks=[{"id": "DT-1", "title": "early"}])
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        for part in ("must be named openapi.yaml", "must include its api_spec", "design/api/pay-deploy/",
+                     "read_overrides names 'pay-deploy'", "not a dependency manifest", "'tasks' must be empty"):
+            self.assertIn(part, error)
+        (w.trail() / "design/api/pay-api/spec.yaml").rename(w.trail() / "design/api/pay-api/openapi.yaml")
+        (w.trail() / "design/api/pay-deploy/openapi.yaml").unlink()
+        w.plan(paths=("src/**", "tests/**", "api/openapi.yaml"))
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
 
     def test_review_cap_escalates(self):
         w = Workspace(self.tmp)
@@ -332,8 +417,10 @@ class LifecycleTests(TempCase):
         w.write("solution.md", "s")
         w.plan()
         w.run("intent", "advance", "PAY-1", "solution-proposed")
-        w.run("tech-review", "PAY-1", "fail")
-        self.assertEqual(w.run("tech-review", "PAY-1", "fail")["state"], "escalated")
+        w.review("fail")
+        w.review("pass", ok=False)  # nothing was revised after the fail
+        w.write("solution.md", "s, revised")
+        self.assertEqual(w.review("fail")["state"], "escalated")
         w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)  # needs dev
         state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev")
         self.assertEqual(state["review_rounds"], 0)
@@ -631,6 +718,9 @@ class UnitTests(unittest.TestCase):
         self.assertNotIn("v1", page)
         self.assertIn("- PAY-1 · v2", page)
         self.assertEqual(page.count("## Change log"), 1)
+        self.assertNotIn("App overview", page)  # sections are added only when they have items
+        page = update_page(page, {"app-overview": {"PAY": "**PAY** (draft)"}})
+        self.assertIn("## App overview (draft, generated from code)", page)
 
     def test_readiness_needs_a_table(self):
         self.assertTrue(readiness_problems("no table"))

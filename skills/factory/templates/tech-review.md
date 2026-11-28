@@ -1,0 +1,23 @@
+# Technical Review: {{ID}}
+
+## Round {{n}} · {{date}} · {{pass | fail | question}}
+
+{{Only when the DEV asked for a change since the last round:}} DEV change request ({{who}}, {{date}}): {{their words}}
+
+Reviewed: `solution.md`, `plan.json`, `design/` as of this round.
+
+| # | Check | Result | Note (cite the rule or AC) |
+|---|---|---|---|
+| 1 | Every AC-n is met and tested | | |
+| 2 | Tech Gov KB rules followed, or exception justified | | |
+| 3 | Fits the existing code and the App pages (impact.md) | | |
+| 4 | plan.json covers every changed path, and nothing more | | |
+| 5 | Dependencies and read-repo changes justified | | |
+| 6 | API contract, data and errors consistent with the Design Artifacts | | |
+| 7 | Security, PII and permissions | | |
+
+**Must change before it can pass:** {{numbered list, or "nothing"}}
+
+**Notes (don't block):** {{anything build or Output Review should know, or "none"}}
+
+{{Only in a question round, add:}} **Question for the DEV:** {{the decision needed, with options and their consequences}}

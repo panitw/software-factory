@@ -19,6 +19,9 @@ def create_branches(trail: Trail) -> dict[str, Any]:
     state = trail.load()
     if state["state"] != "solution-approved":
         raise FactoryError(f"branches are created in 'solution-approved' (state is '{state['state']}')")
+    if state.get("plan_fingerprint") and state["plan_fingerprint"] != trail.plan_fingerprint():
+        raise FactoryError(f"{state['id']}: plan.json changed after the DEV approved it; it needs re-approval "
+                           "(escalate and resume with 'solution-proposed')")
     waiting = unmet_dependencies(trail.cfg, state)
     if waiting:
         raise FactoryError(f"{state['id']} depends on Child Intents that have not merged yet: {', '.join(waiting)}")

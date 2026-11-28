@@ -71,6 +71,13 @@ A **Definition of Ready** gap the AI filled with a stated guess instead of a que
 **Complexity**:
 The classification of a verified **Intent** as **Simple** (proceeds straight to impact analysis) or **Complicated** (must be broken down into **Child Intents** first).
 
+**Technical Solution**:
+How an **Intent** will be implemented: what changes in which repos, with its **Design Artifacts**, written against the **Tech Gov KB** and approved by the DEV before any code is written.
+_Avoid_: Design (alone), plan
+
+**Technical Review**:
+The AI's review of a **Technical Solution** against the **Intent**, the code and the **Tech Gov KB**, in a limited number of rounds before the DEV is pulled in. It is separate from the Code Review of the written code.
+
 **Quality Gate**:
 The deterministic pass/fail check of an **Intent**'s code against its **Gate Rules**; no AI judgement decides it.
 

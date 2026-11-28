@@ -82,8 +82,10 @@ def _waiting_on(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
 def cmd_status(a: argparse.Namespace) -> Any:
     cfg = _cfg()
     if a.id:
-        state = Trail(cfg, a.id).load()
+        t = Trail(cfg, a.id)
+        state = t.load()
         state["waiting_on"] = _waiting_on(cfg, state)
+        state["changed_since_review"] = t.changed_since_review(state)
         return {"message": _status_line(state), **state}
     items = all_intents(cfg)
     for s in items:
@@ -120,8 +122,12 @@ def cmd_plan(a: argparse.Namespace) -> Any:
 
 
 def cmd_review(a: argparse.Namespace) -> Any:
-    state = Trail(_cfg(), a.id).tech_review(a.result, a.note or "")
-    return {"message": f"{a.id} Technical Review {a.result} (round {state['review_rounds']}) → {state['state']}", **state}
+    t = Trail(_cfg(), a.id)
+    state = t.tech_review(a.result, a.note or "")
+    cap = t.cfg.get("loop", "max_review_rounds")
+    n = len(state.get("reviews", []))
+    return {"message": f"{a.id} Technical Review round {n}: {a.result} (failed in a row {state['review_rounds']}/{cap}) "
+                       f"→ {state['state']}", **state}
 
 
 def cmd_branch(a: argparse.Namespace) -> Any:
