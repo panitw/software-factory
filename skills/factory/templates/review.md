@@ -10,7 +10,7 @@ Source Issue: {{source}} · Branch: `{{branch}}` · Prepared: {{date}}
 
 ## Quality Gate
 
-Gate round {{n}} passed · Repair Rounds since the last review: {{repair_rounds}} · Output Review rejections so far: {{rejections}}.
+Gate round {{n}} passed · failed gate rounds since the last Review Pack (or since the start): {{repair_rounds}} · Output Review rejections so far: {{rejections}}.
 Checks: repo-gates, scope, secrets, dependencies, findings.
 
 ## Changes since the last review

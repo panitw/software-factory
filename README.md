@@ -16,16 +16,16 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 | ส่วน | สถานะ |
 |---|---|
 | `factoryctl` helper (workspace, lifecycle, Quality Gate, PR, Publish) | ✅ มี unit tests |
+| entry skill `/factory` | ✅ |
 | `factory-intake`, `factory-scope`, `factory-design`, `factory-build`, `factory-accept` | ✅ |
-| Demo แบบ offline | ✅ |
-| entry skill `/factory` | ⏳ [#11](https://github.com/panitw/software-factory/issues/11) |
+| Demo แบบ offline (ครบทั้ง loop) | ✅ |
 
 ## โครงสร้าง
 
 ```text
 .claude-plugin/               plugin และ marketplace manifest
 skills/
-  factory/                    entry skill + helper
+  factory/                    entry skill /factory (SKILL.md) + helper
     scripts/factoryctl        launcher (Python 3.11+ standard library เท่านั้น)
     factoryctl/               helper: deterministic ไม่เรียก AI
     templates/                factory.toml, intent.md, readiness.md, questions.md, breakdown.md, impact.md, solution.md, tech-review.md, app-overview.md, review.md, delivery.md
@@ -39,6 +39,25 @@ examples/demo/                demo แบบ offline (setup.sh)
 tests/                        unit tests ของ helper
 docs/                         spec, ADRs, walkthrough
 ```
+
+## ใช้งาน
+
+พิมพ์ `/factory` ใน Factory Workspace:
+
+```
+/factory init                          ตั้งค่า workspace (ทำครั้งเดียว)
+/factory add-app PAY                   เพิ่ม repo ของ App
+/factory PAY-123 [PAY-124 …]           เริ่มหรือทำต่อ (ใช้ path ของ Story ได้ เช่น stories/PAY-1.md)
+/factory epic PAY-100                  ทุก issue ใน epic ตามลำดับ rank ใน Jira
+/factory PAY-123 <คำตอบ>               ตอบคำถาม อนุมัติ หรือขอแก้ เช่น "approved"
+/factory PAY-123 accept | reject: <เหตุผล>
+/factory PAY-123 publish
+/factory status
+```
+
+พิมพ์เป็นภาษาธรรมดาก็ได้ ถ้าไม่แน่ใจว่าหมายถึงอะไร factory จะถามกลับก่อน
+factory ทำงานต่อเนื่องจนถึงจุดที่ต้องรอคน แล้วบอกว่ารอใครและขั้นต่อไปคืออะไร
+ทุกครั้งที่เรียก factory จะตรวจว่า PR ที่ accept แล้ว merge หรือยัง และเสนอให้ publish
 
 ## Factory Workspace
 
@@ -83,9 +102,10 @@ factoryctl status
 ## ทดลอง
 
 ```bash
-examples/demo/setup.sh --seed-solution /tmp/factory-demo
+examples/demo/setup.sh /tmp/factory-demo
 cd /tmp/factory-demo/demo-workspace
 claude --plugin-dir /path/to/software-factory
+> /factory stories/PAY-1.md stories/PAY-2.md
 ```
 
 ขั้นตอนอยู่ใน [docs/walkthrough.md](docs/walkthrough.md) walkthrough นี้ทำด้วยมือผ่าน skills จึงไม่ใช่การพิสูจน์อัตโนมัติว่า AI ทำงานถูกต้อง
