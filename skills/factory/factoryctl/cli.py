@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import gates, gitutil, prs, publish, workspace
+from . import gates, gitutil, preflight, prs, publish, workspace
 from .trail import COMPLEXITY_RULES, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
@@ -28,7 +28,10 @@ def _split(value: str | None) -> list[str] | None:
 
 def cmd_workspace(a: argparse.Namespace) -> Any:
     if a.action == "init":
-        root = Path.cwd()
+        try:
+            root = cfgmod.find_workspace(Path.cwd())  # inside an existing workspace: complete that one
+        except cfgmod.ConfigError:
+            root = Path.cwd()
         created = workspace.init(root)
         return {"message": "created: " + ", ".join(created) if created else "already initialised; nothing changed",
                 "created": created}
@@ -43,7 +46,7 @@ def cmd_workspace(a: argparse.Namespace) -> Any:
         found = workspace.discover(cfg, prefix)
         lines = [f"  {r['name']} ({r['branch']})" for r in found] or ["  (none)"]
         return {"message": f"repos with prefix '{prefix}':\n" + "\n".join(lines), "candidates": found}
-    result = workspace.add_app(cfg, a.name, a.prefix, _split(a.repos), _split(a.write) or [])
+    result = workspace.add_app(cfg, a.name, a.prefix, _split(a.repos), _split(a.write) or [], a.page_id or "")
     result["message"] = f"added App {a.name}: {', '.join(result['repos'])}\nnext: {result['next']}"
     return result
 
@@ -69,6 +72,11 @@ def cmd_config(a: argparse.Namespace) -> Any:
     lines = [f"config OK: {cfg.root / cfgmod.FACTORY_DIR / cfgmod.CONFIG_NAME}", "effective Gate Rules:"]
     lines += [f"  {k} = {v}" for k, v in rules.items()] + notes
     return {"message": "\n".join(lines), "gate_rules": rules, "notes": notes}
+
+
+def cmd_preflight(a: argparse.Namespace) -> Any:
+    result = preflight.run(Path.cwd(), deep=a.deep)
+    return {"message": preflight.render(result), "_exit": 0 if result["ready"] else 1, **result}
 
 
 def _status_line(s: dict[str, Any]) -> str:
@@ -204,7 +212,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--prefix")
     w.add_argument("--repos")
     w.add_argument("--write")
+    w.add_argument("--page-id", help="the App's Confluence page ID (add-app)")
     w.set_defaults(func=cmd_workspace)
+
+    pf = sub.add_parser("preflight", help="check this machine and workspace can run the factory")
+    pf.add_argument("--deep", action="store_true", help="also run each write repo's gates once on its base branch")
+    pf.set_defaults(func=cmd_preflight)
 
     c = sub.add_parser("config", help="validate configuration")
     c.add_argument("action", choices=["check"])

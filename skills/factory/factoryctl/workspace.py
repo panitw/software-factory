@@ -87,7 +87,8 @@ def discover(cfg: cfgmod.Config, prefix: str) -> list[dict[str, str]]:
     return sorted(found, key=lambda r: r["name"])
 
 
-def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] | None, write: list[str]) -> dict:
+def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] | None, write: list[str],
+            page_id: str = "") -> dict:
     prefix = prefix or next((a["prefix"] for a in cfg.apps if a["name"] == app), app.lower() + "-")
     candidates = {c["name"]: c for c in discover(cfg, prefix)}
     chosen = repos if repos is not None else sorted(candidates)
@@ -99,6 +100,10 @@ def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] |
         raise FactoryError(f"--write names repos that are not being added: {bad_write}")
     if not chosen:
         raise FactoryError(f"no repos found with prefix '{prefix}'")
+    if page_id and not page_id.isdigit():
+        raise FactoryError(f"--page-id must be a Confluence page ID (digits), got {page_id!r}")
+    if page_id and any(a["name"] == app for a in cfg.apps):
+        raise FactoryError(f"App {app} already exists: set its confluence_page_id in {cfgmod.CONFIG_NAME}")
 
     manifest = read_manifest(cfg.root)
     listed = {e.name for e in manifest}
@@ -110,7 +115,8 @@ def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] |
 
     blocks = []
     if not any(a["name"] == app for a in cfg.apps):
-        blocks.append(f'[[apps]]\nname = "{app}"\nprefix = "{prefix}"\nconfluence_page_id = ""   # required when publish.target = "confluence"\n')
+        page = f'"{page_id}"' if page_id else '""   # required for Confluence App pages'
+        blocks.append(f'[[apps]]\nname = "{app}"\nprefix = "{prefix}"\nconfluence_page_id = {page}\n')
     added_repos = [r for r in chosen if r not in cfg.repos]
     for r in added_repos:
         mode = "write" if r in write else "read"
@@ -128,7 +134,8 @@ def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] |
     cloned = sync(cfgmod.Config(cfg.root, cfg.data), only=set(chosen))
     return {"app": app, "prefix": prefix, "repos": chosen, "write": write, "manifest_added": new_lines,
             "config_repos_added": added_repos, "cloned": cloned,
-            "next": "fill in gate commands for write repos and confluence_page_id, then run 'factoryctl config check'"}
+            "next": "fill in gate commands for write repos" + ("" if page_id else " and confluence_page_id")
+                    + ", then run 'factoryctl config check'"}
 
 
 def sync(cfg: cfgmod.Config, only: set[str] | None = None) -> list[str]:

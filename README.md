@@ -45,7 +45,7 @@ docs/                         spec, ADRs, walkthrough
 พิมพ์ `/factory` ใน Factory Workspace:
 
 ```
-/factory init                          ตั้งค่า workspace (ทำครั้งเดียว)
+/factory init [--deep]                 ตรวจเครื่องและ workspace แล้วตั้งค่าส่วนที่ยังขาด (ทุกคนรันครั้งแรก รันซ้ำเพื่อตรวจใหม่ได้)
 /factory add-app PAY                   เพิ่ม repo ของ App
 /factory PAY-123 [PAY-124 …]           เริ่มหรือทำต่อ (ใช้ path ของ Story ได้ เช่น stories/PAY-1.md)
 /factory epic PAY-100                  ทุก issue ใน epic ตามลำดับ rank ใน Jira
@@ -58,6 +58,23 @@ docs/                         spec, ADRs, walkthrough
 พิมพ์เป็นภาษาธรรมดาก็ได้ ถ้าไม่แน่ใจว่าหมายถึงอะไร factory จะถามกลับก่อน
 factory ทำงานต่อเนื่องจนถึงจุดที่ต้องรอคน แล้วบอกว่ารอใครและขั้นต่อไปคืออะไร
 ทุกครั้งที่เรียก factory จะตรวจว่า PR ที่ accept แล้ว merge หรือยัง และเสนอให้ publish
+
+## ตั้งค่าครั้งแรก
+
+ทุกคนรัน `/factory init` หนึ่งครั้งบนเครื่องของตัวเอง:
+
+1. **ตรวจพื้นฐาน:** Python 3.11 ขึ้นไป, git, `git config user.name`/`user.email` และโฟลเดอร์นี้เป็น git repo
+2. **ตั้งค่าส่วนที่ยังขาด:**
+   - คนแรก (มักเป็น tech lead) สร้าง `factory.toml` ตอบค่าต่าง ๆ ทีละกลุ่ม (เลือก Atlassian site, field ของ AC และหน้า Confluence ของแต่ละ App จากรายการที่ MCP หาเจอ) และเพิ่ม App
+   - คนถัดไปที่ clone workspace มา จะได้ clone repo ใน `repos.txt` ที่ยังไม่มี
+3. **ตรวจตาม config:**
+   - repo ครบและมี branch
+   - คำสั่ง gate มีบนเครื่อง
+   - Tech Gov KB อ่านได้
+   - `gh` login แล้วและเห็น org
+   - Atlassian MCP login แล้ว เข้าถึง site ได้ และอ่านหน้าของ App ได้
+
+ผลแสดงเป็น ✓ / ✗ / ! / – พร้อมวิธีแก้ ถ้ามี ✗ ต้องแก้ก่อนใช้ factory ส่วน `--deep` จะรัน test และ lint ของแต่ละ write repo หนึ่งครั้งบน branch หลัก
 
 ## Factory Workspace
 
@@ -76,6 +93,7 @@ pay-api/  pay-web/                repo ของ App (sibling)
 factoryctl workspace init           # เพิ่ม factory.toml, repos.txt, .gitignore (ไม่เขียนทับของเดิม)
 factoryctl workspace add-app PAY    # หา repo pay-* แล้ว clone ไว้ข้าง ๆ
 factoryctl config check             # ตรวจ config และแสดง Gate Rules ที่มีผลจริง
+factoryctl preflight [--deep]       # ตรวจเครื่องมือ (python, git, gh), repo, KB และค่าที่ต้องใช้กับ Jira/Confluence
 factoryctl status
 ```
 
