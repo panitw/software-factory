@@ -12,7 +12,7 @@ from typing import Any
 
 from . import config as cfgmod
 from . import gates, gitutil, prs, publish, workspace
-from .trail import STATES, WAITING, Trail, all_intents
+from .trail import COMPLEXITY_RULES, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
 
@@ -72,18 +72,22 @@ def cmd_config(a: argparse.Namespace) -> Any:
 
 
 def _status_line(s: dict[str, Any]) -> str:
-    return f"{s['id']:<14} {s['state']:<18} waiting on: {WAITING[s['state']]}  — {s['title']}"
+    return f"{s['id']:<14} {s['state']:<18} waiting on: {s['waiting_on']}  — {s['title']}"
+
+
+def _waiting_on(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
+    return waiting_on(cfg, s)
 
 
 def cmd_status(a: argparse.Namespace) -> Any:
     cfg = _cfg()
     if a.id:
         state = Trail(cfg, a.id).load()
-        state["waiting_on"] = WAITING[state["state"]]
+        state["waiting_on"] = _waiting_on(cfg, state)
         return {"message": _status_line(state), **state}
     items = all_intents(cfg)
     for s in items:
-        s["waiting_on"] = WAITING[s["state"]]
+        s["waiting_on"] = _waiting_on(cfg, s)
     msg = "\n".join(_status_line(s) for s in items) or "no Intents yet"
     return {"message": msg, "intents": items}
 
@@ -92,13 +96,18 @@ def cmd_intent(a: argparse.Namespace) -> Any:
     cfg = _cfg()
     t = Trail(cfg, a.id)
     if a.action == "new":
-        state = t.create(a.kind, a.title, a.source or "", a.parent)
+        state = t.create(a.kind, a.title, a.source or "")
         return {"message": f"created {a.id} ({state['source_type']} source) at {t.dir}", **state}
     if a.action == "set":
-        state = t.set_complexity(a.complexity, a.rule or "")
-        return {"message": f"{a.id} complexity = {a.complexity}", **state}
+        rules = _split(a.rule) or []
+        state = t.set_complexity(a.complexity, rules, a.note or "")
+        fired = f" ({', '.join(rules)})" if rules else ""
+        return {"message": f"{a.id} complexity = {a.complexity}{fired}", **state}
     state = t.advance(a.state, a.by, a.note or "")
-    return {"message": f"{a.id} → {state['state']}", **state}
+    msg = f"{a.id} → {state['state']}"
+    if a.state == "broken-down":
+        msg += "\ncreated Child Intents (gathered): " + ", ".join(state["children"])
+    return {"message": msg, **state}
 
 
 def cmd_plan(a: argparse.Namespace) -> Any:
@@ -207,11 +216,11 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--kind", required=True, choices=["story", "jira-task"])
     n.add_argument("--title", required=True)
     n.add_argument("--source")
-    n.add_argument("--parent")
     st = isub.add_parser("set")
     st.add_argument("id")
     st.add_argument("--complexity", required=True, choices=["simple", "complicated"])
-    st.add_argument("--rule")
+    st.add_argument("--rule", help="comma-separated rules that fired: " + ", ".join(COMPLEXITY_RULES))
+    st.add_argument("--note", help="why, in one line")
     ad = isub.add_parser("advance")
     ad.add_argument("id")
     ad.add_argument("state", choices=STATES)

@@ -4,7 +4,7 @@
 |---|---|
 | Source Issue | {{source}} |
 | Verdict | accepted by {{name}}, {{date}} |
-| Complexity | {{complexity}} ({{rule}}) |
+| Complexity | {{complexity}} ({{complexity_rules, or complexity_note for Simple}}) |
 | PRs | {{pr links}} |
 
 ## Intent

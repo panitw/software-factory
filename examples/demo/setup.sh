@@ -47,7 +47,7 @@ if [[ "$SEED" == 1 ]]; then
   "$FACTORYCTL" intent new PAY-1 --kind story --title "Payment reference" --source stories/PAY-1.md >/dev/null
   cp -R "$HERE/seed/PAY-1/." .software-factory/intents/PAY-1/
   "$FACTORYCTL" intent advance PAY-1 verified --note "seeded" >/dev/null
-  "$FACTORYCTL" intent set PAY-1 --complexity simple --rule "no new integration; one shippable outcome" >/dev/null
+  "$FACTORYCTL" intent set PAY-1 --complexity simple --note "no new integration or store; one shippable outcome" >/dev/null
   "$FACTORYCTL" intent advance PAY-1 analysed >/dev/null
   "$FACTORYCTL" intent advance PAY-1 solution-proposed >/dev/null
   "$FACTORYCTL" tech-review PAY-1 pass --note "seeded" >/dev/null

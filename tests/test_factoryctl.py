@@ -139,8 +139,20 @@ class Workspace:
         self.write("readiness.md", READY, iid)
         self.run("intent", "advance", iid, "verified")
 
-    def to_building(self, iid: str = "PAY-1", **plan_extra) -> None:  # plan_extra: paths=, dependency_changes=, ...
-        self.to_verified(iid)
+    def to_split(self) -> None:
+        """PAY-1 verified with three acceptance criteria and set Complicated."""
+        self.to_verified()
+        self.write("intent.md", "---\nid: PAY-1\n---\n## Goal\n\n## Acceptance criteria\n\n"
+                   "- **AC-1** a\n- **AC-2** b\n- **AC-3** c\n\n## Out of scope\n\nAC-7 elsewhere\n")
+        self.run("intent", "set", "PAY-1", "--complexity", "complicated", "--rule", "multiple-outcomes")
+
+    def breakdown(self, rows: list[tuple[str, str, str]]) -> None:
+        table = "".join(f"| {cid} | Part {cid} | PAY: pay-api | {acs} | {deps} |\n" for cid, acs, deps in rows)
+        self.write("breakdown.md", "# Breakdown\n\n| Child | Title | Apps and repos | Acceptance criteria | Depends on |\n"
+                   "|---|---|---|---|---|\n" + table)
+
+    def to_approved(self, iid: str = "PAY-1", **plan_extra) -> None:
+        """From 'verified' to 'solution-approved' as a Simple Intent."""
         self.run("intent", "set", iid, "--complexity", "simple")
         self.write("impact.md", "impact", iid)
         self.run("intent", "advance", iid, "analysed")
@@ -149,6 +161,10 @@ class Workspace:
         self.run("intent", "advance", iid, "solution-proposed")
         self.run("tech-review", iid, "pass")
         self.run("intent", "advance", iid, "solution-approved", "--by", "dev")
+
+    def to_building(self, iid: str = "PAY-1", **plan_extra) -> None:  # plan_extra: paths=, dependency_changes=, ...
+        self.to_verified(iid)
+        self.to_approved(iid, **plan_extra)
         self.run("branch", "create", iid)
 
     def change(self, rel: str, text: str, repo: str = "pay-api", commit: bool = True) -> None:
@@ -335,15 +351,111 @@ class LifecycleTests(TempCase):
                                          "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]}))
         w.run("intent", "advance", "PAY-1", "solution-proposed")
 
-    def test_children_roll_up(self):
+    def test_complexity_records_the_rule_that_fired(self):
         w = Workspace(self.tmp)
         w.to_verified()
-        w.run("intent", "set", "PAY-1", "--complexity", "complicated")
-        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", ok=False)  # no children yet
-        w.run("intent", "new", "PAY-2", "--kind", "story", "--title", "x", "--parent", "PAY-1", ok=False)
-        w.run("intent", "new", "PAY-1.1", "--kind", "story", "--title", "Child", "--parent", "PAY-1")
-        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev")
-        self.assertEqual(w.run("status", "PAY-1")["children"], ["PAY-1.1"])
+        w.run("intent", "set", "PAY-1", "--complexity", "complicated", ok=False)  # which rule?
+        w.run("intent", "set", "PAY-1", "--complexity", "complicated", "--rule", "big", ok=False)
+        w.run("intent", "set", "PAY-1", "--complexity", "simple", "--rule", "too-large", ok=False)
+        state = w.run("intent", "set", "PAY-1", "--complexity", "complicated", "--rule", "new-integration,multiple-outcomes")
+        self.assertEqual(state["complexity_rules"], ["new-integration", "multiple-outcomes"])
+        w.run("intent", "advance", "PAY-1", "analysed", ok=False)  # Complicated never goes straight to design
+
+    def test_breakdown_creates_children(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.run("intent", "new", "PAY-1.1", "--kind", "story", "--title", "x", ok=False)  # only from breakdown.md
+        self.assertIn("breakdown.md is missing", w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", ok=False)["error"])
+        w.breakdown([("PAY-1.1", "AC-1", "PAY-1.2"), ("PAY-1.2", "AC-2, AC-9", "")])
+        error = w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", ok=False)["error"]
+        for part in ("AC-3 is not assigned", "AC-9 is not an acceptance criterion", "only on earlier Child Intents"):
+            self.assertIn(part, error)
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", "–"), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", ok=False)  # the DEV approves the breakdown
+        state = w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved as proposed")
+        self.assertEqual(state["children"], ["PAY-1.1", "PAY-1.2"])
+        child = w.run("status", "PAY-1.2")
+        self.assertEqual((child["state"], child["parent"], child["depends_on"]), ("gathered", "PAY-1", ["PAY-1.1"]))
+        self.assertEqual(child["source"], w.run("status", "PAY-1")["source"])
+        self.assertEqual((w.trail("PAY-1.2") / "source.md").read_text(), "story")
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "its Child Intents")
+
+    def test_breakdown_refuses_what_it_cannot_read(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("**PAY-1.1**", "AC-1, AC-2", "–"), ("PAY-1.2", "AC-3", "PAY-1.1, PAY-7"),
+                     ("PAY 1.3", "AC-3", "PAY-1.2"), ("PAY-1.3", "AC-1..AC-3", "3.1")])
+        error = w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "ok", ok=False)["error"]
+        for part in ("'PAY 1.3' is not a Child Intent", "depends on 'PAY-7'", "depends on '3.1'", "not a range"):
+            self.assertIn(part, error)
+        self.assertNotIn("PAY-1.1**", error)  # emphasis around an ID is fine
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", ok=False)  # the DEV's decision, as a note
+        w.write("state.json", json.dumps({"id": "PAY-1.2"}), "PAY-1.2")  # left over from an earlier attempt
+        self.assertIn("nothing was created", w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev",
+                                                   "--note", "ok", ok=False)["error"])
+        self.assertFalse((w.trail("PAY-1.1") / "state.json").exists())
+        (w.trail("PAY-1.2") / "state.json").unlink()
+        state = w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved as proposed")
+        self.assertEqual([r["acs"] for r in state["breakdown"]], [["AC-1", "AC-2"], ["AC-3"]])
+
+    def test_child_complexity_and_simple_without_breakdown(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "DEV approval of breakdown.md")
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")  # the DEV says it is Simple after all
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "design")
+        w.write("impact.md", "impact")
+        self.assertIn("no breakdown.md", w.run("intent", "advance", "PAY-1", "analysed", ok=False)["error"])
+        (w.trail() / "breakdown.md").unlink()
+        w.run("intent", "advance", "PAY-1", "analysed")
+
+        w2 = Workspace(self.tmp / "second")
+        w2.to_split()
+        w2.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w2.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        self.assertIn("builds after PAY-1.1", w2.run("status", "PAY-1.2")["waiting_on"])
+        w2.write("intent.md", "---\nid: PAY-1.2\nparent: PAY-1\n---\n\n## Goal\n", "PAY-1.2")
+        w2.write("readiness.md", READY, "PAY-1.2")
+        w2.run("intent", "advance", "PAY-1.2", "verified")
+        w2.run("intent", "set", "PAY-1.2", "--complexity", "complicated", "--rule", "new-integration", ok=False)
+        w2.run("intent", "set", "PAY-1.2", "--complexity", "simple")
+        text = (w2.trail("PAY-1.2") / "intent.md").read_text()
+        self.assertIn("complexity: simple\n---\n\n## Goal", text)
+        self.assertNotIn(" \n", text)
+
+    def test_parent_publishes_when_every_child_has(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        sha = git(self.tmp / "pay-api", "rev-parse", "HEAD").strip()
+        for iid in ("PAY-1.1", "PAY-1.2"):
+            state_file = w.trail(iid) / "state.json"
+            state = json.loads(state_file.read_text())  # as if the child had run the whole loop
+            state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main", "base_sha": sha}})
+            state_file.write_text(json.dumps(state))
+            w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
+            self.assertEqual(w.run("publish", "local", iid)["state"], "published")
+            expected = "broken-down" if iid == "PAY-1.1" else "published"
+            self.assertEqual(w.run("status", "PAY-1")["state"], expected)
+        self.assertTrue((w.ws / "stories" / "PAY-1.PAY-1.2.delivery.md").exists())
+
+    def test_child_waits_for_its_dependency(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        for iid in ("PAY-1.1", "PAY-1.2"):
+            w.write("intent.md", f"---\nid: {iid}\nparent: PAY-1\n---\n## Goal\n", iid)
+            w.write("readiness.md", READY, iid)
+            w.run("intent", "advance", iid, "verified")
+        w.to_approved("PAY-1.2")
+        self.assertIn("PAY-1.1 (verified)", w.run("branch", "create", "PAY-1.2", ok=False)["error"])
+        self.assertEqual(w.run("status", "PAY-1.2")["waiting_on"], "PAY-1.1 (verified) to merge")
+        w.to_approved("PAY-1.1")
+        w.run("branch", "create", "PAY-1.1")  # no dependency: builds at once
 
 
 class GateTests(TempCase):
