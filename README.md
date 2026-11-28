@@ -1,136 +1,158 @@
-# Software Factory v0.3: Development Loop ในรูปแบบ Agent Skills
+# Software Factory v0.3: the Development Loop as agent skills
 
-Software Factory พาแต่ละ Story หรือ Jira Task (เรียกว่า **Source Issue**) ผ่าน Development Loop จนได้ code ที่ merge แล้ว
-และบันทึกผลงานถาวรลง Jira และ Confluence ทุกขั้นตอนมี AI ช่วย และหยุดให้คนตัดสินใจเฉพาะจุดที่กำหนดไว้
+Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
 ```
-Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept ─▶ (คน merge PR) ─▶ publish
+Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept ─▶ (a person merges the PRs) ─▶ publish
 ```
 
-- ส่วน Pre-development (Brainstorming → BRS → Stories) อยู่ในเครื่องมือ pre-development แยกต่างหาก ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md))
-- คำศัพท์อยู่ใน [GLOSSARY.md](GLOSSARY.md) การออกแบบทั้งหมดอยู่ใน [docs/spec/v0.3-development-loop.md](docs/spec/v0.3-development-loop.md)
-- v0.3 แทนที่ engine ของ v0.2 (Codex ใน Docker) ทั้งหมด ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md))
+- **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
+- **Design:** [docs/spec/v0.3-development-loop.md](docs/spec/v0.3-development-loop.md).
+- **Decisions:** [docs/adr/](docs/adr/).
+- **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
+- **v0.3 replaces the v0.2 engine** (Codex in Docker) entirely ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
 
-## สถานะ
+## Status
 
-| ส่วน | สถานะ |
+| Part | Status |
 |---|---|
-| `factoryctl` helper (workspace, lifecycle, Quality Gate, PR, Publish) | ✅ มี unit tests |
-| entry skill `/factory` | ✅ |
-| `factory-intake`, `factory-scope`, `factory-design`, `factory-build`, `factory-accept` | ✅ |
-| Demo แบบ offline (ครบทั้ง loop) | ✅ |
+| `factoryctl` helper: workspace, preflight, lifecycle, Quality Gate, PRs, Publish | ✅ unit tested |
+| Entry skill `/factory`, including `init` | ✅ |
+| Stage skills: `factory-intake`, `factory-scope`, `factory-design`, `factory-build`, `factory-accept` | ✅ |
+| Offline demo of the whole loop | ✅ |
 
-## โครงสร้าง
-
-```text
-.claude-plugin/               plugin และ marketplace manifest
-skills/
-  factory/                    entry skill /factory (SKILL.md) + helper
-    scripts/factoryctl        launcher (Python 3.11+ standard library เท่านั้น)
-    factoryctl/               helper: deterministic ไม่เรียก AI
-    templates/                factory.toml, intent.md, readiness.md, questions.md, breakdown.md, impact.md, solution.md, tech-review.md, app-overview.md, review.md, delivery.md
-    references/               gate-rules.default.toml, definition-of-ready.md
-  factory-intake/SKILL.md
-  factory-scope/SKILL.md
-  factory-design/SKILL.md
-  factory-build/SKILL.md
-  factory-accept/SKILL.md
-examples/demo/                demo แบบ offline (setup.sh)
-tests/                        unit tests ของ helper
-docs/                         spec, ADRs, walkthrough
-```
-
-## ใช้งาน
-
-พิมพ์ `/factory` ใน Factory Workspace:
-
-```
-/factory init [--deep]                 ตรวจเครื่องและ workspace แล้วตั้งค่าส่วนที่ยังขาด (ทุกคนรันครั้งแรก รันซ้ำเพื่อตรวจใหม่ได้)
-/factory add-app PAY                   เพิ่ม repo ของ App
-/factory PAY-123 [PAY-124 …]           เริ่มหรือทำต่อ (ใช้ path ของ Story ได้ เช่น stories/PAY-1.md)
-/factory epic PAY-100                  ทุก issue ใน epic ตามลำดับ rank ใน Jira
-/factory PAY-123 <คำตอบ>               ตอบคำถาม อนุมัติ หรือขอแก้ เช่น "approved"
-/factory PAY-123 accept | reject: <เหตุผล>
-/factory PAY-123 publish
-/factory status
-```
-
-พิมพ์เป็นภาษาธรรมดาก็ได้ ถ้าไม่แน่ใจว่าหมายถึงอะไร factory จะถามกลับก่อน
-factory ทำงานต่อเนื่องจนถึงจุดที่ต้องรอคน แล้วบอกว่ารอใครและขั้นต่อไปคืออะไร
-ทุกครั้งที่เรียก factory จะตรวจว่า PR ที่ accept แล้ว merge หรือยัง และเสนอให้ publish
-
-## ตั้งค่าครั้งแรก
-
-ทุกคนรัน `/factory init` หนึ่งครั้งบนเครื่องของตัวเอง:
-
-1. **ตรวจพื้นฐาน:** Python 3.11 ขึ้นไป, git, `git config user.name`/`user.email` และโฟลเดอร์นี้เป็น git repo
-2. **ตั้งค่าส่วนที่ยังขาด:**
-   - คนแรก (มักเป็น tech lead) สร้าง `factory.toml` ตอบค่าต่าง ๆ ทีละกลุ่ม (เลือก Atlassian site, field ของ AC และหน้า Confluence ของแต่ละ App จากรายการที่ MCP หาเจอ) และเพิ่ม App
-   - คนถัดไปที่ clone workspace มา จะได้ clone repo ใน `repos.txt` ที่ยังไม่มี
-3. **ตรวจตาม config:**
-   - repo ครบและมี branch
-   - คำสั่ง gate มีบนเครื่อง
-   - Tech Gov KB อ่านได้
-   - `gh` login แล้วและเห็น org
-   - Atlassian MCP login แล้ว เข้าถึง site ได้ และอ่านหน้าของ App ได้
-
-ผลแสดงเป็น ✓ / ✗ / ! / – พร้อมวิธีแก้ ถ้ามี ✗ ต้องแก้ก่อนใช้ factory ส่วน `--deep` จะรัน test และ lint ของแต่ละ write repo หนึ่งครั้งบน branch หลัก
-
-## Factory Workspace
-
-Factory รันจาก **Factory Workspace** ซึ่งเป็น git repo ของทีมที่ commit และแชร์กัน repo ของแต่ละ App จะถูก clone ไว้ข้าง ๆ ([ADR-0004](docs/adr/0004-factory-workspace-is-a-shared-repo.md))
-
-```text
-pay-workspace/
-  repos.txt                       รายการ repo: "<repo> <branch> [url]"
-  .software-factory/
-    factory.toml                  config (commit): Apps, write mode, gate commands, KB, publish
-    intents/<ID>/                 Intent Trail (gitignore)
-pay-api/  pay-web/                repo ของ App (sibling)
-```
+## Install
 
 ```bash
-factoryctl workspace init           # เพิ่ม factory.toml, repos.txt, .gitignore (ไม่เขียนทับของเดิม)
-factoryctl workspace add-app PAY    # หา repo pay-* แล้ว clone ไว้ข้าง ๆ
-factoryctl config check             # ตรวจ config และแสดง Gate Rules ที่มีผลจริง
-factoryctl preflight [--deep]       # ตรวจเครื่องมือ (python, git, gh), repo, KB และค่าที่ต้องใช้กับ Jira/Confluence
-factoryctl status
+npx skills add panitw/software-factory
 ```
 
-ในตัวอย่างข้างบน `factoryctl` หมายถึง `skills/factory/scripts/factoryctl`
+This installs every skill in `skills/` and registers the short `/factory` command. It works with any agent that supports `SKILL.md` skills.
 
-## หลักสำคัญ
+Other options for Claude Code:
+- **As a plugin:** `/plugin install software-factory --marketplace panitw/software-factory`. Plugin skills are namespaced, so the command becomes `/software-factory:factory`.
+- **Without installing:** `claude --plugin-dir /path/to/software-factory`.
 
-- **Quality Gate ตัดสินแบบ deterministic:** ใช้ tests และ lint ของแต่ละ repo (argv จาก `factory.toml` ไม่ผ่าน shell) รวมกับการตรวจ scope, secrets, dependencies และ Blocking Findings AI ไม่เป็นผู้ตัดสินผ่านหรือไม่ผ่าน
-- **Gate Rules:** ใช้ค่าตั้งต้นขององค์กรจาก Tech Gov KB workspace ทำให้เข้มขึ้นได้แต่ผ่อนลงไม่ได้
-- **ตรึงแผนที่อนุมัติแล้ว:** หลัง DEV อนุมัติ Technical Solution ถ้า `plan.json` ถูกแก้ repos, paths หรือ dependencies Quality Gate จะไม่ผ่าน
-- **Output Review:** DEV ที่รัน factory เป็นผู้ accept หรือ reject หลังตกลงกับ PO, BA และ QA นอก factory
-- **Publish หลัง merge แล้วเท่านั้น:** เขียน Delivery Record ลง Jira และอัปเดตเฉพาะส่วนที่ factory ดูแลในหน้า Confluence ของแต่ละ App ([ADR-0003](docs/adr/0003-jira-and-confluence-are-the-record.md))
-- **ไม่เก็บ credential:** เข้าถึง Jira และ Confluence ผ่าน Atlassian MCP ของ agent เท่านั้น
-- **ไม่ใช้ Docker sandbox แล้ว:** code ถูกเขียนและทดสอบบนเครื่อง developer แนะนำให้เปิด sandbox ของ agent
+**Requirements:**
+- Python 3.11 or newer, standard library only
+- git
+- `gh`, when the workspace uses GitHub
+- the official Atlassian MCP connected in your agent, when the workspace uses Jira or Confluence
 
-## ติดตั้ง
+`/factory init` checks all of these.
 
-```
-/plugin install software-factory --marketplace panitw/software-factory
-```
+## Try the demo
 
-ถ้าต้องการลองโดยไม่ติดตั้ง ให้ใช้ `claude --plugin-dir /path/to/software-factory` ส่วน agent อื่นที่รองรับ `SKILL.md` ใช้โฟลเดอร์ `skills/` ได้โดยตรง
-
-## ทดลอง
+The demo runs offline: no Jira, Confluence or GitHub.
 
 ```bash
 examples/demo/setup.sh /tmp/factory-demo
 cd /tmp/factory-demo/demo-workspace
-claude --plugin-dir /path/to/software-factory
+claude
+> /factory init --deep
 > /factory stories/PAY-1.md stories/PAY-2.md
 ```
 
-ขั้นตอนอยู่ใน [docs/walkthrough.md](docs/walkthrough.md) walkthrough นี้ทำด้วยมือผ่าน skills จึงไม่ใช่การพิสูจน์อัตโนมัติว่า AI ทำงานถูกต้อง
+[docs/walkthrough.md](docs/walkthrough.md) takes the demo Stories from a markdown file to `published`. It is a manual walkthrough of the skills, not automated proof that the AI behaves correctly.
 
-## ทดสอบ
+## Usage
+
+Run `/factory` inside a Factory Workspace:
+
+```
+/factory init [--deep]                 check this machine and workspace, and set up what's missing
+/factory add-app PAY                   add an App's repos
+/factory PAY-123 [PAY-124 …]           start or resume (Story paths work too: stories/PAY-1.md)
+/factory epic PAY-100                  every issue in the epic, in Jira rank order
+/factory PAY-123 <reply>               answer questions, approve, or ask for changes ("approved")
+/factory PAY-123 accept | reject: <reason>
+/factory PAY-123 publish
+/factory status
+```
+
+- **Plain language works too.** If a request is ambiguous, the factory asks first.
+- **It keeps going** until an Intent waits on a person, then says who it waits on and what comes next.
+- **Every call checks** whether accepted PRs have merged, and offers to publish them.
+
+## First-time setup: `/factory init`
+
+Everyone runs `/factory init` once on their own machine, and can run it again at any time to re-check. It never overwrites anything.
+
+1. **Basic checks:**
+   - Python 3.11 or newer
+   - git
+   - `git config user.name` and `user.email`
+   - the folder is a git repo
+2. **Set up what's missing:**
+   - **The first run for a workspace,** usually by the tech lead, creates `factory.toml` and goes through the settings one group at a time. The Atlassian site, the Jira acceptance-criteria field and each App's Confluence page are chosen from what the MCP finds. Then it adds the Apps.
+   - **A DEV who clones the workspace later** gets the repos in `repos.txt` cloned.
+3. **Checks that depend on the configuration:**
+   - each repo is cloned and has its branch
+   - the gate commands' tools are installed
+   - the Tech Gov KB can be read
+   - `gh` is signed in and can see the org
+   - the Atlassian MCP is signed in, can reach the site, and can read each App's page
+
+Each check is reported as ✓ passed, ✗ must fix, ! warning, or – not needed, with a one-line fix. A check is required only when the configuration needs it.
+
+`--deep` also runs each write repo's tests and lint once on its base branch.
+
+## Factory Workspace
+
+The factory runs from a **Factory Workspace**: a git repo that the team commits and shares. Each App's repos are cloned beside it ([ADR-0004](docs/adr/0004-factory-workspace-is-a-shared-repo.md)).
+
+```text
+pay-workspace/
+  repos.txt                       repos to clone: "<repo> <branch> [url]"
+  .software-factory/
+    factory.toml                  committed configuration: Apps, repos and write mode, gate commands, KBs, publish
+    intents/<ID>/                 Intent Trails: the factory's working state (gitignored)
+    cache/                        KB clones (gitignored)
+pay-api/  pay-config/             App repos, cloned beside the workspace
+```
+
+The skills drive the deterministic helper, `skills/factory/scripts/factoryctl`. You can also run it yourself:
 
 ```bash
-python3 -m unittest discover -s tests -v     # unit tests ของ helper ใช้ git repo ชั่วคราว ไม่เรียก AI ไม่ใช้ network
+factoryctl preflight [--deep]       # the local checks behind /factory init
+factoryctl workspace init           # add factory.toml, repos.txt and the .gitignore block (never overwrites)
+factoryctl workspace add-app PAY    # find the pay-* repos and clone them beside the workspace
+factoryctl config check             # validate factory.toml and show the effective Gate Rules
+factoryctl status [ID]              # each Intent's state and what it waits on
+```
+
+## Principles
+
+- **The Quality Gate is deterministic.** It runs each repo's tests and lint, as argv from `factory.toml` and never through a shell, plus checks on scope, secrets, dependencies and Blocking Findings. The AI never decides whether the gate passes.
+- **Gate Rules come from the organisation's Tech Gov KB.** A workspace can tighten them, never loosen them.
+- **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths or dependencies in `plan.json` fails the Quality Gate.
+- **The DEV gives the Output Review Verdict** (accept or reject), after agreeing it with the PO, BA and QA outside the factory.
+- **Publish happens only after merge.** It writes the Delivery Record to Jira, and updates only the factory-owned sections of each App's Confluence page ([ADR-0003](docs/adr/0003-jira-and-confluence-are-the-record.md)).
+- **No credentials are stored.** Jira and Confluence are reached only through the agent's Atlassian MCP.
+- **Code runs on the developer's machine.** There's no Docker sandbox, so turning on your agent's own sandbox is recommended.
+
+## Repository layout
+
+```text
+skills/                       the shipped bundle (self-contained)
+  factory/                    entry skill /factory and the helper
+    SKILL.md
+    scripts/factoryctl        helper launcher (Python 3.11+, standard library only)
+    factoryctl/               helper package: deterministic, never calls an AI
+    templates/                factory.toml, repos.txt and the Intent Trail files (intent.md, readiness.md,
+                              questions.md, breakdown.md, impact.md, solution.md, tech-review.md,
+                              app-overview.md, review.md, delivery.md)
+    references/               definition-of-ready.md, gate-rules.default.toml
+  factory-intake/  factory-scope/  factory-design/  factory-build/  factory-accept/
+.claude-plugin/               Claude Code plugin and marketplace manifests
+examples/demo/                offline demo: setup.sh, seed workspace and App repos
+tests/                        helper unit tests
+docs/                         spec, ADRs, walkthrough, agent docs; v0.2 notes kept for history
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v     # helper unit tests: temporary git repos, no AI, no network
 claude plugin validate .
 ```
