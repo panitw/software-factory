@@ -9,7 +9,8 @@ This is a manual walkthrough of the skills. It is **not** automated proof that t
 ```bash
 examples/demo/setup.sh /tmp/factory-demo
 cd /tmp/factory-demo/demo-workspace
-claude --plugin-dir /path/to/software-factory     # or install the plugin
+claude      # with the skills installed: npx skills add panitw/software-factory
+            # or, without installing: claude --plugin-dir /path/to/software-factory
 ```
 
 You now have:
