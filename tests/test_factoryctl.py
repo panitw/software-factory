@@ -1,0 +1,502 @@
+"""Unit tests for the factoryctl helper. Real git repos in temp folders; no AI, no network."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "skills" / "factory"))
+
+from factoryctl import config as cfgmod  # noqa: E402
+from factoryctl.cli import main  # noqa: E402
+from factoryctl.publish import update_page  # noqa: E402
+from factoryctl.trail import readiness_problems  # noqa: E402
+from factoryctl.util import ConfigError, glob_to_regex  # noqa: E402
+
+PY = sys.executable
+PASS = [PY, "-c", "import sys; sys.exit(0)"]
+FAIL = [PY, "-c", "import sys; sys.exit(3)"]
+
+READY = textwrap.dedent("""\
+    | # | Item | Status | Evidence |
+    |---|---|---|---|
+    | 1 | Goal / user value | OK | story |
+    | 2 | Acceptance criteria | OK | AC-1 |
+    | 7 | Business rules & validation | OK | story |
+    | 11 | UX reference | N/A | API only |
+    """)
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+def make_repo(path: Path, files: dict[str, str]) -> None:
+    path.mkdir(parents=True)
+    git(path, "init", "--quiet", "--initial-branch", "main")
+    git(path, "config", "user.email", "dev@example.com")
+    git(path, "config", "user.name", "Dev Example")
+    for rel, text in files.items():
+        (path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (path / rel).write_text(text)
+    git(path, "add", "-A")
+    git(path, "commit", "--quiet", "-m", "initial")
+
+
+def toml_list(argv: list[str]) -> str:
+    return "[" + ", ".join(json.dumps(a) for a in argv) + "]"
+
+
+class Workspace:
+    """A Factory Workspace with two sibling App repos."""
+
+    def __init__(self, tmp: Path, test_cmd: list[str] = PASS, knowledge: str = ""):
+        self.tmp = tmp
+        self.ws = tmp / "pay-workspace"
+        make_repo(tmp / "pay-api", {"src/app.py": "def run():\n    return 1\n", "go.mod": "module pay\n"})
+        make_repo(tmp / "pay-deploy", {"k8s/app.yaml": "replicas: 1\n"})
+        make_repo(self.ws, {"README.md": "workspace\n"})
+        self.run("workspace", "init")
+        (self.ws / "repos.txt").write_text("pay-api main\npay-deploy main\n")
+        cfg = self.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(textwrap.dedent(f"""\
+            [workspace]
+            name = "pay"
+
+            {knowledge}
+
+            [loop]
+            max_review_rounds = 2
+
+            [[apps]]
+            name = "PAY"
+            prefix = "pay-"
+
+            [repos.pay-api]
+            app = "PAY"
+            mode = "write"
+            gates = [
+              {{ kind = "test", run = {toml_list(test_cmd)} }},
+              {{ kind = "lint", run = {toml_list(PASS)} }},
+            ]
+
+            [repos.pay-deploy]
+            app = "PAY"
+            mode = "read"
+            """))
+        self.source = self.ws / "stories" / "PAY-1.md"
+        self.source.parent.mkdir()
+        self.source.write_text("---\nstory_key: PAY-1\n---\n# Retry payment\n")
+
+    def run(self, *args: str, ok: bool = True) -> dict:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.chdir(self.ws), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([*args, "--json"])
+        data = json.loads(out.getvalue())
+        data["exit"] = code
+        if args[:2] == ("gate", "run"):
+            ok = ok and code in (0, 1)  # a failed gate is a normal outcome, reported with exit 1
+        if ok and code != 0 and not (args[:2] == ("gate", "run") and code == 1):
+            raise AssertionError(f"{args} failed: {data.get('error')}")
+        if not ok and code == 0:
+            raise AssertionError(f"{args} unexpectedly succeeded")
+        return data
+
+    def trail(self, iid: str = "PAY-1") -> Path:
+        return self.ws / ".software-factory" / "intents" / iid
+
+    def write(self, name: str, text: str, iid: str = "PAY-1") -> None:
+        path = self.trail(iid) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def plan(self, iid: str = "PAY-1", paths: tuple[str, ...] = ("src/**", "tests/**"), **extra) -> None:
+        plan = {"repos": [{"name": "pay-api", "paths": list(paths)}],
+                "tasks": [{"id": "DT-1", "title": "retry", "repos": ["pay-api"]}], **extra}
+        self.write("plan.json", json.dumps(plan), iid)
+
+    def to_verified(self, iid: str = "PAY-1") -> None:
+        self.run("intent", "new", iid, "--kind", "story", "--title", "Retry payment", "--source", str(self.source))
+        self.write("source.md", "story", iid)
+        self.write("intent.md", "---\nid: PAY-1\ncomplexity: \n---\n# Goal\n", iid)
+        self.write("readiness.md", READY, iid)
+        self.run("intent", "advance", iid, "verified")
+
+    def to_building(self, iid: str = "PAY-1", **plan_extra) -> None:  # plan_extra: paths=, dependency_changes=, ...
+        self.to_verified(iid)
+        self.run("intent", "set", iid, "--complexity", "simple")
+        self.write("impact.md", "impact", iid)
+        self.run("intent", "advance", iid, "analysed")
+        self.write("solution.md", "solution", iid)
+        self.plan(iid, **plan_extra)
+        self.run("intent", "advance", iid, "solution-proposed")
+        self.run("tech-review", iid, "pass")
+        self.run("intent", "advance", iid, "solution-approved", "--by", "dev")
+        self.run("branch", "create", iid)
+
+    def change(self, rel: str, text: str, repo: str = "pay-api", commit: bool = True) -> None:
+        path = self.tmp / repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if commit:
+            git(self.tmp / repo, "add", "-A")
+            git(self.tmp / repo, "commit", "--quiet", "-m", f"PAY-1: change {rel} [DT-1]")
+
+
+class TempCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+
+class ConfigTests(TempCase):
+    def test_init_never_overwrites(self):
+        w = Workspace(self.tmp)
+        before = (w.ws / ".software-factory" / "factory.toml").read_text()
+        result = w.run("workspace", "init")
+        self.assertEqual(result["created"], [])
+        self.assertEqual(before, (w.ws / ".software-factory" / "factory.toml").read_text())
+        self.assertIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())
+
+    def test_template_is_valid(self):
+        ws = self.tmp / "x-workspace"
+        make_repo(ws, {"a": "a"})
+        with contextlib.chdir(ws), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["workspace", "init"]), 0)
+            self.assertEqual(main(["config", "check"]), 0)
+
+    def test_unknown_keys_and_bad_values_are_reported(self):
+        with self.assertRaises(ConfigError) as ctx:
+            cfgmod.validate({"workspace": {"nme": "x", "git_host": "gitlab"}, "extra": {},
+                             "apps": [{"name": "PAY"}],
+                             "repos": {"pay-api": {"app": "NOPE", "gates": [{"kind": "test", "run": "make test"}]}}})
+        msg = str(ctx.exception)
+        for part in ("workspace.nme", "git_host", "[extra]", "must name a configured app", "argv"):
+            self.assertIn(part, msg)
+
+    def test_confluence_needs_page_ids(self):
+        with self.assertRaises(ConfigError):
+            cfgmod.validate({"publish": {"target": "confluence"}, "apps": [{"name": "PAY"}]})
+
+    def test_gate_rules_can_only_tighten(self):
+        base = cfgmod.load_rules(cfgmod.BUNDLED_GATE_RULES)
+        eff = cfgmod.merge_rules(base, {"secret_patterns": ["corp-[0-9]{8}"], "gate_timeout_seconds": 60},
+                                 {"max_repair_rounds": 2})
+        self.assertIn("corp-[0-9]{8}", eff["secret_patterns"])
+        self.assertEqual((eff["gate_timeout_seconds"], eff["max_repair_rounds"]), (60, 2))
+        for gates, loop in (({"gate_timeout_seconds": 5000}, {}), ({}, {"max_repair_rounds": 9})):
+            with self.assertRaises(ConfigError):
+                cfgmod.merge_rules(base, gates, loop)
+
+    def test_write_repo_without_required_gate_kind_fails_check(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('{ kind = "lint"', '{ kind = "style"'))
+        self.assertEqual(w.run("config", "check", ok=False)["exit"], 2)
+
+    def test_enterprise_rules_from_git(self):
+        rules_repo = self.tmp / "tech-gov"
+        text = cfgmod.BUNDLED_GATE_RULES.read_text().replace("max_repair_rounds = 3", "max_repair_rounds = 2")
+        make_repo(rules_repo, {"gate-rules.toml": text})
+        w = Workspace(self.tmp, knowledge=f'[knowledge]\ngate_rules = {{ kind = "git", url = "{rules_repo}", ref = "main", path = "gate-rules.toml" }}')
+        result = w.run("config", "check")
+        self.assertEqual(result["gate_rules"]["max_repair_rounds"], 2)
+        self.assertTrue((w.ws / ".software-factory" / "cache").is_dir())
+
+
+class WorkspaceTests(TempCase):
+    def test_add_app_discovers_siblings_by_prefix(self):
+        w = Workspace(self.tmp)
+        make_repo(self.tmp / "web-portal", {"a": "a"})
+        make_repo(self.tmp / "web-ui", {"a": "a"})
+        make_repo(self.tmp / "web-workspace", {"a": "a"})
+        listed = w.run("workspace", "add-app", "WEB", "--list")
+        self.assertEqual([c["name"] for c in listed["candidates"]], ["web-portal", "web-ui"])
+        w.run("workspace", "add-app", "WEB", "--write", "web-ui")
+        self.assertIn("web-ui main", (w.ws / "repos.txt").read_text())
+        cfg = cfgmod.load(w.ws)
+        self.assertEqual(cfg.repos["web-ui"]["mode"], "write")
+        self.assertEqual(cfg.repos["web-portal"]["mode"], "read")
+        self.assertEqual(cfg.repos["web-ui"]["app"], "WEB")
+        # second run is idempotent
+        w.run("workspace", "add-app", "WEB", "--write", "web-ui")
+        self.assertEqual((w.ws / "repos.txt").read_text().count("web-ui"), 1)
+
+
+class LifecycleTests(TempCase):
+    def test_happy_path_to_building(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        state = w.run("status", "PAY-1")
+        self.assertEqual(state["state"], "building")
+        self.assertEqual(state["source_type"], "markdown")
+        self.assertEqual(git(self.tmp / "pay-api", "rev-parse", "--abbrev-ref", "HEAD").strip(), "feature/PAY-1-retry-payment")
+        self.assertIn("complexity: simple", (w.trail() / "intent.md").read_text())
+
+    def test_refused_transitions(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "T", "--source", str(w.source))
+        self.assertEqual(w.run("intent", "advance", "PAY-1", "building", ok=False)["exit"], 1)
+        self.assertIn("missing", w.run("intent", "advance", "PAY-1", "verified", ok=False)["error"])
+        w.write("source.md", "s")
+        w.write("intent.md", "i")
+        w.write("readiness.md", READY.replace("| 2 | Acceptance criteria | OK", "| 2 | Acceptance criteria | ASSUMED"))
+        self.assertIn("may not be ASSUMED", w.run("intent", "advance", "PAY-1", "verified", ok=False)["error"])
+
+    def test_gaps_go_to_enrichment(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "jira-task", "--title", "T")
+        self.assertEqual(w.run("status", "PAY-1")["source_type"], "jira")
+        w.write("source.md", "s")
+        w.write("readiness.md", READY.replace("| 11 | UX reference | N/A", "| 11 | UX reference | GAP-CLARIFY"))
+        w.write("questions.md", "## BA\n1. Which screen?")
+        w.run("intent", "advance", "PAY-1", "needs-enrichment")
+        w.write("intent.md", "i")
+        w.run("intent", "advance", "PAY-1", "verified", ok=False)
+        w.write("readiness.md", READY)
+        w.run("intent", "advance", "PAY-1", "verified")
+
+    def test_solution_approval_needs_dev_and_pass(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "i")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev", ok=False)  # no review yet
+        w.run("tech-review", "PAY-1", "pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", ok=False)  # confirm_solution needs dev
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+
+    def test_review_cap_escalates(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "i")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.run("tech-review", "PAY-1", "fail")
+        self.assertEqual(w.run("tech-review", "PAY-1", "fail")["state"], "escalated")
+        w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)  # needs dev
+        state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev")
+        self.assertEqual(state["review_rounds"], 0)
+
+    def test_read_repo_in_plan_needs_override(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "i")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.write("plan.json", json.dumps({"repos": [{"name": "pay-deploy", "paths": ["k8s/**"]}]}))
+        self.assertIn("read repo", w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"])
+        w.write("plan.json", json.dumps({"repos": [{"name": "pay-deploy", "paths": ["k8s/**"]}],
+                                         "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]}))
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_children_roll_up(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "complicated")
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", ok=False)  # no children yet
+        w.run("intent", "new", "PAY-2", "--kind", "story", "--title", "x", "--parent", "PAY-1", ok=False)
+        w.run("intent", "new", "PAY-1.1", "--kind", "story", "--title", "Child", "--parent", "PAY-1")
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev")
+        self.assertEqual(w.run("status", "PAY-1")["children"], ["PAY-1.1"])
+
+
+class GateTests(TempCase):
+    def test_gate_passes_and_records(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        result = w.run("gate", "run", "PAY-1")
+        self.assertTrue(result["passed"], result["checks"])
+        self.assertEqual(result["state"], "gate-passed")
+        self.assertTrue((w.trail() / "gates" / "round-01.json").exists())
+
+    def test_scope_secrets_dependencies(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("docs/notes.md", "outside\n")
+        w.change("src/conf.py", 'password = "hunter2hunter2"\n')
+        w.change("go.mod", "module pay\nrequire x v1\n")
+        result = w.run("gate", "run", "PAY-1")
+        checks = result["checks"]
+        self.assertFalse(checks["scope"]["passed"])
+        self.assertFalse(checks["secrets"]["passed"])
+        self.assertNotIn("hunter2", json.dumps(result))  # never logs the secret
+        self.assertFalse(checks["dependencies"]["passed"])
+        self.assertTrue(checks["repo-gates"]["passed"])
+        self.assertEqual(result["state"], "building")
+        findings = w.run("finding", "list", "PAY-1")["findings"]
+        self.assertTrue(all(f["source"] == "gate" and f["severity"] == "blocking" for f in findings))
+
+    def test_uncommitted_and_untracked_changes_are_checked(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("other/new.txt", "x\n", commit=False)
+        self.assertFalse(w.run("gate", "run", "PAY-1")["checks"]["scope"]["passed"])
+
+    def test_approved_dependency_change_passes(self):
+        w = Workspace(self.tmp)
+        w.to_building(paths=("src/**", "go.mod"),
+                      dependency_changes=[{"repo": "pay-api", "file": "go.mod", "reason": "retry lib"}])
+        w.change("go.mod", "module pay\nrequire x v1\n")
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+
+    def test_repair_cap_escalates_and_dev_resumes(self):
+        w = Workspace(self.tmp, test_cmd=FAIL)
+        w.to_building()
+        w.change("src/app.py", "x = 1\n")
+        states = [w.run("gate", "run", "PAY-1")["state"] for _ in range(3)]
+        self.assertEqual(states, ["building", "building", "escalated"])
+        w.run("gate", "run", "PAY-1", ok=False)
+        state = w.run("intent", "advance", "PAY-1", "building", "--by", "dev")
+        self.assertEqual(state["repair_rounds"], 0)
+
+    def test_open_code_review_finding_blocks(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/app.py", "x = 1\n")
+        f = w.run("finding", "add", "PAY-1", "--severity", "blocking", "--source", "code-review", "--text", "no test for retry")
+        w.run("finding", "add", "PAY-1", "--severity", "advisory", "--source", "code-review", "--text", "naming")
+        self.assertFalse(w.run("gate", "run", "PAY-1")["checks"]["findings"]["passed"])
+        w.run("finding", "resolve", "PAY-1", f["id"])
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+
+    def test_widening_the_approved_plan_fails_scope(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("docs/notes.md", "x\n")
+        w.plan(paths=("src/**", "docs/**"))  # the AI widens its own scope after approval
+        result = w.run("gate", "run", "PAY-1")
+        self.assertFalse(result["checks"]["scope"]["passed"])
+        self.assertIn("changed since the DEV approved", json.dumps(result["checks"]["scope"]))
+
+    def test_task_progress_does_not_break_the_fingerprint(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/app.py", "x = 2\n")
+        plan = json.loads((w.trail() / "plan.json").read_text())
+        plan["tasks"] = [{"id": "DT-1", "title": "retry", "repos": ["pay-api"], "status": "done"},
+                         {"id": "DT-2", "title": "tests", "repos": ["pay-api"], "status": "done"}]
+        (w.trail() / "plan.json").write_text(json.dumps(plan))
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+
+    def test_missing_command_fails_gate(self):
+        w = Workspace(self.tmp, test_cmd=["definitely-not-a-command-xyz"])
+        w.to_building()
+        w.change("src/app.py", "x = 1\n")
+        result = w.run("gate", "run", "PAY-1")
+        self.assertFalse(result["checks"]["repo-gates"]["passed"])
+
+
+class AcceptAndPublishTests(TempCase):
+    def _to_in_review(self, w: Workspace) -> None:
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        w.run("gate", "run", "PAY-1")
+        w.write("review.md", "# Review Pack\n")
+        w.run("intent", "advance", "PAY-1", "in-review")
+
+    def test_reject_then_accept_open_merge_publish_locally(self):
+        w = Workspace(self.tmp)
+        self._to_in_review(w)
+        w.run("verdict", "PAY-1", "reject", ok=False)  # needs a reason
+        state = w.run("verdict", "PAY-1", "reject", "--reason", "retry fires twice on timeout")
+        self.assertEqual(state["state"], "building")
+        self.assertFalse(w.run("gate", "run", "PAY-1")["passed"])  # output-review Finding is open
+        fid = [f for f in w.run("finding", "list", "PAY-1")["findings"] if f["source"] == "output-review"][0]["id"]
+        w.run("finding", "resolve", "PAY-1", fid)
+        w.run("gate", "run", "PAY-1")
+        w.run("intent", "advance", "PAY-1", "in-review")
+        w.run("pr", "open", "PAY-1", ok=False)  # no accept yet
+        w.run("verdict", "PAY-1", "accept")
+        prs = w.run("pr", "open", "PAY-1")["prs"]
+        self.assertEqual(list(prs), ["pay-api"])
+        self.assertFalse(w.run("pr", "status", "PAY-1")["merged"])
+        api = self.tmp / "pay-api"
+        git(api, "switch", "--quiet", "main")
+        git(api, "merge", "--quiet", "--no-ff", "-m", "merge", "feature/PAY-1-retry-payment")
+        self.assertEqual(w.run("pr", "status", "PAY-1")["state"], "merged")
+        self.assertEqual(w.run("status", "PAY-1")["rejections"], 1)
+        w.run("publish", "plan", "PAY-1", ok=False)  # delivery.md missing
+        w.write("delivery.md", "# Delivery Record PAY-1\n")
+        w.write("design/api/pay-api/openapi.yaml", "openapi: 3.0.0\n")
+        w.write("design/sequence-retry.mmd", "sequenceDiagram\n  A->>B: retry\n")
+        w.write("design/decisions.md", "Retry once with backoff.\n")
+        result = w.run("publish", "local", "PAY-1")
+        self.assertEqual(result["state"], "published")
+        page = (w.ws / "published" / "PAY.md").read_text()
+        for part in ("openapi: 3.0.0", "sequenceDiagram", "Retry once", "PAY-1 ·", "merged into main"):
+            self.assertIn(part, page)
+        self.assertTrue((w.ws / "stories" / "PAY-1.delivery.md").exists())
+
+    def test_jira_targets_are_marked_by_the_agent(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment")
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())
+        state.update(state="merged", repos={"pay-api": {"branch": "b", "base_branch": "main", "base_sha": "x"}})
+        state_file.write_text(json.dumps(state))
+        w.write("delivery.md", "record")
+        targets = w.run("publish", "plan", "PAY-1")["targets"]
+        self.assertEqual(sorted(targets), ["jira:PAY-1", "local:published/PAY.md"])
+        w.run("publish", "mark", "PAY-1", "jira:PAY-1", "failed", "--detail", "MCP timeout")
+        self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "merged")
+        self.assertEqual(w.run("publish", "mark", "PAY-1", "jira:PAY-1", "ok")["state"], "published")
+
+
+class DemoTests(TempCase):
+    def test_setup_seeds_a_solution_approved_intent(self):
+        target = self.tmp / "demo"
+        proc = subprocess.run([str(ROOT / "examples" / "demo" / "setup.sh"), "--seed-solution", str(target)],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ctl = ROOT / "skills" / "factory" / "scripts" / "factoryctl"
+        out = subprocess.run([str(ctl), "status", "PAY-1", "--json"], cwd=target / "demo-workspace",
+                             capture_output=True, text=True)
+        self.assertEqual(json.loads(out.stdout)["state"], "solution-approved")
+        tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
+                               cwd=target / "pay-api", capture_output=True, text=True)
+        self.assertEqual(tests.returncode, 0, tests.stderr)
+        again = subprocess.run([str(ROOT / "examples" / "demo" / "setup.sh"), str(target)], capture_output=True, text=True)
+        self.assertNotEqual(again.returncode, 0)  # refuses a non-empty folder
+
+
+class UnitTests(unittest.TestCase):
+    def test_globs(self):
+        self.assertTrue(glob_to_regex("src/**").match("src/a/b.py"))
+        self.assertTrue(glob_to_regex("**/*.py").match("a.py"))
+        self.assertFalse(glob_to_regex("src/*.py").match("src/a/b.py"))
+
+    def test_page_update_keeps_human_text_and_replaces_items(self):
+        page = update_page("# PAY\n\nHuman intro.\n", {"changelog": {"PAY-1": "- PAY-1 · v1"}})
+        page = update_page(page, {"changelog": {"PAY-1": "- PAY-1 · v2", "PAY-2": "- PAY-2"}})
+        self.assertIn("Human intro.", page)
+        self.assertNotIn("v1", page)
+        self.assertIn("- PAY-1 · v2", page)
+        self.assertEqual(page.count("## Change log"), 1)
+
+    def test_readiness_needs_a_table(self):
+        self.assertTrue(readiness_problems("no table"))
+        self.assertEqual(readiness_problems(READY), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

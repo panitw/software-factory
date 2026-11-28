@@ -1,0 +1,4 @@
+
+# Software Factory: Intent Trails and KB caches are local working state
+.software-factory/intents/
+.software-factory/cache/

@@ -1,3 +1,5 @@
+> **Historical (v0.2).** The v0.2 engine was replaced in v0.3; see ADR-0001.
+
 # v0.2 implementation decisions
 
 Source design: the “ออกแบบ Factory v02” chat, plus the original v0.1 kit in Downloads.

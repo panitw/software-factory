@@ -1,3 +1,5 @@
+> **Historical (v0.2).** The v0.2 engine was replaced in v0.3; see ADR-0001.
+
 # ผลทดลอง v0.2 — 21 พฤศจิกายน 2026
 
 Factory implementation อยู่ใน workspace นี้ และใช้ Codex CLI จริงใน Docker

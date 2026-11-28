@@ -1,0 +1,28 @@
+# Delivery Record: {{ID}} {{title}}
+
+| | |
+|---|---|
+| Source Issue | {{source}} |
+| Verdict | accepted by {{name}}, {{date}} |
+| Complexity | {{complexity}} ({{rule}}) |
+| PRs | {{pr links}} |
+
+## Intent
+
+Goal, and the final acceptance criteria (as enriched):
+
+- AC-1 …
+
+Assumptions confirmed at Output Review: …
+
+## Technical Solution (summary)
+
+…
+
+## Development Tasks
+
+- DT-1 … (`<repo>@<sha>`)
+
+## Quality Gate
+
+Gate round {{n}} passed · Repair Rounds: {{repair_rounds}} · Output Review rejections: {{rejections}} · advisory Findings: n.

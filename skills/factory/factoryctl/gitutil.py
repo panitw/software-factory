@@ -1,0 +1,85 @@
+"""Thin wrappers over the git CLI. Every argument is passed as argv; nothing goes through a shell."""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from .util import FactoryError
+
+
+def git(repo: Path, *args: str, check: bool = True) -> str:
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    if check and proc.returncode != 0:
+        raise FactoryError(f"git {' '.join(args[:2])} failed in {repo.name}: {proc.stderr.strip()[:500]}")
+    return proc.stdout
+
+
+def ok(repo: Path, *args: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode == 0
+
+
+def is_repo(path: Path) -> bool:
+    return path.is_dir() and ok(path, "rev-parse", "--git-dir")
+
+
+def current_branch(repo: Path) -> str:
+    return git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+
+
+def has_tracked_changes(repo: Path) -> bool:
+    return bool(git(repo, "status", "--porcelain", "--untracked-files=no").strip())
+
+
+def branch_exists(repo: Path, branch: str) -> bool:
+    return ok(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+
+
+def resolve_commit(repo: Path, ref: str) -> str:
+    for candidate in (ref, f"origin/{ref}"):
+        if ok(repo, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"):
+            return git(repo, "rev-parse", f"{candidate}^{{commit}}").strip()
+    raise FactoryError(f"base branch '{ref}' not found in {repo.name}")
+
+
+def head(repo: Path) -> str:
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+def changed_files(repo: Path, base: str) -> list[str]:
+    """Files that differ from `base` in the working tree, plus untracked files."""
+    tracked = git(repo, "diff", "--name-only", "-z", base).split("\0")
+    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+    return sorted({p for p in tracked + untracked if p})
+
+
+def added_lines(repo: Path, base: str) -> list[tuple[str, str]]:
+    """(file, line) for every line added since `base`, including whole untracked files."""
+    out: list[tuple[str, str]] = []
+    current = ""
+    for line in git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", base).splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else ""
+        elif line.startswith("+") and current:
+            out.append((current, line[1:]))
+    for rel in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+        if not rel:
+            continue
+        try:
+            text = (repo / rel).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        out.extend((rel, ln) for ln in text.splitlines())
+    return out
+
+
+def commits_ahead(repo: Path, base: str, branch: str) -> int:
+    return int(git(repo, "rev-list", "--count", f"{base}..{branch}").strip() or 0)
+
+
+def is_merged(repo: Path, branch: str, into: str) -> bool:
+    target = resolve_commit(repo, into)
+    return ok(repo, "merge-base", "--is-ancestor", branch, target)
+
+
+def user_name(repo: Path) -> str:
+    return git(repo, "config", "user.name", check=False).strip() or "unknown"

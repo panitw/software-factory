@@ -1,0 +1,190 @@
+"""Branch creation and the deterministic Quality Gate (spec §8)."""
+from __future__ import annotations
+
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from . import gitutil
+from .trail import Trail
+from .util import FactoryError, now, path_matches, write_json
+from .workspace import manifest_branch
+
+OUTPUT_LIMIT = 4000
+
+
+def create_branches(trail: Trail) -> dict[str, Any]:
+    state = trail.load()
+    if state["state"] != "solution-approved":
+        raise FactoryError(f"branches are created in 'solution-approved' (state is '{state['state']}')")
+    problems = trail.plan_problems()
+    if problems:
+        raise FactoryError("plan.json is invalid:\n  - " + "\n  - ".join(problems))
+    cfg = trail.cfg
+    root_id = state["id"]
+    branch = cfg.branch_name(root_id, state["title"])
+    plan_repos = [r["name"] for r in trail.plan()["repos"]]
+    prepared: dict[str, dict[str, str]] = {}
+    for name in plan_repos:
+        repo = cfg.repo_path(name)
+        if not gitutil.is_repo(repo):
+            raise FactoryError(f"{name} is not cloned at {repo} (run 'factoryctl workspace sync')")
+        if gitutil.has_tracked_changes(repo):
+            raise FactoryError(f"{name} has uncommitted changes; commit or stash them first")
+        base_branch = manifest_branch(cfg, name)
+        existing = state["repos"].get(name)
+        if existing:
+            prepared[name] = existing
+            continue
+        if gitutil.branch_exists(repo, branch):
+            base_sha = gitutil.git(repo, "merge-base", branch, gitutil.resolve_commit(repo, base_branch)).strip()
+        else:
+            base_sha = gitutil.resolve_commit(repo, base_branch)
+        prepared[name] = {"branch": branch, "base_branch": base_branch, "base_sha": base_sha}
+    for name, info in prepared.items():
+        repo = cfg.repo_path(name)
+        if gitutil.branch_exists(repo, info["branch"]):
+            gitutil.git(repo, "switch", "--quiet", info["branch"])
+        else:
+            gitutil.git(repo, "switch", "--quiet", "-c", info["branch"], info["base_sha"])
+    state = trail.load()
+    state["repos"] = prepared
+    trail.save(state)
+    trail.advance("building", "ai", f"branch {branch} in {', '.join(prepared)}", internal=True)
+    return {"branch": branch, "repos": prepared}
+
+
+def run_gate(trail: Trail) -> dict[str, Any]:
+    cfg = trail.cfg
+    state = trail.load()
+    if state["state"] != "building":
+        raise FactoryError(f"the Quality Gate runs in 'building' (state is '{state['state']}')")
+    rules = cfg.gate_rules()
+    plan = trail.plan()
+    plan_paths = {r["name"]: r["paths"] for r in plan["repos"]}
+    approved_deps = {(d["repo"], d["file"]) for d in plan.get("dependency_changes", [])}
+    overrides = {o["repo"] for o in plan.get("read_overrides", []) if o.get("approved_by_dev") is True}
+
+    # Earlier gate Findings are re-evaluated by this run.
+    for finding in trail.findings():
+        if finding["source"] == "gate" and finding["status"] == "open":
+            trail.resolve_finding(finding["id"], "superseded by the next gate run")
+
+    checks: dict[str, dict[str, Any]] = {c: {"passed": True, "problems": []} for c in rules["required_checks"]}
+    gate_runs: list[dict[str, Any]] = []
+
+    def fail(check: str, problem: str) -> None:
+        if check in checks:
+            checks[check]["passed"] = False
+            checks[check]["problems"].append(problem)
+
+    if state.get("plan_fingerprint") != trail.plan_fingerprint():
+        fail("scope", "plan.json changed since the DEV approved it (repos, paths, dependencies or overrides); "
+                      "re-approval is needed: DEV moves the Intent from escalated to solution-proposed")
+
+    changes: dict[str, list[str]] = {}
+    for name, info in state["repos"].items():
+        repo = cfg.repo_path(name)
+        if gitutil.current_branch(repo) != info["branch"]:
+            fail("scope", f"{name} is not on {info['branch']}")
+            continue
+        changes[name] = gitutil.changed_files(repo, info["base_sha"])
+
+    # scope: no changes outside the plan, in any configured repo
+    branch = cfg.branch_name(state["id"], state["title"])
+    for name in cfg.repos:
+        if name in plan_paths:
+            continue
+        repo = cfg.repo_path(name)
+        if gitutil.is_repo(repo) and gitutil.branch_exists(repo, branch):
+            fail("scope", f"{name} has branch {branch} but is not in plan.json")
+    for name, files in changes.items():
+        mode = cfg.repo(name)["mode"]
+        if mode == "read" and files and name not in overrides:
+            fail("scope", f"{name} is a read repo and has no DEV-approved override")
+        for rel in files:
+            if not path_matches(rel, plan_paths.get(name, [])):
+                fail("scope", f"{name}/{rel} is outside the planned paths")
+            full = cfg.repo_path(name) / rel
+            if full.is_file() and full.stat().st_size > rules["max_file_bytes"]:
+                fail("scope", f"{name}/{rel} is larger than {rules['max_file_bytes']} bytes")
+
+    # secrets: report where, never the matched text
+    patterns = [re.compile(p) for p in rules["secret_patterns"]]
+    for name, info in state["repos"].items():
+        if name not in changes:
+            continue
+        for rel, line in gitutil.added_lines(cfg.repo_path(name), info["base_sha"]):
+            for idx, pattern in enumerate(patterns):
+                if pattern.search(line):
+                    fail("secrets", f"{name}/{rel} matches secret pattern #{idx + 1}")
+
+    # dependencies
+    manifests = set(rules["dependency_manifests"])
+    for name, files in changes.items():
+        for rel in files:
+            if Path(rel).name in manifests and (name, rel) not in approved_deps:
+                fail("dependencies", f"{name}/{rel} changed without an approved dependency_changes entry")
+
+    # repo-gates
+    for name, files in changes.items():
+        if not files:
+            continue
+        repo_cfg = cfg.repo(name)
+        kinds = {g["kind"] for g in repo_cfg["gates"]}
+        for kind in rules["required_gate_kinds"]:
+            if kind not in kinds:
+                fail("repo-gates", f"{name} has no gate of kind '{kind}'")
+        for gate in repo_cfg["gates"]:
+            timeout = min(gate.get("timeout_seconds", rules["gate_timeout_seconds"]), rules["gate_timeout_seconds"])
+            result = _run_command(cfg.repo_path(name), gate["run"], timeout)
+            result.update({"repo": name, "kind": gate["kind"]})
+            gate_runs.append(result)
+            if not result["passed"]:
+                fail("repo-gates", f"{name} {gate['kind']} gate failed ({result['reason']})")
+
+    # findings
+    for finding in trail.open_blocking():
+        fail("findings", f"{finding['id']} ({finding['source']}) is open: {finding['text'][:120]}")
+
+    passed = all(c["passed"] for c in checks.values())
+    state = trail.load()
+    state["gate_runs"] += 1
+    number = state["gate_runs"]
+    if not passed:
+        state["repair_rounds"] += 1
+    trail.save(state)
+    record = {
+        "round": number, "at": now(), "passed": passed, "repair_rounds": state["repair_rounds"],
+        "max_repair_rounds": rules["max_repair_rounds"], "rules": rules["source"],
+        "checks": checks, "commands": gate_runs, "changed": changes,
+    }
+    write_json(trail.file(f"gates/round-{number:02d}.json"), record)
+    for check, info in checks.items():
+        for problem in info["problems"]:
+            if check != "findings":
+                trail.add_finding("blocking", "gate", f"[{check}] {problem}")
+    if passed:
+        trail.advance("gate-passed", "ai", f"Quality Gate round {number} passed", internal=True)
+    elif state["repair_rounds"] >= rules["max_repair_rounds"]:
+        trail.advance("escalated", "ai", f"{state['repair_rounds']} failed Repair Rounds", internal=True)
+    record["state"] = trail.load()["state"]
+    return record
+
+
+def _run_command(cwd: Path, argv: list[str], timeout: int) -> dict[str, Any]:
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return {"run": argv, "passed": False, "reason": f"command not found: {argv[0]}", "exit_code": None,
+                "seconds": 0, "output": ""}
+    except subprocess.TimeoutExpired as exc:
+        out = (exc.stdout or "") + (exc.stderr or "") if isinstance(exc.stdout, str) else ""
+        return {"run": argv, "passed": False, "reason": f"timed out after {timeout}s", "exit_code": None,
+                "seconds": timeout, "output": out[-OUTPUT_LIMIT:]}
+    output = (proc.stdout + proc.stderr)[-OUTPUT_LIMIT:]
+    return {"run": argv, "passed": proc.returncode == 0, "reason": f"exit {proc.returncode}",
+            "exit_code": proc.returncode, "seconds": round(time.monotonic() - started, 2), "output": output}

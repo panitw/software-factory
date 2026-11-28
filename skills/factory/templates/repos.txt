@@ -1,0 +1,2 @@
+# Repos of the Apps this workspace works on, cloned beside this folder.
+# <repo> <branch> [url]

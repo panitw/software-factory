@@ -3,12 +3,12 @@
   "owner": {
     "name": "Panit Wechasil"
   },
-  "description": "Software Factory: governed, sandboxed agent execution with verification evidence.",
+  "description": "Software Factory: the Development Loop as agent skills with a deterministic Quality Gate.",
   "plugins": [
     {
       "name": "software-factory",
       "source": "./",
-      "description": "Software Factory v0.2: governed, sandboxed agent execution with verification evidence."
+      "description": "Software Factory v0.3: Development Loop skills (/factory) with a deterministic helper."
     }
   ]
 }
