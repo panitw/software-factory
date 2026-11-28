@@ -76,8 +76,10 @@ Record each issue with `factoryctl finding add <ID> --severity blocking|advisory
 
 1. Fix every open blocking Finding with source `code-review` or `output-review`.
    - An `output-review` Finding is the DEV's decision after agreeing it with PO, BA and QA, so it **overrides** details in `solution.md`. Record each such deviation under a `## Changes after Output Review` heading in `solution.md` (Finding id, what changed). Then Code Review will not flag it as "solution violated".
+   - If the Finding changes what an acceptance criterion or an Assumption says, update `intent.md` to match. Add a row to `## Answers` quoting the Finding, with role DEV, the Finding id and the date. The Review Pack reads `intent.md`, so it must match the code.
    - If a fix needs repos, paths or dependencies outside the approved plan, do not edit the plan. Stop and tell the DEV, who has to re-approve it. Commit with `<ID>: fix <F-id> <summary>`, then `factoryctl finding resolve <ID> <F-id> --note "<what changed>"`.
-2. Run `factoryctl gate run <ID>`.
+2. Re-review what you changed for these fixes (step 4, on that part of the diff only), and record any new Finding.
+3. Run `factoryctl gate run <ID>`.
    - **Passed:** the Intent is now `gate-passed`. Go to step 6.
    - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, briefly re-review only what you changed (step 4), and run the gate again. The helper counts Repair Rounds.
    - **State became `escalated`:** stop and go to step 6.

@@ -565,6 +565,14 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     if s == "verified" and state.get("complexity") == "complicated":
         return "DEV approval of breakdown.md"
     text = WAITING[s]
+    trail = Trail(cfg, state["id"]) if cfg is not None and state.get("id") else None
+    if trail and s == "solution-proposed":
+        approval = state.get("last_review") == "pass" and not trail.changed_since_review(state)
+        text = "DEV approval of solution.md" if approval else "Technical Review"
+    if trail and s == "needs-enrichment":
+        counts = questions_per_role(trail.file("questions.md"))
+        if counts:
+            text = "answers from " + ", ".join(f"{role} ({n})" for role, n in counts.items()) + ", see questions.md"
     if s in ("gathered", "needs-enrichment", "verified", "analysed", "solution-proposed", "solution-approved"):
         deps = unmet_dependencies(cfg, state)
         if deps and s == "solution-approved":
@@ -572,6 +580,19 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
         if deps:
             text += f" · builds after {', '.join(deps)} merge"
     return text
+
+
+def questions_per_role(path: Path) -> dict[str, int]:
+    """Numbered questions under each '## For <ROLE>' heading of questions.md."""
+    counts: dict[str, int] = {}
+    role = None
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        m = re.match(r"^##\s+For\s+(\S+)", line)
+        if m:
+            role = m.group(1)
+        elif role and re.match(r"^\d+\.\s", line):
+            counts[role] = counts.get(role, 0) + 1
+    return counts
 
 
 def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:

@@ -328,6 +328,7 @@ class LifecycleTests(TempCase):
         w.run("tech-review", "PAY-1", "pass", ok=False)  # no round written in tech-review.md
         w.review("pass")
         w.run("tech-review", "PAY-1", "pass", ok=False)  # the same round recorded twice
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "DEV approval of solution.md")
         w.run("intent", "advance", "PAY-1", "solution-approved", ok=False)  # confirm_solution needs dev
         w.write("design/decisions.md", "changed after review")
         self.assertIn("review it again", w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev", ok=False)["error"])
@@ -721,6 +722,23 @@ class UnitTests(unittest.TestCase):
         self.assertNotIn("App overview", page)  # sections are added only when they have items
         page = update_page(page, {"app-overview": {"PAY": "**PAY** (draft)"}})
         self.assertIn("## App overview (draft, generated from code)", page)
+
+    def test_status_counts_open_questions_per_role(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        w = Workspace(Path(tmp.name))
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story")
+        w.write("readiness.md", READY.replace("| 7 | Business rules & validation | OK |", "| 7 | Business rules & validation | GAP-BLOCKER |"))
+        w.write("questions.md", "# Open questions\n\n## For PO\n\n1. **[BLOCKER · DoR 7]** a?\n   (a) x\n2. b?\n\n## For BA\n\n## For QA\n\n1. c?\n")
+        w.run("intent", "advance", "PAY-1", "needs-enrichment")
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "answers from PO (2), QA (1), see questions.md")
+
+    def test_status_names_a_wait_for_every_state(self):
+        from factoryctl.trail import STATES, WAITING, waiting_on
+        self.assertEqual(set(WAITING), set(STATES))
+        for state in STATES:
+            self.assertTrue(waiting_on(None, {"state": state}), state)
 
     def test_readiness_needs_a_table(self):
         self.assertTrue(readiness_problems("no table"))
