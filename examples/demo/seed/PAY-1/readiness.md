@@ -5,7 +5,7 @@
 | 3 | Scope boundary | OK | Out of scope written from Business logic |
 | 4 | Target system | OK | pay-api `src/pay/payments.py` |
 | 5 | API contract | OK | `api/openapi.yaml` GET /payments/{id} |
-| 6 | Data | N/A | Reference is derived, not stored |
+| 6 | Data | ASSUMED | Reference is derived on read, not stored; `paid_on` is the payment date |
 | 7 | Business rules & validation | OK | Business logic: format and 1–999999 |
 | 8 | Error & edge cases | OK | AC-2 |
 | 9 | Dependencies | N/A | None |
@@ -14,4 +14,3 @@
 | 12 | Test data & verification | OK | AC-1 example |
 | 13 | Contradictions | OK | None found |
 | 14 | Unreadable inputs | OK | None |
-| – | Payment date meaning | ASSUMED | `paid_on` is the payment date |

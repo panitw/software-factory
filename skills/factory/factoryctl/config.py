@@ -12,6 +12,7 @@ from .util import ConfigError, safe_relative, slugify
 FACTORY_DIR = ".software-factory"
 CONFIG_NAME = "factory.toml"
 BUNDLED_GATE_RULES = Path(__file__).resolve().parent.parent / "references" / "gate-rules.default.toml"
+BUNDLED_CHECKLIST = Path(__file__).resolve().parent.parent / "references" / "definition-of-ready.md"
 
 KNOWN_CHECKS = {"repo-gates", "scope", "secrets", "dependencies", "findings"}
 LIST_RULES = ("required_checks", "required_gate_kinds", "dependency_manifests", "secret_patterns")
@@ -19,7 +20,7 @@ NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 
 SECTIONS: dict[str, dict[str, type]] = {
     "workspace": {"name": str, "repo_root": str, "git_host": str, "git_org": str, "branch_pattern": str},
-    "sources": {"tracker": str},
+    "sources": {"tracker": str, "jira_ac_field": str},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
     "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int},
@@ -42,7 +43,7 @@ CHOICES = {
 }
 DEFAULTS: dict[str, dict[str, Any]] = {
     "workspace": {"repo_root": "..", "git_host": "none", "git_org": "", "branch_pattern": "feature/{key}-{slug}"},
-    "sources": {"tracker": "markdown"},
+    "sources": {"tracker": "markdown", "jira_ac_field": ""},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},
     "loop": {"confirm_solution": True, "max_review_rounds": 2},
@@ -104,6 +105,11 @@ class Config:
 
     def app_of(self, repo: str) -> str:
         return self.repo(repo)["app"]
+
+    @property
+    def checklist(self) -> Path:
+        value = self.get("readiness", "checklist")
+        return BUNDLED_CHECKLIST if value == "default" else (self.root / value).resolve()
 
     def branch_name(self, key: str, title: str) -> str:
         return self.get("workspace", "branch_pattern").format(key=key, slug=slugify(title))
