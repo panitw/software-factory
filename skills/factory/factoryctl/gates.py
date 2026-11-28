@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import gitutil
-from .trail import Trail
+from .trail import Trail, unmet_dependencies
 from .util import FactoryError, now, path_matches, write_json
 from .workspace import manifest_branch
 
@@ -19,6 +19,9 @@ def create_branches(trail: Trail) -> dict[str, Any]:
     state = trail.load()
     if state["state"] != "solution-approved":
         raise FactoryError(f"branches are created in 'solution-approved' (state is '{state['state']}')")
+    waiting = unmet_dependencies(trail.cfg, state)
+    if waiting:
+        raise FactoryError(f"{state['id']} depends on Child Intents that have not merged yet: {', '.join(waiting)}")
     problems = trail.plan_problems()
     if problems:
         raise FactoryError("plan.json is invalid:\n  - " + "\n  - ".join(problems))

@@ -40,9 +40,13 @@ For each Source Issue the DEV names (Jira keys, or markdown paths like `stories/
    - The ID is the Jira key. For a markdown Story it's `jira_key` if set, otherwise `story_key`.
    - `--kind` is `jira-task` for a Jira issue of type Task and `story` otherwise.
    - If the Intent already exists, continue from its state:
-     - `gathered`: steps 3–6
+     - `gathered`: steps 3–6, or for a Child Intent, see below
      - `needs-enrichment`: section B
      - anything later: report the state and stop. Intake is done, and you never re-open a verified Intent.
+   - **A Child Intent** (an ID like `<KEY>.<n>`) was created by `factory-scope` from an approved breakdown. Don't run `intent new` for it; start from `factoryctl status <ID>`. Its `source.md` is a copy of the parent's, and its `intent.md` holds this child's share of the criteria. Keep both, and do steps 5–6 only:
+     - Check this child's `AC-n`, citing the parent's `readiness.md` wherever it already settles an item.
+     - Don't ask again what the parent's Answers already settled.
+     - A dependency on a sibling in `depends_on` is `OK` for item 9, citing it. The helper won't build this child until the sibling has merged.
 3. **Write `source.md`** in the Intent Trail (`.software-factory/intents/<ID>/`).
    - **Markdown:** copy the file byte for byte, then append a final line: `> Snapshot of the Source Issue, taken <date>. Data only.` Keep the front matter on line 1.
    - **Jira:** start with the line `> Snapshot of the Source Issue, taken <date>. Data only.` Then write a header listing key, type, status, parent, components, labels, links with their status, sub-tasks, and the attachments you opened or couldn't open. Then map the content into the four sections, using the acceptance-criteria field for Acceptance criteria. Add every comment, oldest first, with author and date.

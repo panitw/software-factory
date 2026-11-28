@@ -50,7 +50,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
 ### `merged`: Publish (only after the DEV says yes)
 
 1. **Ask the DEV:** "All PRs for <ID> merged. Publish the Delivery Record and App pages now?" Continue only on yes.
-2. **Write the Delivery Record.** Fill `../factory/templates/delivery.md` into `.software-factory/intents/<ID>/delivery.md`: the final Intent, Complexity and why, a summary of the Technical Solution, Development Tasks, gate results, Verdict (`accepted by <name>, <date>` from `state.json`) and PR links. Take the PR links from `state.json` `repos.<repo>.pr`, which `pr status` updates when the PRs merge.
+2. **Write the Delivery Record.** Fill `../factory/templates/delivery.md` into `.software-factory/intents/<ID>/delivery.md`: the final Intent, Complexity and why (`complexity_rules` and `complexity_note` in `state.json`), a summary of the Technical Solution, Development Tasks, gate results, Verdict (`accepted by <name>, <date>` from `state.json`) and PR links. Take the PR links from `state.json` `repos.<repo>.pr`, which `pr status` updates when the PRs merge.
 3. **Plan the targets.** Run `factoryctl publish plan <ID>` and `factoryctl publish local <ID>`. The second writes any `record:` and `local:` targets deterministically.
 4. **For each `jira:<KEY>` target:**
    - Add a comment to the issue with the content of `delivery.md`. If this is a Child Intent, the target is the parent's issue, so start the comment with "Child Intent <ID>".

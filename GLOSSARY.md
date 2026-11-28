@@ -49,7 +49,7 @@ The development-side contract derived from exactly one **Source Issue** (or from
 _Avoid_: Spec, requirement
 
 **Child Intent**:
-An **Intent** produced by breaking down a **Complicated** Intent.
+An **Intent** produced by breaking down a **Complicated** Intent, once the DEV approves the split. Each one is a separately shippable outcome. It may depend on earlier Child Intents of the same parent, and is then built only after they have merged.
 
 **Development Task**:
 One broken-down action that implements part of an **Intent**; the smallest unit of implementation.

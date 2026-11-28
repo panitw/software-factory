@@ -24,5 +24,5 @@ def parse(text: str) -> tuple[dict[str, str], str]:
 
 
 def render(meta: dict[str, str], body: str) -> str:
-    head = "\n".join(f"{k}: {v}" for k, v in meta.items())
-    return f"---\n{head}\n---\n{body.lstrip(chr(10))}"
+    head = "\n".join(f"{k}: {v}".rstrip() for k, v in meta.items())
+    return f"---\n{head}\n---\n{body}" + ("" if body.endswith("\n") else "\n")

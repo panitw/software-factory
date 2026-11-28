@@ -1,10 +1,10 @@
 # Demo walkthrough
 
-This takes the demo Source Issues through the stages built so far: **intake**, then **build → accept → publish**. Everything runs offline. There's no Jira, Confluence or GitHub; the local publish target and an `.md` Source Issue stand in for them.
+This takes the demo Source Issues through the stages built so far: **intake → scope**, then **build → accept → publish**. Everything runs offline. There's no Jira, Confluence or GitHub; the local publish target and an `.md` Source Issue stand in for them.
 
 This is a manual walkthrough of the skills. It is **not** automated proof that the AI behaves correctly. The deterministic part, the `factoryctl` helper, is covered by `tests/test_factoryctl.py`.
 
-> Scope and design ([#9](https://github.com/panitw/software-factory/issues/9), [#10](https://github.com/panitw/software-factory/issues/10)) and the `/factory` entry skill ([#11](https://github.com/panitw/software-factory/issues/11)) aren't built yet. Section 2 covers intake on its own. Sections 3–5 use `--seed-solution`, which creates PAY-1 already at `solution-approved`, as if scope and design had run. This document will be extended to the full loop in #11.
+> Design ([#10](https://github.com/panitw/software-factory/issues/10)) and the `/factory` entry skill ([#11](https://github.com/panitw/software-factory/issues/11)) aren't built yet. Sections 2 and 3 cover intake and scope on their own. Sections 4–6 use `--seed-solution`, which creates PAY-1 already at `solution-approved`, as if scope and design had run. This document will be extended to the full loop in #11.
 
 ## 1. Set up
 
@@ -18,7 +18,7 @@ You now have:
 
 ```text
 /tmp/factory-demo/
-  demo-workspace/        Factory Workspace: factory.toml, repos.txt, stories/PAY-1.md, tech-gov/, published/PAY.md
+  demo-workspace/        Factory Workspace: factory.toml, repos.txt, stories/PAY-{1,2,3}.md, tech-gov/, published/PAY.md
   pay-api/               App PAY, write repo (Python, stdlib unittest)
   pay-config/            App PAY, read repo
 ```
@@ -50,7 +50,42 @@ Answer as the DEV, quoting the PO:
 
 The answers are recorded verbatim in `intent.md` (`## Answers`, with who and when). `readiness.md` is re-checked, with the previous version kept as `readiness.prev.md`, and PAY-2 reaches `verified`, or gets a shorter list of questions. Try `factoryctl intent advance PAY-2 verified` while a gap is still open: the helper refuses. Expect DEV-owned questions as well, such as the endpoint contract or where the refund status is stored. You're the DEV, so answer those yourself the same way.
 
-## 3. Build
+## 3. Scope
+
+In the same demo as section 2, take PAY-1 and a third Story through intake and scope:
+
+```
+> /factory-intake stories/PAY-3.md
+> /factory-scope PAY-1
+> /factory-scope PAY-3
+```
+
+PAY-3 ("Payment receipts") is complete enough to reach `verified`. If intake asks a DEV-owned question, such as where payments are looked up, answer it yourself as in section 2.
+
+- **PAY-1 is Simple.** No rule fires: it adds a field to an existing endpoint, with one outcome. The skill records `--complexity simple` with a one-line reason and says it continues to design, asking nothing.
+- **PAY-3 is Complicated.** Two rules fire:
+  - `new-integration`: pay-api doesn't call the Notification service today. Search `pay-api` to confirm.
+  - `multiple-outcomes`: a receipt you can fetch is useful without the email.
+
+  The skill writes `breakdown.md` and stops with a proposal like this:
+
+  ```
+  PAY-3.1  Receipt endpoint     AC-1, AC-2, AC-3   depends on –
+  PAY-3.2  Email the receipt    AC-4, AC-5, AC-6, AC-7, AC-8   depends on PAY-3.1
+  ```
+
+Things to try before approving:
+- **Ask for a change**, for example "put AC-3 in its own child". The skill edits `breakdown.md` and shows it again. Nothing is created yet: `factoryctl status` still lists only PAY-3.
+- **Try to skip approval:** `factoryctl intent advance PAY-3 broken-down` without `--by dev` is refused.
+- **Try a bad split:** remove `AC-6` from the table and run `factoryctl intent advance PAY-3 broken-down --by dev`. The helper refuses, because AC-6 isn't assigned to any child. Put it back.
+
+Then approve: `approved`. The helper creates PAY-3.1 and PAY-3.2 in `gathered`, each with a copy of the parent's `source.md`. The skill writes each child's `intent.md`. Now `factoryctl status` shows:
+- PAY-3 is `broken-down`, waiting on its Child Intents.
+- The two children are in `gathered`, waiting on intake.
+
+Run `/factory-intake PAY-3.1 PAY-3.2` to verify the children. Once PAY-3.2 reaches `solution-approved`, `factoryctl branch create PAY-3.2` is refused until PAY-3.1 has merged, and `factoryctl status` says PAY-3.2 is waiting for PAY-3.1. Each child is published on its own, and the helper marks PAY-3 `published` after the last one.
+
+## 4. Build
 
 ```
 > /factory-build PAY-1
@@ -68,7 +103,7 @@ Things to check:
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
 
-## 4. Output Review
+## 5. Output Review
 
 ```
 > /factory-accept PAY-1
@@ -79,7 +114,7 @@ The skill writes `review.md`, the Review Pack, and stops, asking you to share it
 - **Reject once to see the loop:** `reject: the reference must be upper case`. That reason becomes a Blocking Finding, and the Intent goes back to `building`. Run `/factory-build PAY-1` to fix it, then `/factory-accept PAY-1` again.
 - **Then accept:** `accept`. There's no remote, so `pr open` lists the branch to merge instead of opening a PR.
 
-## 5. Merge and publish
+## 6. Merge and publish
 
 Merge the way a person would:
 

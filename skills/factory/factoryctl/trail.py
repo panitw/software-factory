@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +40,12 @@ READINESS_STATUSES = {"OK", "ASSUMED", "GAP-CLARIFY", "GAP-BLOCKER", "N/A"}
 NO_ASSUMPTION_ITEMS = ("acceptance criteria", "business rules")
 SEVERITIES = ("blocking", "advisory")
 SOURCES = ("code-review", "gate", "output-review")
+# The Complexity rules from the spec; any one of them makes an Intent Complicated.
+COMPLEXITY_RULES = ("new-integration", "new-data-store", "multiple-outcomes", "too-large")
+# Rules a parent's breakdown settles for its children: the new integration or store is the child's job.
+PARENT_ONLY_RULES = ("new-integration", "new-data-store")
+# A dependency is met once the Child Intent it names has merged.
+DEPENDENCY_MET = ("merged", "published")
 
 
 class Trail:
@@ -66,36 +73,46 @@ class Trail:
         return self.dir / name
 
     # --- creation -------------------------------------------------------
-    def create(self, kind: str, title: str, source: str, parent: str | None) -> dict[str, Any]:
+    def create(self, kind: str, title: str, source: str) -> dict[str, Any]:
         if self.exists():
             raise FactoryError(f"Intent {self.id} already exists")
         if kind not in ("story", "jira-task"):
             raise FactoryError("--kind must be 'story' or 'jira-task'")
         if not title.strip():
             raise FactoryError("--title must not be empty")
-        parent_trail = None
-        if parent:
-            parent_trail = Trail(self.cfg, parent)
-            pstate = parent_trail.load()
-            if not self.id.startswith(parent + ".") or not re.fullmatch(r"\d+", self.id[len(parent) + 1 :]):
-                raise FactoryError(f"a Child Intent of {parent} must be named {parent}.<n>")
-            if pstate["state"] != "verified":
-                raise FactoryError(f"Child Intents can only be added while {parent} is 'verified' (it is '{pstate['state']}')")
+        if "." in self.id:
+            raise FactoryError(f"{self.id} looks like a Child Intent; those are created from the parent's "
+                               "approved breakdown.md (intent advance <parent> broken-down --by dev)")
         source_type, source_ref = self._classify_source(source or self.id)
-        state = {
-            "id": self.id, "kind": kind, "title": title.strip(), "state": "gathered",
-            "source": source_ref, "source_type": source_type, "parent": parent, "children": [],
-            "complexity": None, "repos": {}, "review_rounds": 0, "last_review": None,
+        state = self._new_state(kind, title.strip(), source_ref, source_type, None, [], "created")
+        self.save(state)
+        return state
+
+    def _new_state(self, kind: str, title: str, source: str, source_type: str, parent: str | None,
+                   depends_on: list[str], note: str) -> dict[str, Any]:
+        return {
+            "id": self.id, "kind": kind, "title": title, "state": "gathered",
+            "source": source, "source_type": source_type, "parent": parent, "children": [],
+            "depends_on": depends_on, "complexity": None, "repos": {}, "review_rounds": 0, "last_review": None,
             "repair_rounds": 0, "gate_runs": 0, "rejections": 0, "verdict": None,
-            "history": [{"from": None, "to": "gathered", "by": "ai", "at": now(), "note": "created"}],
+            "history": [{"from": None, "to": "gathered", "by": "ai", "at": now(), "note": note}],
             "created_at": now(),
         }
-        self.save(state)
-        if parent_trail:
-            pstate = parent_trail.load()
-            pstate["children"].append(self.id)
-            parent_trail.save(pstate)
-        return state
+
+    def _create_children(self, state: dict[str, Any], rows: list[dict[str, Any]]) -> list[str]:
+        """Child Intents from an approved breakdown.md, each in 'gathered' with the parent's snapshot."""
+        existing = [row["id"] for row in rows if Trail(self.cfg, row["id"]).exists()]
+        if existing:
+            raise FactoryError(f"Child Intents already exist: {existing}; nothing was created")
+        created = []
+        for row in rows:
+            child = Trail(self.cfg, row["id"])
+            child.save(child._new_state(state["kind"], row["title"], state["source"], state["source_type"],
+                                        self.id, row["depends_on"], f"created from {self.id} breakdown.md"))
+            if self.file("source.md").exists():
+                shutil.copyfile(self.file("source.md"), child.file("source.md"))
+            created.append(row["id"])
+        return created
 
     def _classify_source(self, source: str) -> tuple[str, str]:
         for base in (Path.cwd(), self.cfg.root):
@@ -132,6 +149,12 @@ class Trail:
             state["last_review"] = None
         if to == "solution-approved":
             state["plan_fingerprint"] = self.plan_fingerprint()
+        if to == "broken-down":
+            if not note.strip():
+                raise FactoryError(f"{self.id}: record the DEV's decision with --note (approved as proposed, or what changed)")
+            rows = breakdown_rows(self)
+            state["children"] = self._create_children(state, rows)
+            state["breakdown"] = rows  # the approved split; breakdown.md is only its readable copy from here on
         state["state"] = to
         state["history"].append({"from": frm, "to": to, "by": by, "at": now(), "note": note})
         self.save(state)
@@ -146,14 +169,26 @@ class Trail:
         if all(Trail(self.cfg, c).load()["state"] == "published" for c in state["children"]):
             self.advance("published", "ai", "all Child Intents published", internal=True)
 
-    def set_complexity(self, value: str, rule: str) -> dict[str, Any]:
+    def set_complexity(self, value: str, rules: list[str], note: str = "") -> dict[str, Any]:
         if value not in ("simple", "complicated"):
             raise FactoryError("--complexity must be 'simple' or 'complicated'")
+        unknown = [r for r in rules if r not in COMPLEXITY_RULES]
+        if unknown:
+            raise FactoryError(f"unknown Complexity rule {unknown}; the rules are {', '.join(COMPLEXITY_RULES)}")
+        if value == "complicated" and not rules:
+            raise FactoryError(f"a Complicated Intent needs --rule naming what fired: {', '.join(COMPLEXITY_RULES)}")
+        if value == "simple" and rules:
+            raise FactoryError("a Simple Intent has no Complexity rule that fired; drop --rule")
         state = self.load()
         if state["state"] != "verified":
             raise FactoryError(f"complexity is set while 'verified' (state is '{state['state']}')")
+        settled = [r for r in rules if r in PARENT_ONLY_RULES]
+        if state.get("parent") and settled:
+            raise FactoryError(f"{settled} was settled when {state['parent']} was broken down; a Child Intent is "
+                               "Complicated only if it still has multiple-outcomes or is too-large")
         state["complexity"] = value
-        state["complexity_rule"] = rule
+        state["complexity_rules"] = rules
+        state["complexity_note"] = note
         self.save(state)
         self._set_intent_meta("complexity", value)
         return state
@@ -371,14 +406,135 @@ def _needs_enrichment(t: Trail, state: dict, by: str) -> list[str]:
 
 def _analysed(t: Trail, state: dict, by: str) -> list[str]:
     problems = [] if state["complexity"] == "simple" else ["complexity must be 'simple' (run intent set --complexity)"]
+    if t.file("breakdown.md").exists():
+        problems.append("a Simple Intent has no breakdown.md; delete it (or set --complexity complicated)")
     return problems + _needs("impact.md")(t, state, by)
 
 
 def _broken_down(t: Trail, state: dict, by: str) -> list[str]:
     problems = [] if state["complexity"] == "complicated" else ["complexity must be 'complicated'"]
-    if not state["children"]:
-        problems.append("create the Child Intents first (intent new KEY.n --parent KEY)")
+    return problems + breakdown_problems(t)
+
+
+AC_RE = re.compile(r"\bAC-(\d+)\b")
+BREAKDOWN_COLUMNS = ("child", "title", "acceptance criteria", "depends on")
+RANGE_RE = re.compile(r"AC-\d+\s*(?:\.\.|–|—|-|to)\s*(?:AC-)?\d+")
+NO_DEPENDENCY = {"", "-", "–", "—", "none", "n/a"}
+
+
+def _plain(cell: str) -> str:
+    """A table cell without markdown emphasis or code marks."""
+    return cell.replace("**", "").replace("`", "").strip("*_ ").strip()
+
+
+def _table(text: str) -> list[list[str]]:
+    return [[c.strip() for c in row.strip().strip("|").split("|")]
+            for row in text.splitlines() if row.strip().startswith("|")]
+
+
+def parent_acs(t: Trail) -> list[str]:
+    """AC ids in the '## Acceptance criteria' section of intent.md."""
+    path = t.file("intent.md")
+    if not path.exists():
+        return []
+    m = re.search(r"^##\s+Acceptance criteria\s*$(.*?)(?=^##\s|\Z)", path.read_text(encoding="utf-8"), re.M | re.S)
+    return sorted({f"AC-{n}" for n in AC_RE.findall(m.group(1))} if m else set(), key=lambda a: int(a[3:]))
+
+
+def _parse_breakdown(t: Trail) -> tuple[list[dict[str, Any]], list[str]]:
+    path = t.file("breakdown.md")
+    if not path.exists():
+        return [], ["breakdown.md is missing (write it from templates/breakdown.md and get the DEV's approval)"]
+    rows = _table(path.read_text(encoding="utf-8"))
+    header = next((r for r in rows if r and _plain(r[0]).lower() == "child"), None)
+    if header is None:
+        return [], ["breakdown.md has no table whose first column is 'Child'"]
+    cols = {_plain(name).lower(): i for i, name in enumerate(header)}
+    missing = [c for c in BREAKDOWN_COLUMNS if c not in cols]
+    if missing:
+        return [], [f"breakdown.md table is missing columns: {missing}"]
+    out, problems = [], []
+    for r in rows[rows.index(header) + 1:]:
+        if not r or all(set(c) <= set("-: ") for c in r):
+            continue  # the |---| separator
+        cell = lambda name: _plain(r[cols[name]]) if cols[name] < len(r) else ""  # noqa: E731
+        cid = cell("child")
+        if not re.fullmatch(re.escape(t.id) + r"\.\d+", cid):
+            problems.append(f"breakdown.md row {r[0]!r} is not a Child Intent of {t.id} (expected {t.id}.<n>)")
+            continue
+        acs_cell = cell("acceptance criteria")
+        if RANGE_RE.search(acs_cell):
+            problems.append(f"{cid}: list each acceptance criterion (AC-1, AC-2, …), not a range")
+        deps = []
+        for token in re.split(r"[,;\s]+", cell("depends on")):
+            if token.lower() in NO_DEPENDENCY:
+                continue
+            if not re.fullmatch(re.escape(t.id) + r"\.\d+", token):
+                problems.append(f"{cid} depends on {token!r}, which is not a Child Intent of {t.id}")
+            else:
+                deps.append(token)
+        out.append({"id": cid, "title": cell("title"), "acs": sorted(set(f"AC-{n}" for n in AC_RE.findall(acs_cell)),
+                    key=lambda a: int(a[3:])), "depends_on": deps})
+    return out, problems
+
+
+def breakdown_rows(t: Trail) -> list[dict[str, Any]]:
+    rows, problems = _parse_breakdown(t)
+    if problems:
+        raise FactoryError("; ".join(problems))
+    return rows
+
+
+def breakdown_problems(t: Trail) -> list[str]:
+    rows, problems = _parse_breakdown(t)
+    if problems:
+        return problems
+    if len(rows) < 2:
+        problems.append("breakdown.md needs at least two Child Intents (one child means the Intent is Simple)")
+    seen: list[str] = []
+    for n, row in enumerate(rows, start=1):
+        if row["id"] != f"{t.id}.{n}":
+            problems.append(f"Child Intents are numbered in order: expected {t.id}.{n}, found {row['id']}")
+        if not row["title"]:
+            problems.append(f"{row['id']} has no title")
+        if not row["acs"]:
+            problems.append(f"{row['id']} covers no acceptance criterion")
+        later = [d for d in row["depends_on"] if d not in seen]
+        if later:
+            problems.append(f"{row['id']} may depend only on earlier Child Intents, not {later}")
+        seen.append(row["id"])
+    acs = parent_acs(t)
+    if not acs:
+        problems.append("intent.md has no AC-n under '## Acceptance criteria' to split")
+    covered = {a for row in rows for a in row["acs"]}
+    problems += [f"{a} is not assigned to any Child Intent" for a in acs if a not in covered]
+    problems += [f"{a} is not an acceptance criterion of {t.id}" for a in sorted(covered - set(acs))]
     return problems
+
+
+def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
+    s = state["state"]
+    if s == "verified" and state.get("complexity") == "simple":
+        return "design"
+    if s == "verified" and state.get("complexity") == "complicated":
+        return "DEV approval of breakdown.md"
+    text = WAITING[s]
+    if s in ("gathered", "needs-enrichment", "verified", "analysed", "solution-proposed", "solution-approved"):
+        deps = unmet_dependencies(cfg, state)
+        if deps and s == "solution-approved":
+            return f"{', '.join(deps)} to merge"
+        if deps:
+            text += f" · builds after {', '.join(deps)} merge"
+    return text
+
+
+def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
+    out = []
+    for dep in state.get("depends_on", []):
+        dep_state = Trail(cfg, dep).load()["state"]
+        if dep_state not in DEPENDENCY_MET:
+            out.append(f"{dep} ({dep_state})")
+    return out
 
 
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
