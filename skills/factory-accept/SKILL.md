@@ -59,8 +59,8 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
    - Then run `factoryctl publish mark <ID> jira:<KEY> ok`, or `failed --detail "<error>"`.
 5. **For each `confluence:<APP>` target** (page ID from `factory.toml` `[[apps]]`):
    - Read the page through the MCP.
-   - The page has four factory-owned sections, each a level-2 heading: **API spec**, **Sequence diagrams**, **Architecture decisions** and **Change log**. Add any that are missing at the end of the page.
-   - Inside each section, an item starts with a bold key line: the API spec path, `<ID>/sequence-*.mmd` for a diagram, or the Intent ID for a decision. Replace the items with this Intent's keys and keep every other item.
+   - The page has factory-owned sections, each a level-2 heading: **API spec**, **Sequence diagrams**, **Architecture decisions** and **Change log**, plus **App overview (draft, generated from code)** when the trail has `design/app-<APP>.md`. Add a missing section at the end of the page only when this Intent has an item for it.
+   - Inside each section, an item starts with a bold key line: the App name for the overview, the API spec path, `<ID>/sequence-*.mmd` for a diagram, or the Intent ID for a decision. Replace the items with this Intent's keys and keep every other item.
    - In Change log, append `<ID> · <date> · <title> · <PR links>`.
    - Diagrams go in as Mermaid when `publish.diagrams = "mermaid-macro"`. Otherwise use a rendered image, with the Mermaid source in a collapsed code block.
    - Never modify content outside these sections.

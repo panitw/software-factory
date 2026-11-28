@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from . import frontmatter
 from .config import Config
-from .util import FactoryError, check_id, now, read_json, safe_relative, write_json
+from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, write_json
 
 STATES = [
     "gathered", "needs-enrichment", "verified", "broken-down", "analysed", "solution-proposed",
@@ -209,9 +209,21 @@ class Trail:
         state = self.load()
         if state["state"] != "solution-proposed":
             raise FactoryError(f"Technical Review happens in 'solution-proposed' (state is '{state['state']}')")
+        reviews = state.setdefault("reviews", [])
+        path = self.file("tech-review.md")
+        written = len(ROUND_RE.findall(path.read_text(encoding="utf-8"))) if path.exists() else 0
+        if written <= len(reviews):
+            raise FactoryError(f"{self.id}: append round {len(reviews) + 1} to tech-review.md ('## Round {len(reviews) + 1} · …') "
+                               "before recording it")
+        digest = self.solution_digest()
+        if result != "question" and state.get("last_review") == "fail" and state.get("reviewed_digest") == digest:
+            raise FactoryError(f"{self.id}: the last review failed and solution.md, plan.json and design/ are unchanged; "
+                               "revise the solution before reviewing again (or record a question for the DEV)")
         state["last_review"] = result
-        if result == "fail":
-            state["review_rounds"] += 1
+        state["reviewed_digest"] = digest
+        # max_review_rounds counts failed rounds in a row; a pass starts the count again
+        state["review_rounds"] = state["review_rounds"] + 1 if result == "fail" else 0
+        reviews.append({"round": len(reviews) + 1, "result": result, "at": now(), "note": note})
         self.save(state)
         cap = self.cfg.get("loop", "max_review_rounds")
         if result == "question":
@@ -286,6 +298,20 @@ class Trail:
             raise FactoryError(f"{self.id}: plan.json is missing")
         return plan
 
+    def solution_digest(self) -> str:
+        """Hash of what Technical Review looks at: solution.md, plan.json and every file in design/."""
+        h = hashlib.sha256()
+        files = [self.file("solution.md"), self.file("plan.json")]
+        design = self.file("design")
+        files += sorted(p for p in design.rglob("*") if p.is_file()) if design.is_dir() else []
+        for path in files:
+            if path.is_file():
+                h.update(str(path.relative_to(self.dir)).encode() + b"\0" + path.read_bytes() + b"\0")
+        return h.hexdigest()
+
+    def changed_since_review(self, state: dict[str, Any]) -> bool:
+        return bool(state.get("reviewed_digest")) and state["reviewed_digest"] != self.solution_digest()
+
     def plan_fingerprint(self) -> str:
         """Hash of the approved plan, ignoring Development Task progress."""
         plan = {k: v for k, v in self.plan().items() if k != "tasks"}
@@ -315,14 +341,33 @@ class Trail:
             if not (isinstance(paths, list) and paths and all(isinstance(p, str) and safe_relative(p) for p in paths)):
                 problems.append(f"plan repo '{name}' needs 'paths': relative globs inside the repo")
         overrides = {o.get("repo"): o for o in plan.get("read_overrides", []) if isinstance(o, dict)}
+        for name in overrides:
+            if name not in names or self.cfg.repo(name)["mode"] != "read":
+                problems.append(f"read_overrides names {name!r}, which is not a read repo in the plan")
         for name in names:
             if self.cfg.repo(name)["mode"] == "read":
                 o = overrides.get(name)
                 if not o or o.get("approved_by_dev") is not True or not o.get("reason"):
                     problems.append(f"'{name}' is a read repo: it needs a read_overrides entry with a reason and approved_by_dev = true")
+        manifests = set(self.cfg.gate_rules()["dependency_manifests"])
         for dep in plan.get("dependency_changes", []):
             if not (isinstance(dep, dict) and dep.get("repo") in names and dep.get("file") and dep.get("reason")):
                 problems.append(f"dependency_changes entry needs repo (in plan), file and reason: {dep!r}")
+            elif Path(dep["file"]).name not in manifests:
+                problems.append(f"dependency_changes file {dep['file']!r} is not a dependency manifest {sorted(manifests)}")
+        paths_of = {e["name"]: e.get("paths", []) for e in repos if isinstance(e, dict) and e.get("name") in names}
+        api_dir = self.file("design") / "api"
+        for repo_dir in sorted(p for p in api_dir.iterdir() if p.is_dir() and any(f.is_file() for f in p.rglob("*"))) if api_dir.is_dir() else []:
+            spec = self.cfg.repos.get(repo_dir.name, {}).get("api_spec")
+            if repo_dir.name not in names or not spec:
+                problems.append(f"design/api/{repo_dir.name}/ needs a plan repo with an api_spec in factory.toml")
+                continue
+            for f in sorted(p for p in repo_dir.rglob("*") if p.is_file()):
+                if f.relative_to(repo_dir).as_posix() != Path(spec).name:
+                    problems.append(f"design/api/{repo_dir.name}/{f.relative_to(repo_dir).as_posix()} must be named "
+                                    f"{Path(spec).name}, the file at api_spec = {spec!r}")
+            if not path_matches(spec, paths_of.get(repo_dir.name, [])):
+                problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
         ids = set()
         for task in plan.get("tasks", []):
             if not (isinstance(task, dict) and task.get("id") and task.get("title")):
@@ -416,6 +461,7 @@ def _broken_down(t: Trail, state: dict, by: str) -> list[str]:
     return problems + breakdown_problems(t)
 
 
+ROUND_RE = re.compile(r"^##\s+Round\b", re.M)
 AC_RE = re.compile(r"\bAC-(\d+)\b")
 BREAKDOWN_COLUMNS = ("child", "title", "acceptance criteria", "depends on")
 RANGE_RE = re.compile(r"AC-\d+\s*(?:\.\.|–|—|-|to)\s*(?:AC-)?\d+")
@@ -538,14 +584,30 @@ def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
 
 
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
-    return _needs("solution.md")(t, state, by) + t.plan_problems()
+    problems = _needs("solution.md")(t, state, by) + t.plan_problems()
+    if state["state"] == "analysed" and read_json(t.file("plan.json"), {}).get("tasks"):
+        problems.append("plan.json 'tasks' must be empty at design; build fills them")
+    return problems
 
 
 def _solution_approved(t: Trail, state: dict, by: str) -> list[str]:
     problems = [] if state["last_review"] == "pass" else ["the last Technical Review must be 'pass'"]
+    if state["last_review"] == "pass" and state.get("reviewed_digest") != t.solution_digest():
+        problems.append("solution.md, plan.json or design/ changed after the last Technical Review; review it again")
     if t.cfg.get("loop", "confirm_solution") and by != "dev":
         problems.append("confirm_solution = true: the DEV must approve (--by dev)")
+    elif by != "dev":
+        plan = read_json(t.file("plan.json"), {})
+        if isinstance(plan, dict) and (plan.get("read_overrides") or plan.get("dependency_changes")):
+            problems.append("the plan changes a read repo or a dependency: the DEV must approve (--by dev)")
     return problems + t.plan_problems()
+
+
+def _resume_build(t: Trail, state: dict, by: str) -> list[str]:
+    came_from = next((h["from"] for h in reversed(state["history"]) if h["to"] == "escalated"), None)
+    if came_from != "building":
+        return [f"this escalation came from '{came_from}', not from building; resume with 'solution-proposed'"]
+    return []
 
 
 def _in_review(t: Trail, state: dict, by: str) -> list[str]:
@@ -567,7 +629,7 @@ TRANSITIONS: dict[tuple[str, str], tuple[Guard | None, str, bool]] = {
     ("solution-approved", "building"): (None, "branch create", False),
     ("building", "gate-passed"): (None, "gate run", False),
     ("building", "escalated"): (None, "gate run", False),
-    ("escalated", "building"): (None, "", True),
+    ("escalated", "building"): (_resume_build, "", True),
     ("escalated", "solution-proposed"): (_solution_proposed, "", True),
     ("gate-passed", "in-review"): (_in_review, "", False),
     ("in-review", "building"): (None, "verdict reject", False),

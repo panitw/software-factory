@@ -9,6 +9,7 @@ from .trail import Trail
 from .util import FactoryError, now, read_json, today, write_json, write_text
 
 SECTIONS = [
+    ("app-overview", "App overview (draft, generated from code)"),
     ("api-spec", "API spec"),
     ("sequence-diagrams", "Sequence diagrams"),
     ("architecture-decisions", "Architecture decisions"),
@@ -102,6 +103,9 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
     state = trail.load()
     design = trail.file("design")
     items: dict[str, dict[str, str]] = {key: {} for key, _ in SECTIONS}
+    draft = design / f"app-{app}.md"
+    if draft.is_file():  # written by design only when the App had no page to read
+        items["app-overview"][app] = f"**{app}** (draft by {state['id']}; replace with a written overview)\n\n{draft.read_text(encoding='utf-8').rstrip()}"
     api_dir = design / "api"
     if api_dir.is_dir():
         for path in sorted(p for p in api_dir.rglob("*") if p.is_file()):
@@ -129,6 +133,8 @@ def update_page(text: str, sections: dict[str, dict[str, str]]) -> str:
     for key, heading in SECTIONS:
         begin, end = f"<!-- factory:begin {key} -->", f"<!-- factory:end {key} -->"
         if begin not in text:
+            if not sections.get(key):
+                continue  # don't add an empty section the page never had
             text = text.rstrip("\n") + f"\n\n## {heading}\n\n{begin}\n{end}\n"
         start = text.index(begin) + len(begin)
         stop = text.index(end, start)
