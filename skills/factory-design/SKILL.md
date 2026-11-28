@@ -43,7 +43,7 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
 
 1. **Find the affected Apps and repos.** Start from `readiness.md` item 4. Confirm it with a code search across every repo in `factory.toml`, including `read` repos.
 2. **Read each affected App's page** (the Existing Apps KB):
-   - `[knowledge] existing_apps = "confluence"`: the page with that App's `confluence_page_id`, through the Confluence MCP.
+   - `[knowledge] existing_apps = "confluence"`: the page with that App's `confluence_page_id`, through the Atlassian MCP, on the site in `[sources] atlassian_site`.
    - `"local"`: `publish.local_dir/<APP>.md`.
 
    **No page, or a page with no human-written text?** A page has no human-written text when everything below its title is inside factory-owned sections: between `<!-- factory:begin … -->` and `<!-- factory:end … -->` markers on a local page, or under the factory's level-2 headings (App overview, API spec, Sequence diagrams, Architecture decisions, Change log) on Confluence. In that case, write `design/app-<APP>.md` from `../factory/templates/app-overview.md`: an overview generated from the code, with a citation for each claim. Publish adds it to the page, marked as a draft. Never write an overview for an App whose page already has human-written text.

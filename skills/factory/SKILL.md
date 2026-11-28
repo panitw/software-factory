@@ -19,12 +19,15 @@ Paths in this file are relative to this skill's folder:
 - **Stage skills make the decisions.** You choose which stage to run; the stage and the helper do the work. Never call `intent advance`, `verdict` or `publish mark` yourself, except as a stage skill says.
 - **A stage's "stop" ends that stage, not your turn.** When a stage reports and stops without waiting on a person, carry on as step 8 says.
 - **Use `--by dev` only for a decision the DEV made in this conversation, in their words.**
+- **Setup problems point to init.** If a command fails because of the machine or the workspace (a missing tool, `gh` or the Atlassian MCP not signed in, a repo not cloned, a configuration error), say what failed and suggest `/factory init`, which checks everything and says how to fix it. Don't run those checks on every call.
 
 ## 1. Find the workspace
 
 Run `factoryctl status --json`.
 - **"no .software-factory/factory.toml":** the DEV isn't in a Factory Workspace. Offer `/factory init` if this folder should become one; otherwise ask them to `cd` into theirs.
-- **A configuration error (exit code 2):** show it, point at `.software-factory/factory.toml`, and stop.
+- **A configuration error (exit code 2):** show it, point at `.software-factory/factory.toml`, suggest `/factory init`, and stop.
+
+`init` skips this step and goes straight to step 5.
 
 ## 2. Check merged PRs (every time)
 
@@ -35,7 +38,7 @@ For each Intent in `accepted`, run `factoryctl pr status <ID>`. For each one tha
 | The DEV writes | Meaning | Go to |
 |---|---|---|
 | `status`, "where are we?" | report | 4 |
-| `init` | set up this repo as a Factory Workspace | 5 |
+| `init`, `init --deep` | check this machine and workspace, and set up what's missing | 5 |
 | `add-app NAME` | add an App's repos | 5 |
 | one or more keys, child IDs or Story paths: `PAY-123 PAY-124`, `PAY-3.1`, `stories/PAY-1.md` | start or resume those Intents | 6 |
 | `epic PAY-100` | every child issue of that epic, in order | 6, after listing them |
@@ -64,8 +67,65 @@ Put Child Intents under their parent. Then stop. `status` itself changes nothing
 
 ## 5. Workspace setup
 
-- **`init`:** run `factoryctl workspace init`. It never overwrites anything. Then go through `.software-factory/factory.toml` with the DEV: name, `git_host` and `git_org`, `[knowledge]` (Tech Gov KB, Existing Apps KB), `[publish]`. Run `factoryctl config check` and fix what it reports. Suggest committing `factory.toml`, `repos.txt` and `.gitignore`, so the team shares them.
-- **`add-app NAME`:** run `factoryctl workspace add-app NAME --list` and show the candidate repos. Ask which to add and which may be written to; `read` is the default. Then run `factoryctl workspace add-app NAME --repos <r1,r2> --write <r1>`. Ask the DEV for each write repo's test and lint commands, and add them to `factory.toml` as argv arrays, exactly as given. Never invent a command. Then run `factoryctl config check`.
+### `init`
+
+Everyone runs `/factory init` once, on their own machine, and may run it again at any time to re-check. The first run for a workspace also sets it up; a later run, such as a DEV joining the team, sets up only what's missing on their machine. It never overwrites anything and records nothing: what's set up is read from the files every time.
+
+1. **Basic checks.** Run `factoryctl preflight --json`.
+   - **The helper can't start** ("Python 3.11+ is required"): report ✗ Python with the fix "install Python 3.11 or newer, or set `FACTORY_PYTHON`", and stop.
+   - **`python`, `git` or `git-user` fails:** show each fix, and stop.
+   - **`workspace-git` fails:** ask "This folder isn't a git repo. Is it the new Factory Workspace? I can run `git init` here." Run `git init` only on a yes. Otherwise ask the DEV to clone the team's workspace, or `cd` into it, and stop.
+2. **Set up what's missing.** Run `factoryctl workspace init`. It adds only missing files, and names what it created.
+   - **It created `factory.toml`:** this is the workspace's first run. Do the first-run setup below.
+   - **Otherwise:** run `factoryctl workspace sync`, which clones every repo in `repos.txt` that isn't cloned yet. Don't change `factory.toml`. If a clone fails, note the error and carry on: step 3 reports the repo with its fix.
+3. **Check again.** Run `factoryctl preflight --json`, with `--deep` if the DEV wrote `init --deep`. Then run its `agent_checks` (below).
+4. **Report** (below).
+
+**First-run setup.** Go through `factory.toml` with the DEV one group at a time. Ask for each value, and write only what they confirm. Where the Atlassian MCP can list the options, show them and let the DEV choose. If it isn't connected yet, ask the DEV to type the value; step 3 then reports the sign-in.
+- **`[workspace]`:** `name`, `git_host` and `git_org`.
+- **`[sources]`:** `tracker`. When Jira or Confluence is used (tracker `jira`, `existing_apps = "confluence"` or `publish.target = "confluence"`):
+  - **`atlassian_site`:** list the sites with `getAccessibleAtlassianResources`, and write the host the DEV picks, such as `example.atlassian.net`.
+  - **`jira_ac_field`** (tracker `jira`): show the Jira fields with "acceptance" in their name, plus "none: the acceptance criteria are in the description". Write the chosen display name, or leave the key out.
+- **`[knowledge]`:** the Tech Gov KB entries, `existing_apps` and, if the organisation has them, `gate_rules`.
+- **`[publish]`:** `target`, `diagrams` and `local_dir`.
+- **Apps:** ask which Apps this workspace works on, and do `add-app` (below) for each one.
+
+Then run `factoryctl config check` and fix what it reports with the DEV. Suggest committing `factory.toml`, `repos.txt` and `.gitignore`, so the rest of the team gets the same setup by running `/factory init`.
+
+**Agent checks.** The helper lists in `agent_checks` the checks only this agent can do, and only those the configuration needs. Run each one:
+
+| Check | How | ✓ shows |
+|---|---|---|
+| `atlassian-signin` | `atlassianUserInfo` | the account name |
+| `atlassian-site-access` | `getAccessibleAtlassianResources` lists `atlassian_site`. Use that site's cloud ID from now on | the site |
+| `jira-ac-field` | a Jira field with that display name exists | the field |
+| `confluence-page:<APP>` | `getConfluenceContent` reads the page | the page title, so the DEV can confirm it's the right page |
+| `tech-gov-skill:<name>` | the skill is among the skills available to you | the skill |
+
+A missing tool or an error is ✗, with the check's `fix`. If `atlassian-signin` fails, show the other Atlassian checks as "– needs sign-in". Never try a write to test access: the helper's notes say write access is first used at Publish.
+
+**Report.** One line per group, then a line for each ✗ and ! with its fix:
+
+```
+/factory init: not ready (1 to fix, 1 warning)
+Machine     ✓ Python 3.12  ✓ git  ✓ git user: Dev Example <dev@example.com>
+Workspace   ✓ git repo  ✓ factory.toml  ✓ repos.txt  ✓ .gitignore
+GitHub      ✓ gh  ✓ signed in  ✓ can see example-org
+Repos       ✓ pay-api (write, main)  ✗ pay-api gates  ✓ pay-config (read, main)
+Knowledge   ✓ Tech Gov KB  ! no App page for PAY yet
+Atlassian   ✓ signed in as Dev Example  ✓ example.atlassian.net  ✓ PAY page "Payments"  – write access not checked
+✗ pay-api gates: not found: golangci-lint. Install the tools the gate commands need, or fix them in factory.toml.
+! app-pages: design writes an App overview from the code until a page exists.
+```
+
+- **✓** passed, **✗** a required check failed, **!** a warning, **–** not needed by this configuration, or not run.
+- A check is required only when the configuration needs it. The helper's `fail`, and a failed agent check, are ✗; its `warn` is !.
+- Any ✗: "Fix these, then run `/factory init` again." Otherwise say it's ready, and what's next: `/factory add-app NAME` if there are no Apps, or `/factory <KEY>`.
+- Without `--deep`, gate commands are only looked up, not run. Mention `/factory init --deep`, which runs each `write` repo's gates once on its base branch. A `deep:<repo>` warning means the base branch already fails, so every Intent's Quality Gate in that repo will fail too.
+
+### `add-app NAME`
+
+Run `factoryctl workspace add-app NAME --list` and show the candidate repos. Ask which to add and which may be written to; `read` is the default. When App pages are in Confluence, search Confluence for the App's name, show the pages found, and ask which is the App's page. Then run `factoryctl workspace add-app NAME --repos <r1,r2> --write <r1> [--page-id <id>]`. Ask the DEV for each write repo's test and lint commands, and add them to `factory.toml` as argv arrays, exactly as given. Never invent a command. Then run `factoryctl config check`.
 
 ## 6. Start or resume
 

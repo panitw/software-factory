@@ -4,12 +4,14 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "skills" / "factory"))
@@ -199,6 +201,9 @@ class ConfigTests(TempCase):
         self.assertEqual(result["created"], [])
         self.assertEqual(before, (w.ws / ".software-factory" / "factory.toml").read_text())
         self.assertIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())
+        with contextlib.chdir(w.ws / "stories"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["workspace", "init"]), 0)
+        self.assertFalse((w.ws / "stories" / ".software-factory").exists())
 
     def test_template_is_valid(self):
         ws = self.tmp / "x-workspace"
@@ -269,6 +274,144 @@ class WorkspaceTests(TempCase):
         # second run is idempotent
         w.run("workspace", "add-app", "WEB", "--write", "web-ui")
         self.assertEqual((w.ws / "repos.txt").read_text().count("web-ui"), 1)
+
+
+def run_in(path: Path, *args: str) -> dict:
+    out = io.StringIO()
+    with contextlib.chdir(path), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = main([*args, "--json"])
+    data = json.loads(out.getvalue())
+    data["exit"] = code
+    return data
+
+
+def by_id(result: dict) -> dict[str, dict]:
+    return {c["id"]: c for c in result["checks"]}
+
+
+class PreflightTests(TempCase):
+    def edit_config(self, w: Workspace, old: str, new: str) -> None:
+        path = w.ws / ".software-factory" / "factory.toml"
+        text = path.read_text()
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1))
+
+    def test_outside_a_workspace_reports_setup_and_skips_the_rest(self):
+        empty = self.tmp / "new-folder"
+        empty.mkdir()
+        result = run_in(empty, "preflight")
+        self.assertEqual(result["exit"], 1)
+        self.assertFalse(result["has_config"])
+        checks = by_id(result)
+        self.assertEqual(checks["python"]["status"], "ok")
+        self.assertEqual(checks["git"]["status"], "ok")
+        for cid in ("workspace-git", "factory-toml", "repos-txt", "gitignore"):
+            self.assertEqual(checks[cid]["status"], "fail", cid)
+            self.assertTrue(checks[cid]["fix"])
+        self.assertEqual(checks["config"]["status"], "skip")
+        self.assertNotIn("repo:pay-api", checks)
+
+    def test_configured_workspace_is_ready(self):
+        w = Workspace(self.tmp)
+        result = w.run("preflight")
+        self.assertTrue(result["ready"], result["failed"])
+        checks = by_id(result)
+        for cid in ("config", "repo:pay-api", "repo:pay-deploy", "gates:pay-api"):
+            self.assertEqual(checks[cid]["status"], "ok", cid)
+        self.assertEqual(checks["gh"]["status"], "skip")
+        self.assertEqual(checks["atlassian"]["status"], "skip")
+        self.assertEqual(result["agent_checks"], [])
+        self.assertNotIn("deep:pay-api", checks)
+        self.assertTrue(any("--deep" in n for n in result["notes"]))
+
+    def test_names_missing_clone_branch_and_gate_tool(self):
+        w = Workspace(self.tmp)
+        (w.ws / "repos.txt").write_text("pay-api main\npay-deploy develop\npay-extra main\n")
+        self.edit_config(w, f'{{ kind = "lint", run = {toml_list(PASS)} }}', '{ kind = "lint", run = ["no-such-tool-xyz"] }')
+        result = w.run("preflight", ok=False)
+        checks = by_id(result)
+        self.assertEqual(sorted(result["failed"]), ["gates:pay-api", "repo:pay-deploy"])
+        self.assertIn("no-such-tool-xyz", checks["gates:pay-api"]["detail"])
+        self.assertIn("develop", checks["repo:pay-deploy"]["fix"])
+        self.assertEqual(checks["repo:pay-extra"]["status"], "warn")
+        (self.tmp / "pay-deploy").rename(self.tmp / "elsewhere")
+        (w.ws / "repos.txt").write_text("pay-api main\npay-deploy main\n")
+        missing = by_id(w.run("preflight", ok=False))["repo:pay-deploy"]
+        self.assertIn("not cloned", missing["detail"])
+        self.assertIn("add its URL", missing["fix"])  # git_host = none and no URL: sync can't clone it
+
+    def test_github_checks_use_gh(self):
+        w = Workspace(self.tmp)
+        self.edit_config(w, 'name = "pay"', 'name = "pay"\ngit_host = "github"\ngit_org = "example-org"')
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text('#!/bin/sh\ncase "$1" in\n  --version) echo "gh version 9.9";;\n'
+                      '  auth) exit "${FAKE_GH_AUTH:-0}";;\n  repo) exit "${FAKE_GH_REPO:-0}";;\nesac\n')
+        gh.chmod(0o755)
+        path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+        with mock.patch.dict(os.environ, {"PATH": path, "FAKE_GH_AUTH": "1"}):
+            checks = by_id(w.run("preflight", ok=False))
+            self.assertEqual((checks["gh"]["status"], checks["gh-auth"]["status"], checks["gh-org"]["status"]),
+                             ("ok", "fail", "skip"))
+            self.assertIn("gh auth login", checks["gh-auth"]["fix"])
+        with mock.patch.dict(os.environ, {"PATH": path, "FAKE_GH_AUTH": "0", "FAKE_GH_REPO": "1"}):
+            self.assertEqual(w.run("preflight", ok=False)["failed"], ["gh-org"])
+        with mock.patch.dict(os.environ, {"PATH": path, "FAKE_GH_AUTH": "0", "FAKE_GH_REPO": "0"}):
+            self.assertEqual(by_id(w.run("preflight"))["gh-org"]["status"], "ok")
+
+    def test_atlassian_checks_follow_the_config(self):
+        w = Workspace(self.tmp, knowledge='[sources]\ntracker = "jira"\n\n[knowledge]\nexisting_apps = "confluence"')
+        result = w.run("preflight", ok=False)
+        self.assertEqual(sorted(result["failed"]), ["atlassian-site", "confluence-pages"])
+        self.assertEqual([a["id"] for a in result["agent_checks"]], ["atlassian-signin"])
+        self.assertTrue(any("write access" in n for n in result["notes"]))
+        self.edit_config(w, 'tracker = "jira"',
+                         'tracker = "jira"\natlassian_site = "example.atlassian.net"\njira_ac_field = "Acceptance Criteria"')
+        self.edit_config(w, 'prefix = "pay-"', 'prefix = "pay-"\nconfluence_page_id = "123456"')
+        result = w.run("preflight")
+        self.assertEqual([a["id"] for a in result["agent_checks"]],
+                         ["atlassian-signin", "atlassian-site-access", "jira-ac-field", "confluence-page:PAY"])
+        self.assertIn("123456", result["agent_checks"][-1]["check"])
+
+    def test_tech_gov_skill_is_an_agent_check_and_a_missing_path_fails(self):
+        w = Workspace(self.tmp, knowledge='[knowledge]\ntech_gov = [{ kind = "skill", name = "corp-standards" }, '
+                                          '{ kind = "path", path = "../no-such-kb" }]')
+        result = w.run("preflight", ok=False)
+        self.assertEqual(result["failed"], ["tech-gov[1]"])
+        self.assertEqual([a["id"] for a in result["agent_checks"]], ["tech-gov-skill:corp-standards"])
+
+    def test_deep_runs_gates_only_on_a_clean_base_branch(self):
+        w = Workspace(self.tmp, test_cmd=FAIL)
+        result = w.run("preflight", "--deep")
+        self.assertTrue(result["ready"])  # a failing base branch is a warning, not a blocker
+        deep = by_id(result)["deep:pay-api"]
+        self.assertEqual(deep["status"], "warn")
+        self.assertIn("test (exit 3)", deep["detail"])
+        git(self.tmp / "pay-api", "switch", "--quiet", "-c", "feature/x")
+        self.assertIn("switch to main", by_id(w.run("preflight", "--deep"))["deep:pay-api"]["detail"])
+        git(self.tmp / "pay-api", "switch", "--quiet", "main")
+        (self.tmp / "pay-api" / "src" / "app.py").write_text("changed\n")
+        self.assertIn("uncommitted", by_id(w.run("preflight", "--deep"))["deep:pay-api"]["detail"])
+
+    def test_git_user_must_be_set(self):
+        folder = self.tmp / "plain"
+        folder.mkdir()
+        empty = self.tmp / "empty.gitconfig"
+        empty.write_text("")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(empty), "GIT_CONFIG_NOSYSTEM": "1"}):
+            check = by_id(run_in(folder, "preflight"))["git-user"]
+        self.assertEqual(check["status"], "fail")
+        self.assertIn("user.name", check["detail"])
+
+    def test_add_app_records_the_page_id(self):
+        w = Workspace(self.tmp)
+        make_repo(self.tmp / "web-ui", {"a": "a"})
+        self.assertIn("digits", w.run("workspace", "add-app", "WEB", "--page-id", "abc", ok=False)["error"])
+        w.run("workspace", "add-app", "WEB", "--page-id", "98765")
+        app = next(a for a in cfgmod.load(w.ws).apps if a["name"] == "WEB")
+        self.assertEqual(app["confluence_page_id"], "98765")
+        self.assertIn("already exists", w.run("workspace", "add-app", "PAY", "--page-id", "1", ok=False)["error"])
 
 
 class LifecycleTests(TempCase):

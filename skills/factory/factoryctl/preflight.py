@@ -1,0 +1,319 @@
+"""Preflight: can this machine and this Factory Workspace run the factory?
+
+Deterministic, local checks only. Checks that need the host agent's Atlassian MCP or its
+installed skills are returned as `agent_checks` for the skill to run. Nothing is recorded:
+every run looks at the machine and the files again.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import config as cfgmod
+from . import gitutil
+from .gates import _run_command
+from .util import ConfigError, FactoryError
+from .workspace import GITIGNORE_LINES, read_manifest
+
+TIMEOUT = 30
+SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
+
+
+def _run(argv: list[str], cwd: Path | None = None) -> tuple[int | None, str]:
+    try:
+        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+    except FileNotFoundError:
+        return None, f"{argv[0]} not found"
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {TIMEOUT}s"
+    return proc.returncode, (proc.stdout + proc.stderr).strip()
+
+
+class Report:
+    def __init__(self) -> None:
+        self.checks: list[dict[str, Any]] = []
+        self.agent_checks: list[dict[str, Any]] = []
+        self.notes: list[str] = []
+
+    def add(self, group: str, cid: str, ok: bool, detail: str = "", fix: str = "", required: bool = True) -> bool:
+        status = "ok" if ok else ("fail" if required else "warn")
+        self.checks.append({"group": group, "id": cid, "status": status, "required": required,
+                            "detail": detail, "fix": "" if ok else fix})
+        return ok
+
+    def skip(self, group: str, cid: str, detail: str) -> None:
+        self.checks.append({"group": group, "id": cid, "status": "skip", "required": False, "detail": detail, "fix": ""})
+
+    def agent(self, cid: str, check: str, fix: str) -> None:
+        self.agent_checks.append({"id": cid, "check": check, "fix": fix, "required": True})
+
+
+def run(start: Path, deep: bool = False) -> dict[str, Any]:
+    r = Report()
+    try:
+        root: Path | None = cfgmod.find_workspace(start)
+    except ConfigError:
+        root = None
+    here = root or start.resolve()
+    _machine(r, here)
+    _workspace_files(r, here, root is not None)
+
+    cfg = None
+    if root is None:
+        r.skip("config", "config", "no factory.toml yet")
+    else:
+        cfg = _config(r, root)
+    if cfg is None:
+        r.notes.append("checks that depend on factory.toml were not run")
+    else:
+        _git_host(r, cfg)
+        _repos(r, cfg, deep)
+        _knowledge(r, cfg)
+        _atlassian(r, cfg)
+
+    failed = [c["id"] for c in r.checks if c["status"] == "fail"]
+    return {
+        "ready": not failed,
+        "workspace": str(root) if root else None,
+        "has_config": root is not None,
+        "failed": failed,
+        "checks": r.checks,
+        "agent_checks": r.agent_checks,
+        "notes": r.notes,
+    }
+
+
+def _machine(r: Report, here: Path) -> None:
+    v = sys.version_info
+    r.add("machine", "python", v >= (3, 11), f"Python {v.major}.{v.minor}.{v.micro}", "install Python 3.11 or newer")
+    code, out = _run(["git", "--version"])
+    has_git = r.add("machine", "git", code == 0, out if code == 0 else "git not found", "install git")
+    if not has_git:
+        r.skip("machine", "git-user", "needs git")
+        return
+    name = _run(["git", "config", "user.name"], cwd=here)
+    email = _run(["git", "config", "user.email"], cwd=here)
+    missing = [k for k, (c, o) in (("user.name", name), ("user.email", email)) if c != 0 or not o]
+    r.add("machine", "git-user", not missing,
+          f"{name[1]} <{email[1]}>" if not missing else f"git {' and '.join(missing)} not set",
+          'git config --global user.name "Your Name" && git config --global user.email you@example.com '
+          "(the Verdict is recorded under user.name)")
+
+
+def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
+    r.add("workspace", "workspace-git", gitutil.is_repo(here), str(here),
+          "this folder must be a git repo: git init, or clone the team's Factory Workspace")
+    r.add("workspace", "factory-toml", has_config,
+          f"{cfgmod.FACTORY_DIR}/{cfgmod.CONFIG_NAME}" + ("" if has_config else " missing"),
+          "run /factory init (factoryctl workspace init)")
+    r.add("workspace", "repos-txt", (here / "repos.txt").is_file(), "repos.txt" + ("" if (here / "repos.txt").is_file() else " missing"),
+          "run /factory init (factoryctl workspace init)")
+    gitignore = here / ".gitignore"
+    lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.is_file() else []
+    missing = [ln for ln in GITIGNORE_LINES if ln not in lines]
+    r.add("workspace", "gitignore", not missing,
+          ".gitignore keeps Intent Trails and caches out of git" if not missing else f".gitignore lacks {missing}",
+          "run /factory init (factoryctl workspace init)")
+
+
+def _config(r: Report, root: Path) -> cfgmod.Config | None:
+    try:
+        cfg = cfgmod.load(root)
+    except ConfigError as exc:
+        r.add("config", "config", False, str(exc), "fix .software-factory/factory.toml, then run /factory init again")
+        return None
+    problems = []
+    try:
+        cfg.gate_rules()
+    except FactoryError as exc:
+        problems.append(str(exc))
+    if not cfg.checklist.is_file():
+        problems.append(f"Definition of Ready checklist not found: {cfg.checklist}")
+    r.add("config", "config", not problems, "; ".join(problems) or "factory.toml is valid",
+          "fix .software-factory/factory.toml (factoryctl config check shows the details)")
+    r.add("config", "apps", bool(cfg.apps), ", ".join(a["name"] for a in cfg.apps) or "no Apps configured",
+          "add an App: /factory add-app NAME", required=False)
+    return cfg
+
+
+def _git_host(r: Report, cfg: cfgmod.Config) -> None:
+    if cfg.get("workspace", "git_host") != "github":
+        for cid in ("gh", "gh-auth", "gh-org"):
+            r.skip("git-host", cid, "git_host = none")
+        return
+    org = cfg.get("workspace", "git_org")
+    code, out = _run(["gh", "--version"])
+    if not r.add("git-host", "gh", code == 0, out.splitlines()[0] if code == 0 and out else "gh not found",
+                 "install the GitHub CLI: https://cli.github.com"):
+        r.skip("git-host", "gh-auth", "needs gh")
+        r.skip("git-host", "gh-org", "needs gh")
+        return
+    code, _ = _run(["gh", "auth", "status"])
+    if not r.add("git-host", "gh-auth", code == 0, "signed in" if code == 0 else "not signed in", "gh auth login"):
+        r.skip("git-host", "gh-org", "needs gh sign-in")
+        return
+    code, out = _run(["gh", "repo", "list", org, "--limit", "1"])
+    r.add("git-host", "gh-org", code == 0, f"can see {org}" if code == 0 else f"cannot list {org}: {out[:200]}",
+          f"check workspace.git_org, and that your GitHub account can see '{org}' (gh auth status)")
+
+
+def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
+    try:
+        manifest = {e.name: e for e in read_manifest(cfg.root)}
+    except ConfigError as exc:
+        r.add("repos", "repos-txt", False, str(exc), "fix repos.txt: one '<repo> <branch> [url]' per line")
+        return
+    for name in sorted(set(manifest) - set(cfg.repos)):
+        r.add("repos", f"repo:{name}", False, "listed in repos.txt but not in factory.toml",
+              f"remove it from repos.txt, or add it with /factory add-app", required=False)
+    rules = None
+    for name, repo in sorted(cfg.repos.items()):
+        cid = f"repo:{name}"
+        path = cfg.repo_path(name)
+        entry = manifest.get(name)
+        if entry is None:
+            r.add("repos", cid, False, "in factory.toml but not listed in repos.txt",
+                  f"add '{name} <branch>' to repos.txt")
+            continue
+        if not gitutil.is_repo(path):
+            can_clone = bool(entry.url) or cfg.get("workspace", "git_host") == "github"
+            r.add("repos", cid, False, f"not cloned at {path}",
+                  "run /factory init again (factoryctl workspace sync clones it)" if can_clone
+                  else f"clone it to {path}, or add its URL to its line in repos.txt")
+            continue
+        try:
+            gitutil.resolve_commit(path, entry.branch)
+            has_branch = True
+        except FactoryError:
+            has_branch = False
+        if not r.add("repos", cid, has_branch, f"{repo['mode']}, branch {entry.branch}",
+                     f"branch '{entry.branch}' not found: git -C {path} fetch, or fix the branch in repos.txt"):
+            continue
+        if repo["mode"] != "write":
+            continue
+        missing = [g["run"][0] for g in repo["gates"] if not _executable(g["run"][0], path)]
+        kinds = ", ".join(f"{g['kind']}: {g['run'][0]}" for g in repo["gates"])
+        r.add("repos", f"gates:{name}", not missing, kinds if not missing else f"not found: {', '.join(missing)}",
+              "install the tools the gate commands need, or fix the gate commands in factory.toml")
+        if deep and not missing:
+            rules = rules or cfg.gate_rules()
+            _deep(r, cfg, name, repo, entry.branch, rules)
+    if not deep and any(repo["mode"] == "write" for repo in cfg.repos.values()):
+        r.notes.append("gate commands were looked up, not run: run /factory init --deep to run them once")
+
+
+def _executable(cmd: str, repo: Path) -> bool:
+    if os.sep in cmd or "/" in cmd:
+        path = Path(cmd) if Path(cmd).is_absolute() else repo / cmd
+        return path.is_file() and os.access(path, os.X_OK)
+    return shutil.which(cmd) is not None
+
+
+def _deep(r: Report, cfg: cfgmod.Config, name: str, repo: dict[str, Any], branch: str, rules: dict[str, Any]) -> None:
+    cid = f"deep:{name}"
+    path = cfg.repo_path(name)
+    current = gitutil.current_branch(path)
+    if current != branch:
+        r.skip("repos", cid, f"on branch {current}, not {branch}: switch to {branch} to run its gates")
+        return
+    if gitutil.has_tracked_changes(path):
+        r.skip("repos", cid, "has uncommitted changes: commit or stash them to run its gates")
+        return
+    failed = []
+    for gate in repo["gates"]:
+        timeout = min(gate.get("timeout_seconds", rules["gate_timeout_seconds"]), rules["gate_timeout_seconds"])
+        result = _run_command(path, gate["run"], timeout)
+        if not result["passed"]:
+            failed.append(f"{gate['kind']} ({result['reason']})")
+    r.add("repos", cid, not failed,
+          f"gates pass on {branch}" if not failed else f"fails on {branch} before any change: {', '.join(failed)}",
+          f"fix the gates on {branch} first; until then the Quality Gate fails for every Intent in {name}",
+          required=False)
+
+
+def _knowledge(r: Report, cfg: cfgmod.Config) -> None:
+    entries = cfg.get("knowledge", "tech_gov")
+    if not entries:
+        r.add("knowledge", "tech-gov", False, "no Tech Gov KB configured",
+              "add your standards to [knowledge] tech_gov, so designs are checked against them", required=False)
+    for idx, entry in enumerate(entries):
+        cid = f"tech-gov[{idx}]"
+        if entry["kind"] == "skill":
+            r.agent(f"tech-gov-skill:{entry['name']}", f"the '{entry['name']}' skill is installed in this agent",
+                    f"install the '{entry['name']}' skill in your agent")
+            continue
+        try:
+            path = cfgmod.resolve_location(cfg, entry)
+            ok, detail = path.exists(), str(path)
+        except ConfigError as exc:
+            ok, detail = False, str(exc)
+        where = entry.get("url") or entry.get("path")
+        r.add("knowledge", cid, ok, detail if ok else f"{where}: {detail}",
+              f"check that {where} exists and you can read it")
+    local_pages = cfg.get("knowledge", "existing_apps") == "local"
+    if local_pages:
+        rel = cfg.get("publish", "local_dir")
+        exists = (cfg.root / rel).is_dir()
+        r.add("knowledge", "app-pages", exists,
+              f"{rel}/" if exists else f"{rel}/ doesn't exist yet: design writes an App overview from the code",
+              f"put each App's page at {rel}/<APP>.md, or let Publish create them", required=False)
+
+
+def atlassian_needed(cfg: cfgmod.Config) -> dict[str, bool]:
+    jira = cfg.get("sources", "tracker") == "jira"
+    confluence = cfg.get("knowledge", "existing_apps") == "confluence" or cfg.get("publish", "target") == "confluence"
+    return {"jira": jira, "confluence": confluence}
+
+
+def _atlassian(r: Report, cfg: cfgmod.Config) -> None:
+    need = atlassian_needed(cfg)
+    if not (need["jira"] or need["confluence"]):
+        r.skip("atlassian", "atlassian", "markdown Source Issues and local App pages: no Jira or Confluence")
+        return
+    uses = " and ".join(k.capitalize() for k, v in need.items() if v)
+    site = cfg.get("sources", "atlassian_site")
+    r.add("atlassian", "atlassian-site", bool(site), site or "[sources] atlassian_site is not set",
+          "run /factory init to choose the site")
+    r.agent("atlassian-signin", f"the Atlassian MCP is connected and signed in (needed for {uses})",
+            "connect the official Atlassian MCP in your agent and sign in")
+    if site:
+        r.agent("atlassian-site-access", f"{site} is among the sites this account can reach",
+                f"ask your Atlassian admin for access to {site}, or fix [sources] atlassian_site")
+    if need["jira"] and cfg.get("sources", "jira_ac_field"):
+        field = cfg.get("sources", "jira_ac_field")
+        r.agent("jira-ac-field", f"Jira has a field named '{field}'",
+                "fix [sources] jira_ac_field, or remove it to read ACs from the description")
+    if need["confluence"]:
+        missing = [a["name"] for a in cfg.apps if not str(a["confluence_page_id"]).strip()]
+        r.add("atlassian", "confluence-pages", not missing,
+              "every App has a confluence_page_id" if not missing else f"no confluence_page_id for {', '.join(missing)}",
+              "run /factory init to choose each App's page")
+        for app in cfg.apps:
+            if str(app["confluence_page_id"]).strip():
+                r.agent(f"confluence-page:{app['name']}",
+                        f"Confluence page {app['confluence_page_id']} ({app['name']}) is readable",
+                        f"fix confluence_page_id for {app['name']}, or ask for access to the page")
+    r.notes.append("write access to Jira and Confluence is not checked: it is first used at Publish")
+
+
+def render(result: dict[str, Any]) -> str:
+    lines = []
+    group = None
+    for c in result["checks"]:
+        if c["group"] != group:
+            group = c["group"]
+            lines.append(f"{group}:")
+        lines.append(f"  {SYMBOL[c['status']]} {c['id']:<22} {c['detail']}")
+        if c["fix"]:
+            lines.append(f"      fix: {c['fix']}")
+    if result["agent_checks"]:
+        lines.append("to check in the agent (Atlassian MCP, skills):")
+        lines += [f"  ? {a['id']:<22} {a['check']}" for a in result["agent_checks"]]
+    lines += [f"note: {n}" for n in result["notes"]]
+    failed = result["failed"]
+    lines.append("ready" if not failed else f"not ready: {len(failed)} required check(s) failed: {', '.join(failed)}")
+    return "\n".join(lines)

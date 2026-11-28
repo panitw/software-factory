@@ -10,6 +10,7 @@ branch_pattern = "feature/{key}-{slug}"
 
 [sources]
 tracker = "markdown"                     # jira | markdown
+# atlassian_site = "your-site.atlassian.net"  # needed for Jira or Confluence; /factory init helps you choose
 # jira_ac_field = "Acceptance Criteria"  # display name of your Jira acceptance-criteria field, if any
 
 [knowledge]
