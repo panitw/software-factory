@@ -62,21 +62,52 @@ def make_repo(path: Path, files: dict[str, str]) -> None:
     git(path, "commit", "--quiet", "-m", "initial")
 
 
+def make_remote(tmp: Path, name: str, files: dict[str, str]) -> Path:
+    """A bare repo standing in for the team's Git server."""
+    seed = tmp / "seed" / name
+    make_repo(seed, files)
+    bare = tmp / "remotes" / f"{name}.git"
+    subprocess.run(["git", "clone", "--quiet", "--bare", str(seed), str(bare)], check=True, capture_output=True)
+    return bare
+
+
+def add_submodule(ws: Path, url: Path, name: str, branch: str = "main") -> Path:
+    subprocess.run(["git", "-c", "protocol.file.allow=always", "-C", str(ws), "submodule", "add", "--quiet",
+                    "-b", branch, str(url), name], check=True, capture_output=True)
+    git(ws, "config", "--file", ".gitmodules", f"submodule.{name}.ignore", "all")
+    repo = ws / name
+    git(repo, "config", "user.email", "dev@example.com")
+    git(repo, "config", "user.name", "Dev Example")
+    return repo
+
+
+def other_clone(tmp: Path, remote: Path) -> Path:
+    """A second DEV's clone of a remote, to push commits the workspace hasn't seen."""
+    other = tmp / "others" / remote.name.removesuffix(".git")
+    subprocess.run(["git", "clone", "--quiet", str(remote), str(other)], check=True, capture_output=True)
+    git(other, "config", "user.email", "other@example.com")
+    git(other, "config", "user.name", "Other Dev")
+    return other
+
+
 def toml_list(argv: list[str]) -> str:
     return "[" + ", ".join(json.dumps(a) for a in argv) + "]"
 
 
 class Workspace:
-    """A Factory Workspace with two sibling App repos."""
+    """A Factory Workspace with two App repos as submodules, each from a bare remote."""
 
     def __init__(self, tmp: Path, test_cmd: list[str] = PASS, knowledge: str = ""):
         self.tmp = tmp
         self.ws = tmp / "pay-workspace"
-        make_repo(tmp / "pay-api", {"src/app.py": "def run():\n    return 1\n", "go.mod": "module pay\n"})
-        make_repo(tmp / "pay-deploy", {"k8s/app.yaml": "replicas: 1\n"})
+        self.remotes = {
+            "pay-api": make_remote(tmp, "pay-api", {"src/app.py": "def run():\n    return 1\n", "go.mod": "module pay\n"}),
+            "pay-deploy": make_remote(tmp, "pay-deploy", {"k8s/app.yaml": "replicas: 1\n"}),
+        }
         make_repo(self.ws, {"README.md": "workspace\n"})
         self.run("workspace", "init")
-        (self.ws / "repos.txt").write_text("pay-api main\npay-deploy main\n")
+        for name, remote in self.remotes.items():
+            add_submodule(self.ws, remote, name)
         cfg = self.ws / ".software-factory" / "factory.toml"
         cfg.write_text(textwrap.dedent(f"""\
             [workspace]
@@ -106,6 +137,8 @@ class Workspace:
         self.source = self.ws / "stories" / "PAY-1.md"
         self.source.parent.mkdir()
         self.source.write_text("---\nstory_key: PAY-1\n---\n# Retry payment\n")
+        git(self.ws, "add", "-A")
+        git(self.ws, "commit", "--quiet", "-m", "Factory Workspace with App repos")
 
     def run(self, *args: str, ok: bool = True) -> dict:
         out, err = io.StringIO(), io.StringIO()
@@ -176,12 +209,12 @@ class Workspace:
         self.run("branch", "create", iid)
 
     def change(self, rel: str, text: str, repo: str = "pay-api", commit: bool = True) -> None:
-        path = self.tmp / repo / rel
+        path = self.ws / repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         if commit:
-            git(self.tmp / repo, "add", "-A")
-            git(self.tmp / repo, "commit", "--quiet", "-m", f"PAY-1: change {rel} [DT-1]")
+            git(self.ws / repo, "add", "-A")
+            git(self.ws / repo, "commit", "--quiet", "-m", f"PAY-1: change {rel} [DT-1]")
 
 
 class TempCase(unittest.TestCase):
@@ -258,22 +291,54 @@ class ConfigTests(TempCase):
 
 
 class WorkspaceTests(TempCase):
-    def test_add_app_discovers_siblings_by_prefix(self):
+    def test_add_app_adds_repos_as_submodules(self):
         w = Workspace(self.tmp)
-        make_repo(self.tmp / "web-portal", {"a": "a"})
-        make_repo(self.tmp / "web-ui", {"a": "a"})
-        make_repo(self.tmp / "web-workspace", {"a": "a"})
-        listed = w.run("workspace", "add-app", "WEB", "--list")
-        self.assertEqual([c["name"] for c in listed["candidates"]], ["web-portal", "web-ui"])
-        w.run("workspace", "add-app", "WEB", "--write", "web-ui")
-        self.assertIn("web-ui main", (w.ws / "repos.txt").read_text())
+        portal = make_remote(self.tmp, "web-portal", {"a": "a"})
+        ui = make_remote(self.tmp, "web-ui", {"a": "a"})
+        w.run("workspace", "add-app", "WEB", "--list", ok=False)  # nothing to list without GitHub
+        self.assertIn("URLs or paths", w.run("workspace", "add-app", "WEB", ok=False)["error"])
+        rel = f"../remotes/{ui.name}"  # a relative path is stored as an absolute one
+        result = w.run("workspace", "add-app", "WEB", "--repos", f"{portal},{rel}", "--write", "web-ui")
+        self.assertEqual(result["submodules_added"], ["web-portal", "web-ui"])
+        modules = (w.ws / ".gitmodules").read_text()
+        self.assertIn(f"url = {ui.resolve()}", modules)
+        self.assertIn("ignore = all", modules)
+        self.assertTrue((w.ws / "web-ui" / "a").exists())
         cfg = cfgmod.load(w.ws)
-        self.assertEqual(cfg.repos["web-ui"]["mode"], "write")
-        self.assertEqual(cfg.repos["web-portal"]["mode"], "read")
+        self.assertEqual((cfg.repos["web-ui"]["mode"], cfg.repos["web-portal"]["mode"]), ("write", "read"))
         self.assertEqual(cfg.repos["web-ui"]["app"], "WEB")
-        # second run is idempotent
-        w.run("workspace", "add-app", "WEB", "--write", "web-ui")
-        self.assertEqual((w.ws / "repos.txt").read_text().count("web-ui"), 1)
+        # a second run adds nothing
+        self.assertEqual(w.run("workspace", "add-app", "WEB", "--repos", str(ui), "--write", "web-ui")["submodules_added"], [])
+        self.assertEqual((w.ws / ".gitmodules").read_text().count('[submodule "web-ui"]'), 1)
+        # the workspace stays clean while a repo gets new commits
+        (w.ws / "web-ui" / "b").write_text("b")
+        git(w.ws / "web-ui", "add", "-A")
+        git(w.ws / "web-ui", "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "--quiet", "-m", "b")
+        git(w.ws, "add", "-A")
+        git(w.ws, "commit", "--quiet", "-m", "web")
+        self.assertEqual(git(w.ws, "status", "--porcelain").strip(), "")
+
+    def test_add_app_refuses_a_folder_in_the_way(self):
+        w = Workspace(self.tmp)
+        ui = make_remote(self.tmp, "web-ui", {"a": "a"})
+        (w.ws / "web-ui").mkdir()
+        (w.ws / "web-ui" / "notes.txt").write_text("mine")
+        self.assertIn("isn't a submodule", w.run("workspace", "add-app", "WEB", "--repos", str(ui), ok=False)["error"])
+
+    def test_github_add_app_uses_https_urls(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('name = "pay"', 'name = "pay"\ngit_host = "github"\ngit_org = "example-org"', 1))
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text('#!/bin/sh\necho \'[{"name": "web-ui", "isArchived": false, "defaultBranchRef": {"name": "main"}},'
+                      ' {"name": "web-old", "isArchived": true}, {"name": "web-workspace"}]\'\n')
+        gh.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+            listed = w.run("workspace", "add-app", "WEB", "--list")
+        self.assertEqual([(c["name"], c["url"]) for c in listed["candidates"]],
+                         [("web-ui", "https://github.com/example-org/web-ui.git")])
 
 
 def run_in(path: Path, *args: str) -> dict:
@@ -305,7 +370,7 @@ class PreflightTests(TempCase):
         checks = by_id(result)
         self.assertEqual(checks["python"]["status"], "ok")
         self.assertEqual(checks["git"]["status"], "ok")
-        for cid in ("workspace-git", "factory-toml", "repos-txt", "gitignore"):
+        for cid in ("workspace-git", "factory-toml", "gitignore"):
             self.assertEqual(checks[cid]["status"], "fail", cid)
             self.assertTrue(checks[cid]["fix"])
         self.assertEqual(checks["config"]["status"], "skip")
@@ -326,7 +391,8 @@ class PreflightTests(TempCase):
 
     def test_names_missing_clone_branch_and_gate_tool(self):
         w = Workspace(self.tmp)
-        (w.ws / "repos.txt").write_text("pay-api main\npay-deploy develop\npay-extra main\n")
+        git(w.ws, "config", "--file", ".gitmodules", "submodule.pay-deploy.branch", "develop")
+        add_submodule(w.ws, make_remote(self.tmp, "pay-extra", {"a": "a"}), "pay-extra")
         self.edit_config(w, f'{{ kind = "lint", run = {toml_list(PASS)} }}', '{ kind = "lint", run = ["no-such-tool-xyz"] }')
         result = w.run("preflight", ok=False)
         checks = by_id(result)
@@ -334,11 +400,11 @@ class PreflightTests(TempCase):
         self.assertIn("no-such-tool-xyz", checks["gates:pay-api"]["detail"])
         self.assertIn("develop", checks["repo:pay-deploy"]["fix"])
         self.assertEqual(checks["repo:pay-extra"]["status"], "warn")
-        (self.tmp / "pay-deploy").rename(self.tmp / "elsewhere")
-        (w.ws / "repos.txt").write_text("pay-api main\npay-deploy main\n")
+        git(w.ws, "config", "--file", ".gitmodules", "submodule.pay-deploy.branch", "main")
+        git(w.ws, "submodule", "deinit", "--quiet", "--force", "pay-deploy")
         missing = by_id(w.run("preflight", ok=False))["repo:pay-deploy"]
         self.assertIn("not cloned", missing["detail"])
-        self.assertIn("add its URL", missing["fix"])  # git_host = none and no URL: sync can't clone it
+        self.assertIn("/factory init", missing["fix"])
 
     def test_github_checks_use_gh(self):
         w = Workspace(self.tmp)
@@ -388,10 +454,10 @@ class PreflightTests(TempCase):
         deep = by_id(result)["deep:pay-api"]
         self.assertEqual(deep["status"], "warn")
         self.assertIn("test (exit 3)", deep["detail"])
-        git(self.tmp / "pay-api", "switch", "--quiet", "-c", "feature/x")
+        git(w.ws / "pay-api", "switch", "--quiet", "-c", "feature/x")
         self.assertIn("switch to main", by_id(w.run("preflight", "--deep"))["deep:pay-api"]["detail"])
-        git(self.tmp / "pay-api", "switch", "--quiet", "main")
-        (self.tmp / "pay-api" / "src" / "app.py").write_text("changed\n")
+        git(w.ws / "pay-api", "switch", "--quiet", "main")
+        (w.ws / "pay-api" / "src" / "app.py").write_text("changed\n")
         self.assertIn("uncommitted", by_id(w.run("preflight", "--deep"))["deep:pay-api"]["detail"])
 
     def test_git_user_must_be_set(self):
@@ -406,83 +472,66 @@ class PreflightTests(TempCase):
 
     def test_add_app_records_the_page_id(self):
         w = Workspace(self.tmp)
-        make_repo(self.tmp / "web-ui", {"a": "a"})
-        self.assertIn("digits", w.run("workspace", "add-app", "WEB", "--page-id", "abc", ok=False)["error"])
-        w.run("workspace", "add-app", "WEB", "--page-id", "98765")
+        ui = str(make_remote(self.tmp, "web-ui", {"a": "a"}))
+        self.assertIn("digits", w.run("workspace", "add-app", "WEB", "--repos", ui, "--page-id", "abc", ok=False)["error"])
+        w.run("workspace", "add-app", "WEB", "--repos", ui, "--page-id", "98765")
         app = next(a for a in cfgmod.load(w.ws).apps if a["name"] == "WEB")
         self.assertEqual(app["confluence_page_id"], "98765")
-        self.assertIn("already exists", w.run("workspace", "add-app", "PAY", "--page-id", "1", ok=False)["error"])
-
-
-def add_origin(tmp: Path, repo: Path) -> Path:
-    """Give `repo` a bare origin and push main; returns a second clone that can push new commits."""
-    bare = tmp / f"{repo.name}.git"
-    subprocess.run(["git", "clone", "--quiet", "--bare", str(repo), str(bare)], check=True, capture_output=True)
-    git(repo, "remote", "add", "origin", str(bare))
-    git(repo, "fetch", "--quiet", "origin")
-    git(repo, "branch", "--quiet", "--set-upstream-to", "origin/main", "main")
-    other = tmp / f"{repo.name}-other"
-    subprocess.run(["git", "clone", "--quiet", str(bare), str(other)], check=True, capture_output=True)
-    git(other, "config", "user.email", "other@example.com")
-    git(other, "config", "user.name", "Other Dev")
-    return other
+        self.assertIn("already exists",
+                      w.run("workspace", "add-app", "PAY", "--repos", ui, "--page-id", "1", ok=False)["error"])
 
 
 class BaseBranchTests(TempCase):
-    def editor(self, w: Workspace) -> dict:
-        return json.loads((w.ws / "pay-workspace.code-workspace").read_text())
-
-    def test_init_writes_and_extends_the_editor_workspace(self):
-        w = Workspace(self.tmp)  # init ran before repos.txt was filled
-        self.assertEqual([f["path"] for f in self.editor(w)["folders"]], ["."])
-        data = {"folders": [{"path": "."}, {"path": "../notes"}], "settings": {"editor.tabSize": 2}}
-        (w.ws / "pay-workspace.code-workspace").write_text(json.dumps(data))
-        result = w.run("workspace", "init")
-        self.assertEqual(result["created"], [])
-        self.assertEqual(result["editor_file"]["added"], ["../pay-api", "../pay-deploy"])
-        after = self.editor(w)
-        self.assertEqual([f["path"] for f in after["folders"]], [".", "../notes", "../pay-api", "../pay-deploy"])
-        self.assertEqual(after["settings"], {"editor.tabSize": 2})
-        self.assertEqual(by_id(w.run("preflight"))["editor-workspace"]["status"], "ok")
-        commented = '{\n  // my folders\n  "folders": [{"path": "."}]\n}\n'
-        (w.ws / "pay-workspace.code-workspace").write_text(commented)
-        result = w.run("workspace", "init")
-        self.assertIn("isn't plain JSON", result["editor_file"]["problem"])
-        self.assertEqual((w.ws / "pay-workspace.code-workspace").read_text(), commented)
-        self.assertEqual(by_id(w.run("preflight"))["editor-workspace"]["status"], "warn")
-
     def test_add_app_uses_the_base_branch_where_it_exists(self):
-        w = Workspace(self.tmp, knowledge="")
+        w = Workspace(self.tmp)
         cfg = w.ws / ".software-factory" / "factory.toml"
         cfg.write_text(cfg.read_text().replace('name = "pay"', 'name = "pay"\nbase_branch = "develop"', 1))
-        make_repo(self.tmp / "web-ui", {"a": "a"})
-        git(self.tmp / "web-ui", "branch", "develop")
-        make_repo(self.tmp / "web-portal", {"a": "a"})
-        listed = w.run("workspace", "add-app", "WEB", "--list")
-        self.assertIn("web-portal (main; no develop branch)", listed["message"])
-        result = w.run("workspace", "add-app", "WEB", "--write", "web-ui")
-        manifest = (w.ws / "repos.txt").read_text()
-        self.assertIn("web-ui develop", manifest)
-        self.assertIn("web-portal main", manifest)
+        ui = make_remote(self.tmp, "web-ui", {"a": "a"})
+        git(ui, "branch", "develop", "main")
+        portal = make_remote(self.tmp, "web-portal", {"a": "a"})
+        result = w.run("workspace", "add-app", "WEB", "--repos", f"{ui},{portal}", "--write", "web-ui")
+        modules = {e.name: e.branch for e in __import__("factoryctl.workspace").workspace.read_manifest(w.ws)}
+        self.assertEqual((modules["web-ui"], modules["web-portal"]), ("develop", "main"))
         self.assertEqual(result["not_on_base_branch"], {"web-portal": "main"})
-        self.assertIn("../web-ui", [f["path"] for f in self.editor(w)["folders"]])
+        self.assertEqual(git(w.ws / "web-ui", "branch", "--show-current").strip(), "develop")
 
-    def test_checkout_switches_only_clean_repos_off_their_base_branch(self):
+    def test_init_clones_and_checks_out_for_a_joining_dev(self):
         w = Workspace(self.tmp)
-        deploy = self.tmp / "pay-deploy"
+        joiner = self.tmp / "joiner" / "pay-workspace"
+        subprocess.run(["git", "clone", "--quiet", str(w.ws), str(joiner)], check=True, capture_output=True)
+        self.assertFalse((joiner / "pay-api" / "src").exists())  # submodules not cloned yet
+        self.assertIn("not cloned", by_id(run_in(joiner, "preflight"))["repo:pay-api"]["detail"])
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow",
+                                          "GIT_CONFIG_VALUE_0": "always"}):
+            result = run_in(joiner, "workspace", "checkout")
+        self.assertEqual(result["exit"], 0, result)
+        self.assertEqual(sorted(result["cloned"]), ["pay-api", "pay-deploy"])
+        self.assertEqual(sorted(result["switched"]), ["pay-api: a detached HEAD → main", "pay-deploy: a detached HEAD → main"])
+        self.assertEqual(git(joiner / "pay-api", "branch", "--show-current").strip(), "main")
+        self.assertTrue((joiner / "pay-api" / "src" / "app.py").exists())
+
+    def test_checkout_switches_and_updates_only_clean_repos(self):
+        w = Workspace(self.tmp)
+        deploy = w.ws / "pay-deploy"
         git(deploy, "switch", "--quiet", "-c", "experiment")
         warn = by_id(w.run("preflight"))["checkout:pay-deploy"]
         self.assertEqual(warn["status"], "warn")
         self.assertIn("on experiment, work starts from main", warn["detail"])
+        other = other_clone(self.tmp, w.remotes["pay-deploy"])
+        (other / "NEW.md").write_text("pushed by someone else\n")
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "newer")
+        git(other, "push", "--quiet", "origin", "main")
         (deploy / "k8s" / "app.yaml").write_text("replicas: 2\n")
         result = w.run("workspace", "checkout")
         self.assertIn("uncommitted", result["skipped"]["pay-deploy"])
         git(deploy, "checkout", "--quiet", "--", ".")
         result = w.run("workspace", "checkout")
         self.assertEqual(result["switched"], ["pay-deploy: experiment → main"])
-        self.assertEqual(git(deploy, "branch", "--show-current").strip(), "main")
+        self.assertEqual(result["updated"], ["pay-deploy"])
+        self.assertTrue((deploy / "NEW.md").exists())
         self.assertNotIn("checkout:pay-deploy", by_id(w.run("preflight")))
-        self.assertIn("not in repos.txt", w.run("workspace", "checkout", "--repos", "nope", ok=False)["error"])
+        self.assertIn("not in .gitmodules", w.run("workspace", "checkout", "--repos", "nope", ok=False)["error"])
 
     def test_checkout_leaves_a_repo_on_its_intent_branch(self):
         w = Workspace(self.tmp)
@@ -491,21 +540,9 @@ class BaseBranchTests(TempCase):
         result = w.run("workspace", "checkout")
         self.assertIn("Intent branch feature/PAY-1-retry-payment", result["skipped"]["pay-api"])
 
-    def test_checkout_creates_the_base_branch_from_origin(self):
-        w = Workspace(self.tmp)
-        api = self.tmp / "pay-api"
-        other = add_origin(self.tmp, api)
-        git(other, "switch", "--quiet", "-c", "develop")
-        git(other, "push", "--quiet", "origin", "develop")
-        git(api, "fetch", "--quiet", "origin")
-        (w.ws / "repos.txt").write_text("pay-api develop\npay-deploy main\n")
-        self.assertEqual(w.run("workspace", "checkout")["switched"], ["pay-api: main → develop"])
-        self.assertEqual(git(api, "rev-parse", "--abbrev-ref", "develop@{upstream}").strip(), "origin/develop")
-
     def test_branch_create_starts_from_the_latest_origin_base(self):
         w = Workspace(self.tmp)
-        api = self.tmp / "pay-api"
-        other = add_origin(self.tmp, api)
+        other = other_clone(self.tmp, w.remotes["pay-api"])
         (other / "NEW.md").write_text("pushed by someone else\n")
         git(other, "add", "-A")
         git(other, "commit", "--quiet", "-m", "newer work")
@@ -515,12 +552,11 @@ class BaseBranchTests(TempCase):
         w.to_approved()
         state = w.run("branch", "create", "PAY-1")
         self.assertEqual(state["repos"]["pay-api"]["base_sha"], newest)
-        self.assertTrue((api / "NEW.md").exists())
+        self.assertTrue((w.ws / "pay-api" / "NEW.md").exists())
 
     def test_branch_create_refuses_unpushed_base_commits(self):
         w = Workspace(self.tmp)
-        api = self.tmp / "pay-api"
-        add_origin(self.tmp, api)
+        api = w.ws / "pay-api"
         (api / "LOCAL.md").write_text("not pushed\n")
         git(api, "add", "-A")
         git(api, "commit", "--quiet", "-m", "local only")
@@ -528,6 +564,14 @@ class BaseBranchTests(TempCase):
         w.to_approved()
         error = w.run("branch", "create", "PAY-1", ok=False)["error"]
         self.assertIn("1 commit(s) that aren't on origin/main", error)
+
+    def test_is_repo_is_false_in_an_uninitialised_submodule(self):
+        w = Workspace(self.tmp)
+        from factoryctl import gitutil
+        git(w.ws, "submodule", "deinit", "--quiet", "--force", "pay-deploy")
+        self.assertTrue((w.ws / "pay-deploy").is_dir())
+        self.assertFalse(gitutil.is_repo(w.ws / "pay-deploy"))
+        self.assertTrue(gitutil.is_repo(w.ws / "pay-api"))
 
 
 class LifecycleTests(TempCase):
@@ -537,7 +581,7 @@ class LifecycleTests(TempCase):
         state = w.run("status", "PAY-1")
         self.assertEqual(state["state"], "building")
         self.assertEqual(state["source_type"], "markdown")
-        self.assertEqual(git(self.tmp / "pay-api", "rev-parse", "--abbrev-ref", "HEAD").strip(), "feature/PAY-1-retry-payment")
+        self.assertEqual(git(w.ws / "pay-api", "rev-parse", "--abbrev-ref", "HEAD").strip(), "feature/PAY-1-retry-payment")
         self.assertIn("complexity: simple", (w.trail() / "intent.md").read_text())
 
     def test_refused_transitions(self):
@@ -777,7 +821,7 @@ class LifecycleTests(TempCase):
         w.to_split()
         w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
-        sha = git(self.tmp / "pay-api", "rev-parse", "HEAD").strip()
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
         for iid in ("PAY-1.1", "PAY-1.2"):
             state_file = w.trail(iid) / "state.json"
             state = json.loads(state_file.read_text())  # as if the child had run the whole loop
@@ -916,7 +960,7 @@ class AcceptAndPublishTests(TempCase):
         prs = w.run("pr", "open", "PAY-1")["prs"]
         self.assertEqual(list(prs), ["pay-api"])
         self.assertFalse(w.run("pr", "status", "PAY-1")["merged"])
-        api = self.tmp / "pay-api"
+        api = w.ws / "pay-api"
         git(api, "switch", "--quiet", "main")
         git(api, "merge", "--quiet", "--no-ff", "-m", "merge", "feature/PAY-1-retry-payment")
         self.assertEqual(w.run("pr", "status", "PAY-1")["state"], "merged")
@@ -959,7 +1003,7 @@ class DemoTests(TempCase):
                              capture_output=True, text=True)
         self.assertEqual(json.loads(out.stdout)["state"], "solution-approved")
         tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
-                               cwd=target / "pay-api", capture_output=True, text=True)
+                               cwd=target / "demo-workspace" / "pay-api", capture_output=True, text=True)
         self.assertEqual(tests.returncode, 0, tests.stderr)
         again = subprocess.run([str(ROOT / "examples" / "demo" / "setup.sh"), str(target)], capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)  # refuses a non-empty folder

@@ -3,10 +3,9 @@
 
 [workspace]
 name = "{{name}}"
-repo_root = ".."                         # App repos are cloned beside the workspace
 git_host = "none"                        # github | none
 # git_org = "your-org"                   # required for github
-# base_branch = "develop"                # Base Branch for new repos; else each repo's default branch
+# base_branch = "develop"                # Base Branch add-app gives new repos; else each repo's default branch
 branch_pattern = "feature/{key}-{slug}"
 
 [sources]
@@ -41,7 +40,7 @@ target = "local"                         # confluence | local
 diagrams = "mermaid-macro"               # mermaid-macro | image
 local_dir = "published"
 
-# Apps and repos are added by: factoryctl workspace add-app <NAME>
+# Apps are added by /factory add-app: each repo becomes a submodule at the workspace's top level.
 # [[apps]]
 # name = "PAY"
 # prefix = "pay-"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Create the offline demo: a Factory Workspace plus two sibling App repos, all local git, no remotes.
+# Create the offline demo: a Factory Workspace with two App repos as submodules. The repos come from
+# bare repos in remotes/, which stand in for the team's Git server. Everything is local git.
 #
 #   examples/demo/setup.sh [--seed-solution] [TARGET_DIR]
 #
@@ -36,11 +37,27 @@ init_repo() {  # <source dir> <dest dir>
   git -C "$2" commit --quiet -m "initial"
 }
 
+make_remote() {  # <source dir> <name>: a bare repo in remotes/
+  init_repo "$1" "$TARGET/.seed/$2"
+  git clone --quiet --bare "$TARGET/.seed/$2" "$TARGET/remotes/$2.git"
+  rm -rf "$TARGET/.seed/$2"
+}
+
+mkdir -p "$TARGET/.seed" "$TARGET/remotes"
+make_remote "$HERE/repos/pay-api" pay-api
+make_remote "$HERE/repos/pay-config" pay-config
+rmdir "$TARGET/.seed"
 init_repo "$HERE/workspace" "$TARGET/demo-workspace"
-init_repo "$HERE/repos/pay-api" "$TARGET/pay-api"
-init_repo "$HERE/repos/pay-config" "$TARGET/pay-config"
 
 cd "$TARGET/demo-workspace"
+for repo in pay-api pay-config; do
+  git -c protocol.file.allow=always submodule add --quiet -b main "$TARGET/remotes/$repo.git" "$repo"
+  git config --file .gitmodules "submodule.$repo.ignore" all
+  git -C "$repo" config user.name "${DEMO_GIT_NAME:-Demo Developer}"
+  git -C "$repo" config user.email "${DEMO_GIT_EMAIL:-demo@example.com}"
+done
+git add -A
+git commit --quiet -m "App repos as submodules"
 "$FACTORYCTL" config check >/dev/null
 
 if [[ "$SEED" == 1 ]]; then
@@ -56,9 +73,10 @@ fi
 
 cat <<MSG
 Demo ready in $TARGET
-  demo-workspace/   Factory Workspace (start your agent here)
-  pay-api/          App PAY, write repo
-  pay-config/       App PAY, read repo
+  demo-workspace/              Factory Workspace (open this folder, start your agent here)
+    pay-api/                   App PAY, write repo (submodule)
+    pay-config/                App PAY, read repo (submodule)
+  remotes/                     stand-ins for the team's Git server
 
   cd $TARGET/demo-workspace
   $FACTORYCTL status

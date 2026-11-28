@@ -34,6 +34,6 @@ Checks: repo-gates, scope, secrets, dependencies, findings.
 ## Try it locally
 
 ```
-git -C ../<repo> switch {{branch}}
+git -C <repo> switch {{branch}}
 <commands>
 ```

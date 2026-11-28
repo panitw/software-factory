@@ -2,7 +2,6 @@
 
 [workspace]
 name = "demo"
-repo_root = ".."
 git_host = "none"
 branch_pattern = "feature/{key}-{slug}"
 

@@ -9,17 +9,18 @@ This is a manual walkthrough of the skills. It is **not** automated proof that t
 ```bash
 examples/demo/setup.sh /tmp/factory-demo
 cd /tmp/factory-demo/demo-workspace
-claude      # with the skills installed: npx skills add panitw/software-factory
-            # or, without installing: claude --plugin-dir /path/to/software-factory
+npx skills add panitw/software-factory    # or, without installing: claude --plugin-dir /path/to/software-factory
+claude                                    # or open this folder in VS Code
 ```
 
 You now have:
 
 ```text
 /tmp/factory-demo/
-  demo-workspace/        Factory Workspace: factory.toml, repos.txt, stories/PAY-{1,2,3}.md, tech-gov/, published/PAY.md
-  pay-api/               App PAY, write repo (Python, stdlib unittest)
-  pay-config/            App PAY, read repo
+  demo-workspace/        Factory Workspace: factory.toml, stories/PAY-{1,2,3}.md, tech-gov/, published/PAY.md
+    pay-api/             App PAY, write repo (Python, stdlib unittest), a submodule
+    pay-config/          App PAY, read repo, a submodule
+  remotes/               bare repos standing in for the team's Git server (origin of each submodule)
 ```
 
 The demo workspace is already configured. Check it with:
@@ -28,12 +29,12 @@ The demo workspace is already configured. Check it with:
 > /factory init --deep
 ```
 
-`workspace init` finds nothing missing, so only the checks run. Open `demo-workspace.code-workspace` in VS Code to see the workspace and both repos side by side. Every check is ✓ or –: there's no GitHub, Jira or Confluence, so those are "not needed", and `deep:pay-api` runs the demo's tests and lint once on `main`. Things to try:
+`workspace init` finds nothing missing, and `workspace checkout` finds both repos already on `main`, so only the checks run. Every check is ✓ or –: there's no GitHub, Jira or Confluence, so those are "not needed", and `deep:pay-api` runs the demo's tests and lint once on `main`. Things to try:
 - **A missing tool:** in `factory.toml`, change a `pay-api` gate command to `["no-such-tool"]`. Run `/factory init` again: `gates:pay-api` is ✗, with a fix. Change it back.
-- **Off the Base Branch:** run `git -C ../pay-config switch -c experiment`, then `/factory init`. It warns that `pay-config` is on `experiment` while work starts from `main`, and offers to switch it back.
-- **A missing clone:** rename `../pay-config` and run `/factory init`. `workspace sync` can't clone it, because the demo has no remote, and `repo:pay-config` is ✗. Rename it back.
+- **Off the Base Branch:** run `git -C pay-config switch -c experiment`, then `/factory init`. It puts `pay-config` back on `main` without asking. Try it again with an uncommitted change in `pay-config`: init leaves the repo alone and says why.
+- **A teammate's first day:** in another folder, run `git -c protocol.file.allow=always clone --recurse-submodules /tmp/factory-demo/demo-workspace teammate`, then open `teammate` and run `/factory init`. Each repo is moved from the detached HEAD a submodule clone leaves onto `main`. The `-c` is needed only because the demo's remotes are local folders.
 
-In a real team repo the first `/factory init` also asks for the settings and adds the Apps. Everyone after that runs `/factory init` to clone the repos and check their machine.
+In a real team repo the first `/factory init` also asks for the settings and adds the Apps as submodules. After that, everyone clones the workspace and runs `/factory init`.
 
 Each Intent's trail is in `.software-factory/intents/<ID>/`. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
 
@@ -95,7 +96,7 @@ What to expect:
 5. The Review Pack, `review.md`, is written. `/factory` stops and asks you to share it with the PO, BA and QA. In the demo, you play all of them.
 
 Things to check:
-- `git -C ../pay-api log --oneline main..` shows one commit per Development Task.
+- `git -C pay-api log --oneline main..` shows one commit per Development Task.
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
 
@@ -121,8 +122,10 @@ Things to check:
 Merge the way a person would, using the branch name from `factoryctl status PAY-1 --json`:
 
 ```bash
-git -C ../pay-api switch main && git -C ../pay-api merge --no-ff feature/PAY-1-…
+git -C pay-api switch main && git -C pay-api merge --no-ff feature/PAY-1-… && git -C pay-api push origin main
 ```
+
+Pushing matters: the next Intent's branch starts from `origin/main`, and the helper refuses to start one while the local `main` has commits that aren't on `origin`.
 
 Now run any `/factory` command, for example:
 

@@ -17,8 +17,7 @@ from . import config as cfgmod
 from . import gitutil
 from .gates import _run_command
 from .util import ConfigError, FactoryError
-from .workspace import (GITIGNORE_LINES, checkout_status, editor_file, editor_missing, intent_branches,
-                        read_manifest)
+from .workspace import GITIGNORE_LINES, GITMODULES, checkout_status, intent_branches, read_manifest
 
 TIMEOUT = 30
 SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
@@ -111,8 +110,6 @@ def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
     r.add("workspace", "factory-toml", has_config,
           f"{cfgmod.FACTORY_DIR}/{cfgmod.CONFIG_NAME}" + ("" if has_config else " missing"),
           "run /factory init (factoryctl workspace init)")
-    r.add("workspace", "repos-txt", (here / "repos.txt").is_file(), "repos.txt" + ("" if (here / "repos.txt").is_file() else " missing"),
-          "run /factory init (factoryctl workspace init)")
     gitignore = here / ".gitignore"
     lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.is_file() else []
     missing = [ln for ln in GITIGNORE_LINES if ln not in lines]
@@ -166,27 +163,23 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
     try:
         manifest = {e.name: e for e in read_manifest(cfg.root)}
     except ConfigError as exc:
-        r.add("repos", "repos-txt", False, str(exc), "fix repos.txt: one '<repo> <branch> [url]' per line")
+        r.add("repos", "gitmodules", False, str(exc), f"fix {GITMODULES}, or re-add the App with /factory add-app")
         return
-    _editor(r, cfg)
     busy = intent_branches(cfg)
     for name in sorted(set(manifest) - set(cfg.repos)):
-        r.add("repos", f"repo:{name}", False, "listed in repos.txt but not in factory.toml",
-              f"remove it from repos.txt, or add it with /factory add-app", required=False)
+        r.add("repos", f"repo:{name}", False, f"a submodule, but not in factory.toml",
+              f"add it to factory.toml with /factory add-app, or remove the submodule", required=False)
     rules = None
     for name, repo in sorted(cfg.repos.items()):
         cid = f"repo:{name}"
         path = cfg.repo_path(name)
         entry = manifest.get(name)
         if entry is None:
-            r.add("repos", cid, False, "in factory.toml but not listed in repos.txt",
-                  f"add '{name} <branch>' to repos.txt")
+            r.add("repos", cid, False, f"in factory.toml but not a submodule of the workspace",
+                  f"add it with /factory add-app {repo['app']}")
             continue
         if not gitutil.is_repo(path):
-            can_clone = bool(entry.url) or cfg.get("workspace", "git_host") == "github"
-            r.add("repos", cid, False, f"not cloned at {path}",
-                  "run /factory init again (factoryctl workspace sync clones it)" if can_clone
-                  else f"clone it to {path}, or add its URL to its line in repos.txt")
+            r.add("repos", cid, False, f"{name}/ is not cloned", "run /factory init (it clones every submodule)")
             continue
         try:
             gitutil.resolve_commit(path, entry.branch)
@@ -194,13 +187,14 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
         except FactoryError:
             has_branch = False
         if not r.add("repos", cid, has_branch, f"{repo['mode']}, Base Branch {entry.branch}",
-                     f"branch '{entry.branch}' not found: git -C {path} fetch, or fix the branch in repos.txt"):
+                     f"branch '{entry.branch}' not found: git -C {name} fetch, or fix the submodule's branch in {GITMODULES}"):
             continue
         status, current = checkout_status(cfg, name, entry.branch, busy.get(name, set()))
         if status in ("switch", "dirty"):
+            where = "a detached HEAD" if current == "HEAD" else current
             r.add("repos", f"checkout:{name}", False,
-                  f"on {current}, work starts from {entry.branch}" + (" (uncommitted changes)" if status == "dirty" else ""),
-                  f"/factory init offers to switch it (factoryctl workspace checkout)" if status == "switch"
+                  f"on {where}, work starts from {entry.branch}" + (" (uncommitted changes)" if status == "dirty" else ""),
+                  f"run /factory init: it puts {name} on {entry.branch} (factoryctl workspace checkout)" if status == "switch"
                   else f"commit or stash the changes in {name}, then run /factory init", required=False)
         if repo["mode"] != "write":
             continue
@@ -213,20 +207,6 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
             _deep(r, cfg, name, repo, entry.branch, rules)
     if not deep and any(repo["mode"] == "write" for repo in cfg.repos.values()):
         r.notes.append("gate commands were looked up, not run: run /factory init --deep to run them once")
-
-
-def _editor(r: Report, cfg: cfgmod.Config) -> None:
-    name = editor_file(cfg.root).name
-    missing = editor_missing(cfg.root)
-    if missing is None:
-        exists = editor_file(cfg.root).exists()
-        r.add("repos", "editor-workspace", False,
-              f"{name} isn't plain JSON" if exists else f"{name} missing: an editor opened on this folder won't show the repos",
-              f"add each ../<repo> folder to {name} yourself" if exists else "run /factory init (factoryctl workspace init)",
-              required=False)
-        return
-    r.add("repos", "editor-workspace", not missing, name if not missing else f"{name} lacks {', '.join(missing)}",
-          "run /factory init (factoryctl workspace init)", required=False)
 
 
 def _executable(cmd: str, repo: Path) -> bool:

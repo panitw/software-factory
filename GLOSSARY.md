@@ -56,7 +56,7 @@ One broken-down action that implements part of an **Intent**; the smallest unit 
 _Avoid_: Task (alone, which reads as **Jira Task**), subtask, work order
 
 **Factory Workspace**:
-A shared, long-lived team repository that lists the repositories of the **Apps** it works on and holds the factory's configuration; the **Development Loop** is run from it.
+A shared, long-lived team repository that holds the repositories of the **Apps** it works on, as submodules, and the factory's configuration; the **Development Loop** is run from it.
 _Avoid_: Workspace (alone, which collides with the **Initiative Workspace**)
 
 **Definition of Ready**:
@@ -125,7 +125,7 @@ A business application owned by the factory's teams, made up of one or more repo
 _Avoid_: Component, application, service, system
 
 **Base Branch**:
-The branch of an **App** repository that an **Intent**'s work starts from and its pull request merges into, set for each repository in the **Factory Workspace**.
+The branch of an **App** repository that an **Intent**'s work starts from and its pull request merges into, recorded for each repository in the **Factory Workspace**.
 _Avoid_: Default branch (the hosting service's setting, which may differ), main branch, target branch
 
 **Existing Apps KB**:

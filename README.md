@@ -23,11 +23,13 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 
 ## Install
 
+Inside your Factory Workspace (a new or existing git repo):
+
 ```bash
 npx skills add panitw/software-factory
 ```
 
-This installs every skill in `skills/` and registers the short `/factory` command. It works with any agent that supports `SKILL.md` skills.
+This installs every skill in `skills/` into the workspace and registers the short `/factory` command. It works with any agent that supports `SKILL.md` skills. Commit the install (`.agents/skills/`, `.claude/skills/`, `skills-lock.json`), so everyone who clones the workspace has `/factory` at the same version. Upgrade with `npx skills update -p`.
 
 Other options for Claude Code:
 - **As a plugin:** `/plugin install software-factory --marketplace panitw/software-factory`. Plugin skills are namespaced, so the command becomes `/software-factory:factory`.
@@ -74,7 +76,15 @@ Run `/factory` inside a Factory Workspace:
 - **It keeps going** until an Intent waits on a person, then says who it waits on and what comes next.
 - **Every call checks** whether accepted PRs have merged, and offers to publish them.
 
-## First-time setup: `/factory init`
+## Getting started: `/factory init`
+
+`/factory init` is the one command to remember. To join a team that already has a workspace:
+
+```bash
+git clone --recurse-submodules <workspace-repo>
+code <workspace-folder>          # open the folder itself: the App repos are inside it
+> /factory init
+```
 
 Everyone runs `/factory init` once on their own machine, and can run it again at any time to re-check. It never overwrites anything.
 
@@ -85,8 +95,7 @@ Everyone runs `/factory init` once on their own machine, and can run it again at
    - the folder is a git repo
 2. **Set up what's missing:**
    - **The first run for a workspace,** usually by the tech lead, creates `factory.toml` and goes through the settings one group at a time, including the Base Branch that work starts from, such as `develop`. The Atlassian site, the Jira acceptance-criteria field and each App's Confluence page are chosen from what the MCP finds. Then it adds the Apps.
-   - **A DEV who clones the workspace later** gets the repos in `repos.txt` cloned, each on its Base Branch. A clean clone on another branch can be switched back.
-   - **An editor workspace,** `<folder>.code-workspace`, lists the workspace and every repo. Open it in VS Code to see the repos, which sit beside the workspace folder.
+   - **Every run** clones any App repo that's missing and puts each clean repo on its Base Branch, up to date with `origin`. A repo with uncommitted changes, or in the middle of an Intent, is left alone and reported.
 3. **Checks that depend on the configuration:**
    - each repo is cloned, has its Base Branch, and is checked out on it
    - the gate commands' tools are installed
@@ -100,26 +109,28 @@ Each check is reported as ✓ passed, ✗ must fix, ! warning, or – not needed
 
 ## Factory Workspace
 
-The factory runs from a **Factory Workspace**: a git repo that the team commits and shares. Each App's repos are cloned beside it ([ADR-0004](docs/adr/0004-factory-workspace-is-a-shared-repo.md)).
+The factory runs from a **Factory Workspace**: a git repo that the team commits and shares. Each App repo is a git submodule at its top level ([ADR-0005](docs/adr/0005-app-repos-are-submodules-of-the-workspace.md)).
 
 ```text
 pay-workspace/
-  repos.txt                       repos to clone: "<repo> <Base Branch> [url]"
-  pay-workspace.code-workspace    editor workspace listing the workspace and each repo
+  .gitmodules                     the App repos, each with its Base Branch (the branch work starts from)
+  pay-api/  pay-config/           App repos, as submodules
   .software-factory/
     factory.toml                  committed configuration: Apps, repos and write mode, gate commands, KBs, publish
     intents/<ID>/                 Intent Trails: the factory's working state (gitignored)
     cache/                        KB clones (gitignored)
-pay-api/  pay-config/             App repos, cloned beside the workspace
+  .agents/skills/  .claude/skills/  skills-lock.json    the committed skill install
 ```
+
+The workspace doesn't track which commit each submodule points at, so work inside a repo never leaves the workspace modified.
 
 The skills drive the deterministic helper, `skills/factory/scripts/factoryctl`. You can also run it yourself:
 
 ```bash
 factoryctl preflight [--deep]       # the local checks behind /factory init
-factoryctl workspace init           # add factory.toml, repos.txt and the .gitignore block (never overwrites)
-factoryctl workspace add-app PAY    # find the pay-* repos and clone them beside the workspace
-factoryctl workspace checkout       # switch clean clones back to their Base Branch
+factoryctl workspace init           # add factory.toml and the .gitignore block (never overwrites)
+factoryctl workspace add-app PAY    # add the pay-* repos as submodules (URLs or paths with --repos without GitHub)
+factoryctl workspace checkout       # clone missing repos; put clean ones on their Base Branch, up to date
 factoryctl config check             # validate factory.toml and show the effective Gate Rules
 factoryctl status [ID]              # each Intent's state and what it waits on
 ```
@@ -142,13 +153,13 @@ skills/                       the shipped bundle (self-contained)
     SKILL.md
     scripts/factoryctl        helper launcher (Python 3.11+, standard library only)
     factoryctl/               helper package: deterministic, never calls an AI
-    templates/                factory.toml, repos.txt and the Intent Trail files (intent.md, readiness.md,
+    templates/                factory.toml and the Intent Trail files (intent.md, readiness.md,
                               questions.md, breakdown.md, impact.md, solution.md, tech-review.md,
                               app-overview.md, review.md, delivery.md)
     references/               definition-of-ready.md, gate-rules.default.toml
   factory-intake/  factory-scope/  factory-design/  factory-build/  factory-accept/
 .claude-plugin/               Claude Code plugin and marketplace manifests
-examples/demo/                offline demo: setup.sh, seed workspace and App repos
+examples/demo/                offline demo: setup.sh, the workspace and App repo sources
 tests/                        helper unit tests
 docs/                         spec, ADRs, walkthrough, agent docs; v0.2 notes kept for history
 ```
