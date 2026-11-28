@@ -27,10 +27,20 @@ FAIL = [PY, "-c", "import sys; sys.exit(3)"]
 READY = textwrap.dedent("""\
     | # | Item | Status | Evidence |
     |---|---|---|---|
-    | 1 | Goal / user value | OK | story |
-    | 2 | Acceptance criteria | OK | AC-1 |
-    | 7 | Business rules & validation | OK | story |
-    | 11 | UX reference | N/A | API only |
+    | 1 | Goal / user value | OK | x |
+    | 2 | Acceptance criteria | OK | x |
+    | 3 | Scope boundary | OK | x |
+    | 4 | Target system | OK | x |
+    | 5 | API contract | OK | x |
+    | 6 | Data | OK | x |
+    | 7 | Business rules & validation | OK | x |
+    | 8 | Error & edge cases | OK | x |
+    | 9 | Dependencies | OK | x |
+    | 10 | Non-functional | OK | x |
+    | 11 | UX reference | N/A | x |
+    | 12 | Test data & verification | OK | x |
+    | 13 | Contradictions | OK | x |
+    | 14 | Unreadable inputs | OK | x |
     """)
 
 
@@ -184,6 +194,12 @@ class ConfigTests(TempCase):
         for part in ("workspace.nme", "git_host", "[extra]", "must name a configured app", "argv"):
             self.assertIn(part, msg)
 
+    def test_custom_checklist_must_exist(self):
+        w = Workspace(self.tmp, knowledge='[readiness]\nchecklist = "dor.md"')
+        self.assertIn("checklist not found", w.run("config", "check", ok=False)["error"])
+        (w.ws / "dor.md").write_text("| 1 | Goal | OK | x |\n")
+        self.assertTrue(w.run("config", "check")["notes"][0].endswith("dor.md"))
+
     def test_confluence_needs_page_ids(self):
         with self.assertRaises(ConfigError):
             cfgmod.validate({"publish": {"target": "confluence"}, "apps": [{"name": "PAY"}]})
@@ -252,6 +268,17 @@ class LifecycleTests(TempCase):
         w.write("intent.md", "i")
         w.write("readiness.md", READY.replace("| 2 | Acceptance criteria | OK", "| 2 | Acceptance criteria | ASSUMED"))
         self.assertIn("may not be ASSUMED", w.run("intent", "advance", "PAY-1", "verified", ok=False)["error"])
+
+    def test_blank_or_missing_items_block_verification(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "T", "--source", str(w.source))
+        w.write("source.md", "s")
+        w.write("intent.md", "i")
+        w.write("readiness.md", READY.replace("| 2 | Acceptance criteria | OK | x |", "| 2 | Acceptance criteria | | |")
+                .replace("| 7 | Business rules & validation | OK | x |\n", ""))
+        error = w.run("intent", "advance", "PAY-1", "verified", ok=False)["error"]
+        self.assertIn("'2 Acceptance criteria' has no status", error)
+        self.assertIn("'7 Business rules & validation' has no status", error)
 
     def test_gaps_go_to_enrichment(self):
         w = Workspace(self.tmp)

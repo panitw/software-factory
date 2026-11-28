@@ -1,10 +1,10 @@
 # Demo walkthrough
 
-This takes the demo Intent **PAY-1** ("Payment reference") through the stages built so far: **build → accept → publish**. Everything runs offline. There's no Jira, Confluence or GitHub; the local publish target and an `.md` Source Issue stand in for them.
+This takes the demo Source Issues through the stages built so far: **intake**, then **build → accept → publish**. Everything runs offline. There's no Jira, Confluence or GitHub; the local publish target and an `.md` Source Issue stand in for them.
 
 This is a manual walkthrough of the skills. It is **not** automated proof that the AI behaves correctly. The deterministic part, the `factoryctl` helper, is covered by `tests/test_factoryctl.py`.
 
-> Intake, scope and design ([#8](https://github.com/panitw/software-factory/issues/8)–[#10](https://github.com/panitw/software-factory/issues/10)) and the `/factory` entry skill ([#11](https://github.com/panitw/software-factory/issues/11)) aren't built yet. Until they are, `--seed-solution` creates PAY-1 already at `solution-approved`, as if those stages had run. This document will be extended to the full loop in #11.
+> Scope and design ([#9](https://github.com/panitw/software-factory/issues/9), [#10](https://github.com/panitw/software-factory/issues/10)) and the `/factory` entry skill ([#11](https://github.com/panitw/software-factory/issues/11)) aren't built yet. Section 2 covers intake on its own. Sections 3–5 use `--seed-solution`, which creates PAY-1 already at `solution-approved`, as if scope and design had run. This document will be extended to the full loop in #11.
 
 ## 1. Set up
 
@@ -25,7 +25,32 @@ You now have:
 
 To see where things stand, run `../../path/to/skills/factory/scripts/factoryctl status`. It reports PAY-1 as `solution-approved`, waiting on build. Its trail is in `.software-factory/intents/PAY-1/`; read `intent.md`, `solution.md` and `plan.json`.
 
-## 2. Build
+## 2. Intake
+
+Use a demo **without** `--seed-solution` (`examples/demo/setup.sh /tmp/factory-intake`), then:
+
+```
+> /factory-intake stories/PAY-1.md stories/PAY-2.md
+```
+
+- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. At most it will have an Assumption, such as what "payment date" means, which then appears in `intent.md` for confirmation at Output Review.
+- **PAY-2** ("Refund a payment") is written to fail:
+  - its acceptance criteria aren't testable ("should work properly")
+  - "large refunds need approval" has no threshold
+  - a comment from the Finance lead (partial refunds) contradicts one from the PO (full refunds only)
+
+  It goes to `needs-enrichment`, and `questions.md` groups the questions by role, mostly for the PO, each with options.
+
+Answer as the DEV, quoting the PO:
+
+```
+> /factory-intake PAY-2  PO: full refunds only; over 50,000 THB needs a supervisor approval id, otherwise reject.
+  AC: POST /payments/{id}/refund on a settled payment returns 200 and REFUNDED; a second refund returns 409.
+```
+
+The answers are recorded verbatim in `intent.md` (`## Answers`, with who and when). `readiness.md` is re-checked, with the previous version kept as `readiness.prev.md`, and PAY-2 reaches `verified`, or gets a shorter list of questions. Try `factoryctl intent advance PAY-2 verified` while a gap is still open: the helper refuses. Expect DEV-owned questions as well, such as the endpoint contract or where the refund status is stored. You're the DEV, so answer those yourself the same way.
+
+## 3. Build
 
 ```
 > /factory-build PAY-1
@@ -43,7 +68,7 @@ Things to check:
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
 
-## 3. Output Review
+## 4. Output Review
 
 ```
 > /factory-accept PAY-1
@@ -54,7 +79,7 @@ The skill writes `review.md`, the Review Pack, and stops, asking you to share it
 - **Reject once to see the loop:** `reject: the reference must be upper case`. That reason becomes a Blocking Finding, and the Intent goes back to `building`. Run `/factory-build PAY-1` to fix it, then `/factory-accept PAY-1` again.
 - **Then accept:** `accept`. There's no remote, so `pr open` lists the branch to merge instead of opening a PR.
 
-## 4. Merge and publish
+## 5. Merge and publish
 
 Merge the way a person would:
 

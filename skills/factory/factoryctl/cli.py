@@ -60,6 +60,9 @@ def cmd_config(a: argparse.Namespace) -> Any:
             if not path.exists():
                 raise FactoryError(f"Tech Gov KB not found: {path}")
             notes.append(f"Tech Gov KB: {path}")
+    if not cfg.checklist.is_file():
+        raise cfgmod.ConfigError(f"Definition of Ready checklist not found: {cfg.checklist}")
+    notes.append(f"Definition of Ready: {cfg.checklist}")
     missing = [r for r in cfg.repos if not gitutil.is_repo(cfg.repo_path(r))]
     if missing:
         notes.append(f"not cloned yet: {missing} (factoryctl workspace sync)")

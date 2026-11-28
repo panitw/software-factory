@@ -312,9 +312,20 @@ def _needs(*files: str) -> Guard:
     return guard
 
 
-def readiness_problems(text: str) -> list[str]:
+def checklist_items(text: str) -> dict[str, str]:
+    """Item number -> name, from the checklist's table rows whose first cell is a number."""
+    items = {}
+    for row in text.splitlines():
+        cells = [c.strip() for c in row.strip().strip("|").split("|")] if row.strip().startswith("|") else []
+        if len(cells) >= 2 and cells[0].isdigit():
+            items[cells[0]] = cells[1]
+    return items
+
+
+def readiness_problems(text: str, required: dict[str, str] | None = None) -> list[str]:
     problems = []
     seen = False
+    rated: set[str] = set()
     for row in text.splitlines():
         if not row.strip().startswith("|"):
             continue
@@ -323,6 +334,7 @@ def readiness_problems(text: str) -> list[str]:
         if not status:
             continue
         seen = True
+        rated.add(cells[0])
         item = " ".join(cells[:2])
         if status.startswith("GAP"):
             problems.append(f"Definition of Ready item '{item}' is {status}")
@@ -330,21 +342,29 @@ def readiness_problems(text: str) -> list[str]:
             problems.append(f"'{item}' may not be ASSUMED")
     if not seen:
         problems.append("readiness.md has no Definition of Ready table with statuses")
+    for number, name in (required or {}).items():
+        if number not in rated:
+            problems.append(f"Definition of Ready item '{number} {name}' has no status")
     return problems
+
+
+def _readiness(t: "Trail") -> list[str]:
+    required = checklist_items(t.cfg.checklist.read_text(encoding="utf-8")) if t.cfg.checklist.is_file() else {}
+    return readiness_problems(t.file("readiness.md").read_text(encoding="utf-8"), required)
 
 
 def _verified(t: Trail, state: dict, by: str) -> list[str]:
     missing = _needs("source.md", "intent.md", "readiness.md")(t, state, by)
     if missing:
         return missing
-    return readiness_problems(t.file("readiness.md").read_text(encoding="utf-8"))
+    return _readiness(t)
 
 
 def _needs_enrichment(t: Trail, state: dict, by: str) -> list[str]:
     missing = _needs("source.md", "readiness.md", "questions.md")(t, state, by)
     if missing:
         return missing
-    if not readiness_problems(t.file("readiness.md").read_text(encoding="utf-8")):
+    if not _readiness(t):
         return ["readiness.md has no gaps; move to 'verified' instead"]
     return []
 
