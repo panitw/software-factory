@@ -17,7 +17,8 @@ from . import config as cfgmod
 from . import gitutil
 from .gates import _run_command
 from .util import ConfigError, FactoryError
-from .workspace import GITIGNORE_LINES, read_manifest
+from .workspace import (GITIGNORE_LINES, checkout_status, editor_file, editor_missing, intent_branches,
+                        read_manifest)
 
 TIMEOUT = 30
 SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
@@ -167,6 +168,8 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
     except ConfigError as exc:
         r.add("repos", "repos-txt", False, str(exc), "fix repos.txt: one '<repo> <branch> [url]' per line")
         return
+    _editor(r, cfg)
+    busy = intent_branches(cfg)
     for name in sorted(set(manifest) - set(cfg.repos)):
         r.add("repos", f"repo:{name}", False, "listed in repos.txt but not in factory.toml",
               f"remove it from repos.txt, or add it with /factory add-app", required=False)
@@ -190,9 +193,15 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
             has_branch = True
         except FactoryError:
             has_branch = False
-        if not r.add("repos", cid, has_branch, f"{repo['mode']}, branch {entry.branch}",
+        if not r.add("repos", cid, has_branch, f"{repo['mode']}, Base Branch {entry.branch}",
                      f"branch '{entry.branch}' not found: git -C {path} fetch, or fix the branch in repos.txt"):
             continue
+        status, current = checkout_status(cfg, name, entry.branch, busy.get(name, set()))
+        if status in ("switch", "dirty"):
+            r.add("repos", f"checkout:{name}", False,
+                  f"on {current}, work starts from {entry.branch}" + (" (uncommitted changes)" if status == "dirty" else ""),
+                  f"/factory init offers to switch it (factoryctl workspace checkout)" if status == "switch"
+                  else f"commit or stash the changes in {name}, then run /factory init", required=False)
         if repo["mode"] != "write":
             continue
         missing = [g["run"][0] for g in repo["gates"] if not _executable(g["run"][0], path)]
@@ -204,6 +213,20 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
             _deep(r, cfg, name, repo, entry.branch, rules)
     if not deep and any(repo["mode"] == "write" for repo in cfg.repos.values()):
         r.notes.append("gate commands were looked up, not run: run /factory init --deep to run them once")
+
+
+def _editor(r: Report, cfg: cfgmod.Config) -> None:
+    name = editor_file(cfg.root).name
+    missing = editor_missing(cfg.root)
+    if missing is None:
+        exists = editor_file(cfg.root).exists()
+        r.add("repos", "editor-workspace", False,
+              f"{name} isn't plain JSON" if exists else f"{name} missing: an editor opened on this folder won't show the repos",
+              f"add each ../<repo> folder to {name} yourself" if exists else "run /factory init (factoryctl workspace init)",
+              required=False)
+        return
+    r.add("repos", "editor-workspace", not missing, name if not missing else f"{name} lacks {', '.join(missing)}",
+          "run /factory init (factoryctl workspace init)", required=False)
 
 
 def _executable(cmd: str, repo: Path) -> bool:

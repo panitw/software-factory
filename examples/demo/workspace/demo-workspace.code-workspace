@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../pay-api"
+		},
+		{
+			"path": "../pay-config"
+		}
+	],
+	"settings": {}
+}

@@ -28,8 +28,9 @@ The demo workspace is already configured. Check it with:
 > /factory init --deep
 ```
 
-`workspace init` finds nothing missing, so only the checks run. Every check is ✓ or –: there's no GitHub, Jira or Confluence, so those are "not needed", and `deep:pay-api` runs the demo's tests and lint once on `main`. Things to try:
+`workspace init` finds nothing missing, so only the checks run. Open `demo-workspace.code-workspace` in VS Code to see the workspace and both repos side by side. Every check is ✓ or –: there's no GitHub, Jira or Confluence, so those are "not needed", and `deep:pay-api` runs the demo's tests and lint once on `main`. Things to try:
 - **A missing tool:** in `factory.toml`, change a `pay-api` gate command to `["no-such-tool"]`. Run `/factory init` again: `gates:pay-api` is ✗, with a fix. Change it back.
+- **Off the Base Branch:** run `git -C ../pay-config switch -c experiment`, then `/factory init`. It warns that `pay-config` is on `experiment` while work starts from `main`, and offers to switch it back.
 - **A missing clone:** rename `../pay-config` and run `/factory init`. `workspace sync` can't clone it, because the demo has no remote, and `repo:pay-config` is ✗. Rename it back.
 
 In a real team repo the first `/factory init` also asks for the settings and adds the Apps. Everyone after that runs `/factory init` to clone the repos and check their machine.

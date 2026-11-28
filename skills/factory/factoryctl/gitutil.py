@@ -34,6 +34,15 @@ def branch_exists(repo: Path, branch: str) -> bool:
     return ok(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
 
 
+def has_ref(repo: Path, branch: str) -> bool:
+    """The branch exists locally or on origin."""
+    return branch_exists(repo, branch) or ok(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
+
+
+def has_origin(repo: Path) -> bool:
+    return ok(repo, "remote", "get-url", "origin")
+
+
 def resolve_commit(repo: Path, ref: str) -> str:
     for candidate in (ref, f"origin/{ref}"):
         if ok(repo, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"):

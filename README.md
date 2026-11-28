@@ -84,10 +84,11 @@ Everyone runs `/factory init` once on their own machine, and can run it again at
    - `git config user.name` and `user.email`
    - the folder is a git repo
 2. **Set up what's missing:**
-   - **The first run for a workspace,** usually by the tech lead, creates `factory.toml` and goes through the settings one group at a time. The Atlassian site, the Jira acceptance-criteria field and each App's Confluence page are chosen from what the MCP finds. Then it adds the Apps.
-   - **A DEV who clones the workspace later** gets the repos in `repos.txt` cloned.
+   - **The first run for a workspace,** usually by the tech lead, creates `factory.toml` and goes through the settings one group at a time, including the Base Branch that work starts from, such as `develop`. The Atlassian site, the Jira acceptance-criteria field and each App's Confluence page are chosen from what the MCP finds. Then it adds the Apps.
+   - **A DEV who clones the workspace later** gets the repos in `repos.txt` cloned, each on its Base Branch. A clean clone on another branch can be switched back.
+   - **An editor workspace,** `<folder>.code-workspace`, lists the workspace and every repo. Open it in VS Code to see the repos, which sit beside the workspace folder.
 3. **Checks that depend on the configuration:**
-   - each repo is cloned and has its branch
+   - each repo is cloned, has its Base Branch, and is checked out on it
    - the gate commands' tools are installed
    - the Tech Gov KB can be read
    - `gh` is signed in and can see the org
@@ -103,7 +104,8 @@ The factory runs from a **Factory Workspace**: a git repo that the team commits 
 
 ```text
 pay-workspace/
-  repos.txt                       repos to clone: "<repo> <branch> [url]"
+  repos.txt                       repos to clone: "<repo> <Base Branch> [url]"
+  pay-workspace.code-workspace    editor workspace listing the workspace and each repo
   .software-factory/
     factory.toml                  committed configuration: Apps, repos and write mode, gate commands, KBs, publish
     intents/<ID>/                 Intent Trails: the factory's working state (gitignored)
@@ -117,6 +119,7 @@ The skills drive the deterministic helper, `skills/factory/scripts/factoryctl`. 
 factoryctl preflight [--deep]       # the local checks behind /factory init
 factoryctl workspace init           # add factory.toml, repos.txt and the .gitignore block (never overwrites)
 factoryctl workspace add-app PAY    # find the pay-* repos and clone them beside the workspace
+factoryctl workspace checkout       # switch clean clones back to their Base Branch
 factoryctl config check             # validate factory.toml and show the effective Gate Rules
 factoryctl status [ID]              # each Intent's state and what it waits on
 ```

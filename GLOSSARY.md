@@ -124,6 +124,10 @@ _Avoid_: Standards doc, guidelines
 A business application owned by the factory's teams, made up of one or more repositories that share the App's name as a prefix (App VRM → `vrm-*`); each App has its own Confluence page.
 _Avoid_: Component, application, service, system
 
+**Base Branch**:
+The branch of an **App** repository that an **Intent**'s work starts from and its pull request merges into, set for each repository in the **Factory Workspace**.
+_Avoid_: Default branch (the hosting service's setting, which may differ), main branch, target branch
+
 **Existing Apps KB**:
 The description of each **App**'s purpose, structure and integrations, used for impact analysis.
 _Avoid_: System docs, app catalogue
