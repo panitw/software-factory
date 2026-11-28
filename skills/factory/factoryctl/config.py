@@ -1,0 +1,354 @@
+"""Load and validate `.software-factory/factory.toml`; compute effective Gate Rules."""
+from __future__ import annotations
+
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from .util import ConfigError, safe_relative, slugify
+
+FACTORY_DIR = ".software-factory"
+CONFIG_NAME = "factory.toml"
+BUNDLED_GATE_RULES = Path(__file__).resolve().parent.parent / "references" / "gate-rules.default.toml"
+
+KNOWN_CHECKS = {"repo-gates", "scope", "secrets", "dependencies", "findings"}
+LIST_RULES = ("required_checks", "required_gate_kinds", "dependency_manifests", "secret_patterns")
+NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
+
+SECTIONS: dict[str, dict[str, type]] = {
+    "workspace": {"name": str, "repo_root": str, "git_host": str, "git_org": str, "branch_pattern": str},
+    "sources": {"tracker": str},
+    "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
+    "readiness": {"checklist": str},
+    "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int},
+    "gates": {
+        "required_checks": list,
+        "required_gate_kinds": list,
+        "dependency_manifests": list,
+        "secret_patterns": list,
+        "gate_timeout_seconds": int,
+        "max_file_bytes": int,
+    },
+    "publish": {"target": str, "diagrams": str, "local_dir": str},
+}
+CHOICES = {
+    ("workspace", "git_host"): {"github", "none"},
+    ("sources", "tracker"): {"jira", "markdown"},
+    ("knowledge", "existing_apps"): {"confluence", "local"},
+    ("publish", "target"): {"confluence", "local"},
+    ("publish", "diagrams"): {"mermaid-macro", "image"},
+}
+DEFAULTS: dict[str, dict[str, Any]] = {
+    "workspace": {"repo_root": "..", "git_host": "none", "git_org": "", "branch_pattern": "feature/{key}-{slug}"},
+    "sources": {"tracker": "markdown"},
+    "knowledge": {"tech_gov": [], "existing_apps": "local"},
+    "readiness": {"checklist": "default"},
+    "loop": {"confirm_solution": True, "max_review_rounds": 2},
+    "gates": {},
+    "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published"},
+}
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _is(value: Any, kind: type) -> bool:
+    if kind is int:
+        return type(value) is int
+    return isinstance(value, kind)
+
+
+def find_workspace(start: Path) -> Path:
+    here = start.resolve()
+    for candidate in (here, *here.parents):
+        if (candidate / FACTORY_DIR / CONFIG_NAME).is_file():
+            return candidate
+    raise ConfigError(
+        f"no {FACTORY_DIR}/{CONFIG_NAME} found from {here} upwards; run 'factoryctl workspace init' in the Factory Workspace"
+    )
+
+
+class Config:
+    def __init__(self, root: Path, data: dict[str, Any]):
+        self.root = root
+        self.data = data
+        self._rules: dict[str, Any] | None = None
+
+    # --- accessors -----------------------------------------------------
+    def get(self, section: str, key: str) -> Any:
+        return self.data[section][key]
+
+    @property
+    def factory_dir(self) -> Path:
+        return self.root / FACTORY_DIR
+
+    @property
+    def repo_root(self) -> Path:
+        return (self.root / self.get("workspace", "repo_root")).resolve()
+
+    @property
+    def apps(self) -> list[dict[str, Any]]:
+        return self.data.get("apps", [])
+
+    @property
+    def repos(self) -> dict[str, dict[str, Any]]:
+        return self.data.get("repos", {})
+
+    def repo(self, name: str) -> dict[str, Any]:
+        if name not in self.repos:
+            raise ConfigError(f"repo '{name}' is not configured in {CONFIG_NAME}")
+        return self.repos[name]
+
+    def repo_path(self, name: str) -> Path:
+        return self.repo_root / name
+
+    def app_of(self, repo: str) -> str:
+        return self.repo(repo)["app"]
+
+    def branch_name(self, key: str, title: str) -> str:
+        return self.get("workspace", "branch_pattern").format(key=key, slug=slugify(title))
+
+    # --- gate rules ------------------------------------------------------
+    def gate_rules(self, refresh: bool = False) -> dict[str, Any]:
+        if self._rules is None or refresh:
+            spec = self.data["knowledge"].get("gate_rules")
+            base_file = resolve_file(self, spec, refresh) if spec else BUNDLED_GATE_RULES
+            base = load_rules(base_file)
+            self._rules = merge_rules(base, self.data["gates"], self.data["loop"])
+            self._rules["source"] = str(base_file)
+            check_repo_gate_kinds(self, self._rules)
+        return self._rules
+
+
+def load(root: Path) -> Config:
+    path = root / FACTORY_DIR / CONFIG_NAME
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+    return Config(root, validate(raw))
+
+
+def validate(raw: dict[str, Any]) -> dict[str, Any]:
+    errors: list[str] = []
+    for key in raw:
+        if key not in SECTIONS and key not in ("apps", "repos"):
+            errors.append(f"unknown section [{key}]")
+    data: dict[str, Any] = {}
+    for section, fields in SECTIONS.items():
+        given = raw.get(section, {})
+        if not isinstance(given, dict):
+            errors.append(f"[{section}] must be a table")
+            given = {}
+        merged = dict(DEFAULTS[section])
+        for key, value in given.items():
+            if key not in fields:
+                errors.append(f"unknown key {section}.{key}")
+            elif not _is(value, fields[key]):
+                errors.append(f"{section}.{key} must be {fields[key].__name__}")
+            elif (section, key) in CHOICES and value not in CHOICES[(section, key)]:
+                errors.append(f"{section}.{key} must be one of {sorted(CHOICES[(section, key)])}")
+            else:
+                merged[key] = value
+        data[section] = merged
+
+    pattern = data["workspace"]["branch_pattern"]
+    if "{key}" not in pattern or re.sub(r"\{key\}|\{slug\}", "", pattern).count("{"):
+        errors.append("workspace.branch_pattern must contain {key} and may only use {key} and {slug}")
+    if data["workspace"]["git_host"] == "github" and not data["workspace"]["git_org"]:
+        errors.append("workspace.git_org is required when git_host = 'github'")
+    if not safe_relative(data["publish"]["local_dir"]):
+        errors.append("publish.local_dir must be a relative path inside the workspace")
+    if type(data["loop"]["max_review_rounds"]) is int and data["loop"]["max_review_rounds"] < 1:
+        errors.append("loop.max_review_rounds must be at least 1")
+
+    for idx, entry in enumerate(data["knowledge"]["tech_gov"]):
+        errors.extend(_check_location(entry, f"knowledge.tech_gov[{idx}]", {"skill", "git", "path"}))
+    if "gate_rules" in data["knowledge"]:
+        errors.extend(_check_location(data["knowledge"]["gate_rules"], "knowledge.gate_rules", {"git", "path"}, need_file=True))
+
+    apps = raw.get("apps", [])
+    app_names: set[str] = set()
+    if not isinstance(apps, list):
+        errors.append("[[apps]] must be an array of tables")
+        apps = []
+    for app in apps:
+        name = app.get("name", "")
+        for key in app:
+            if key not in ("name", "prefix", "confluence_page_id"):
+                errors.append(f"unknown key apps.{key} (app '{name}')")
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            errors.append(f"app name '{name}' is invalid")
+            continue
+        if name in app_names:
+            errors.append(f"app '{name}' is defined twice")
+        app_names.add(name)
+        app.setdefault("prefix", name.lower() + "-")
+        app.setdefault("confluence_page_id", "")
+        if data["publish"]["target"] == "confluence" and not str(app["confluence_page_id"]).strip():
+            errors.append(f"app '{name}' needs confluence_page_id when publish.target = 'confluence'")
+    data["apps"] = apps
+
+    repos = raw.get("repos", {})
+    if not isinstance(repos, dict):
+        errors.append("[repos.<name>] must be tables")
+        repos = {}
+    for name, repo in repos.items():
+        if not NAME_RE.match(name):
+            errors.append(f"repo name '{name}' is invalid")
+            continue
+        for key in repo:
+            if key not in ("app", "mode", "api_spec", "gates"):
+                errors.append(f"unknown key repos.{name}.{key}")
+        repo.setdefault("mode", "read")
+        repo.setdefault("gates", [])
+        if repo.get("app") not in app_names:
+            errors.append(f"repo '{name}' must name a configured app (got {repo.get('app')!r})")
+        if repo["mode"] not in ("read", "write"):
+            errors.append(f"repos.{name}.mode must be 'read' or 'write'")
+        if "api_spec" in repo and not (isinstance(repo["api_spec"], str) and safe_relative(repo["api_spec"])):
+            errors.append(f"repos.{name}.api_spec must be a relative path inside the repo")
+        for gidx, gate in enumerate(repo["gates"]):
+            where = f"repos.{name}.gates[{gidx}]"
+            if not isinstance(gate, dict):
+                errors.append(f"{where} must be a table")
+                continue
+            for key in gate:
+                if key not in ("kind", "run", "timeout_seconds"):
+                    errors.append(f"unknown key {where}.{key}")
+            if not isinstance(gate.get("kind"), str) or not gate.get("kind"):
+                errors.append(f"{where}.kind is required")
+            run = gate.get("run")
+            if not (isinstance(run, list) and run and all(isinstance(a, str) and a for a in run)):
+                errors.append(f"{where}.run must be a non-empty array of strings (argv, no shell)")
+            if "timeout_seconds" in gate and not (type(gate["timeout_seconds"]) is int and gate["timeout_seconds"] > 0):
+                errors.append(f"{where}.timeout_seconds must be a positive integer")
+    data["repos"] = repos
+
+    if errors:
+        raise ConfigError("invalid factory.toml:\n  - " + "\n  - ".join(errors))
+    return data
+
+
+def _check_location(entry: Any, where: str, kinds: set[str], need_file: bool = False) -> list[str]:
+    if not isinstance(entry, dict):
+        return [f"{where} must be a table"]
+    kind = entry.get("kind")
+    if kind not in kinds:
+        return [f"{where}.kind must be one of {sorted(kinds)}"]
+    allowed = {"skill": {"kind", "name"}, "git": {"kind", "url", "ref", "path"}, "path": {"kind", "path"}}[kind]
+    errors = [f"unknown key {where}.{k}" for k in entry if k not in allowed]
+    if kind == "skill" and not entry.get("name"):
+        errors.append(f"{where}.name is required for a skill")
+    if kind == "git" and not entry.get("url"):
+        errors.append(f"{where}.url is required for git")
+    if kind == "path" and not entry.get("path"):
+        errors.append(f"{where}.path is required")
+    if need_file and kind == "git" and not entry.get("path"):
+        errors.append(f"{where}.path (file inside the repo) is required")
+    return errors
+
+
+def resolve_location(cfg: Config, entry: dict[str, Any], refresh: bool = False) -> Path:
+    """Return a local directory (or file) for a path/git location; git is cloned into the cache."""
+    if entry["kind"] == "path":
+        return (cfg.root / entry["path"]).resolve()
+    if entry["kind"] != "git":
+        raise ConfigError(f"location kind '{entry['kind']}' has no local files")
+    ref = entry.get("ref", "")
+    target = cfg.factory_dir / "cache" / slugify(f"{entry['url']}-{ref}", 80)
+    if not target.exists():
+        cmd = ["git", "clone", "--quiet", "--depth", "1"]
+        if ref:
+            cmd += ["--branch", ref]
+        _run(cmd + [entry["url"], str(target)])
+    elif refresh:
+        _run(["git", "-C", str(target), "pull", "--quiet", "--ff-only"])
+    return target
+
+
+def resolve_file(cfg: Config, entry: dict[str, Any], refresh: bool = False) -> Path:
+    base = resolve_location(cfg, entry, refresh)
+    path = base / entry["path"] if entry["kind"] == "git" else base
+    if not path.is_file():
+        raise ConfigError(f"Gate Rules file not found: {path}")
+    return path
+
+
+def _run(cmd: list[str]) -> None:
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise ConfigError(f"{' '.join(cmd[:3])} failed: {proc.stderr.strip()[:500]}")
+
+
+def load_rules(path: Path) -> dict[str, Any]:
+    try:
+        rules = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"cannot read Gate Rules {path}: {exc}") from exc
+    errors = [f"unknown Gate Rules key '{k}'" for k in rules if k not in LIST_RULES + NUMBER_RULES]
+    for key in LIST_RULES:
+        value = rules.get(key)
+        if not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
+            errors.append(f"Gate Rules '{key}' must be an array of strings")
+    for key in NUMBER_RULES:
+        if not (type(rules.get(key)) is int and rules[key] > 0):
+            errors.append(f"Gate Rules '{key}' must be a positive integer")
+    unknown = set(rules.get("required_checks", [])) - KNOWN_CHECKS
+    if unknown:
+        errors.append(f"unknown required_checks {sorted(unknown)}")
+    if errors:
+        raise ConfigError(f"invalid Gate Rules {path}:\n  - " + "\n  - ".join(errors))
+    for pattern in rules["secret_patterns"]:
+        _compile(pattern)
+    return rules
+
+
+def merge_rules(base: dict[str, Any], gates: dict[str, Any], loop: dict[str, Any]) -> dict[str, Any]:
+    """Workspace settings may only tighten the enterprise Gate Rules."""
+    eff = {k: (list(v) if isinstance(v, list) else v) for k, v in base.items()}
+    errors = []
+    for key in LIST_RULES:
+        for item in gates.get(key, []):
+            if not isinstance(item, str):
+                errors.append(f"gates.{key} must contain strings")
+            elif item not in eff[key]:
+                eff[key].append(item)
+    unknown = set(eff["required_checks"]) - KNOWN_CHECKS
+    if unknown:
+        errors.append(f"unknown required_checks {sorted(unknown)}")
+    overrides = {k: gates[k] for k in ("gate_timeout_seconds", "max_file_bytes") if k in gates}
+    if "max_repair_rounds" in loop:
+        overrides["max_repair_rounds"] = loop["max_repair_rounds"]
+    for key, value in overrides.items():
+        if value < 1:
+            errors.append(f"{key} must be at least 1")
+        elif value > base[key]:
+            errors.append(f"{key} = {value} would loosen the enterprise Gate Rules (max {base[key]})")
+        else:
+            eff[key] = value
+    for pattern in eff["secret_patterns"]:
+        _compile(pattern)
+    if errors:
+        raise ConfigError("Gate Rules cannot be loosened:\n  - " + "\n  - ".join(errors))
+    return eff
+
+
+def check_repo_gate_kinds(cfg: Config, rules: dict[str, Any]) -> None:
+    missing = []
+    for name, repo in cfg.repos.items():
+        if repo["mode"] != "write":
+            continue
+        kinds = {g["kind"] for g in repo["gates"]}
+        lacking = [k for k in rules["required_gate_kinds"] if k not in kinds]
+        if lacking:
+            missing.append(f"write repo '{name}' has no gate of kind {lacking}")
+    if missing:
+        raise ConfigError("missing required gates:\n  - " + "\n  - ".join(missing))
+
+
+def _compile(pattern: str) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern)
+    except re.error as exc:
+        raise ConfigError(f"invalid secret pattern {pattern!r}: {exc}") from exc

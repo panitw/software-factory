@@ -1,9 +1,9 @@
 {
   "name": "software-factory",
-  "version": "0.2.0",
-  "description": "Policy-governed intent -> plan -> isolated agent run -> verification -> apply, with Docker-sandboxed Codex execution and evidence per run.",
+  "version": "0.3.0",
+  "description": "Software Factory Development Loop: Jira/markdown Source Issue -> Intent -> design -> build with a deterministic Quality Gate -> Output Review -> PRs -> publish to Jira and Confluence.",
   "author": {
     "name": "Panit Wechasil"
   },
-  "keywords": ["factory", "policy", "verification", "codex", "docker"]
+  "keywords": ["factory", "development-loop", "quality-gate", "jira", "confluence"]
 }

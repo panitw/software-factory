@@ -1,5 +1,0 @@
-# Build context is this folder only (see `factory build-images`).
-*
-!Dockerfile
-!model_proxy.py
-!codex_entry.py

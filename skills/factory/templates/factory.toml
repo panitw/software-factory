@@ -1,0 +1,54 @@
+# Software Factory configuration for this Factory Workspace.
+# Committed and reviewed like code. Validate with: factoryctl config check
+
+[workspace]
+name = "{{name}}"
+repo_root = ".."                         # App repos are cloned beside the workspace
+git_host = "none"                        # github | none
+# git_org = "your-org"                   # required for github
+branch_pattern = "feature/{key}-{slug}"
+
+[sources]
+tracker = "markdown"                     # jira | markdown
+
+[knowledge]
+tech_gov = [
+  # { kind = "skill", name = "your-standards-skill" },          # must already be installed
+  # { kind = "git", url = "https://example.com/tech-gov.git", ref = "main" },
+  # { kind = "path", path = "../tech-gov" },
+]
+existing_apps = "local"                  # confluence | local (reads publish.local_dir)
+# gate_rules = { kind = "git", url = "https://example.com/tech-gov.git", ref = "main", path = "gate-rules.toml" }
+
+[readiness]
+checklist = "default"                    # or a path to your own definition-of-ready.md
+
+[loop]
+confirm_solution = true                  # DEV approves the Technical Solution before build
+max_review_rounds = 2                    # AI Technical Review rounds before the DEV is pulled in
+# max_repair_rounds = 3                  # may only be lowered against the enterprise Gate Rules
+
+[gates]
+# Tighten-only additions to the enterprise Gate Rules:
+# secret_patterns = ['internal-token-[0-9a-f]{32}']
+# gate_timeout_seconds = 600
+
+[publish]
+target = "local"                         # confluence | local
+diagrams = "mermaid-macro"               # mermaid-macro | image
+local_dir = "published"
+
+# Apps and repos are added by: factoryctl workspace add-app <NAME>
+# [[apps]]
+# name = "PAY"
+# prefix = "pay-"
+# confluence_page_id = "123456"
+#
+# [repos.pay-api]
+# app = "PAY"
+# mode = "write"                         # write | read (default read)
+# api_spec = "api/openapi.yaml"
+# gates = [
+#   { kind = "test", run = ["go", "test", "./..."] },
+#   { kind = "lint", run = ["golangci-lint", "run"] },
+# ]

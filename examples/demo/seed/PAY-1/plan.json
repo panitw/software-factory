@@ -1,0 +1,8 @@
+{
+  "repos": [
+    {"name": "pay-api", "paths": ["src/pay/**", "tests/**", "api/openapi.yaml"]}
+  ],
+  "dependency_changes": [],
+  "read_overrides": [],
+  "tasks": []
+}

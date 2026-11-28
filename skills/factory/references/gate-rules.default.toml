@@ -1,0 +1,20 @@
+# Default enterprise Gate Rules, used when factory.toml names no [knowledge] gate_rules.
+# A workspace may add to the lists and lower the numbers; it may never loosen them.
+
+required_checks = ["repo-gates", "scope", "secrets", "dependencies", "findings"]
+required_gate_kinds = ["test", "lint"]
+max_repair_rounds = 3
+gate_timeout_seconds = 900
+max_file_bytes = 1048576
+dependency_manifests = [
+  "go.mod", "go.sum", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+  "pom.xml", "build.gradle", "build.gradle.kts", "requirements.txt", "pyproject.toml", "poetry.lock",
+]
+secret_patterns = [
+  '-----BEGIN [A-Z ]*PRIVATE KEY-----',
+  '(?i)aws_secret_access_key\s*[:=]',
+  'AKIA[0-9A-Z]{16}',
+  'ghp_[A-Za-z0-9]{36}',
+  'xox[abpr]-[A-Za-z0-9-]{10,}',
+  '''(?i)(password|passwd|secret|api_?key|token)\s*[:=]\s*["'][^"'\s]{8,}["']''',
+]

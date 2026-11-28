@@ -1,0 +1,300 @@
+"""factoryctl command line. Every command prints text, or JSON with --json.
+
+Exit codes: 0 success, 1 refused or failed, 2 configuration error.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import config as cfgmod
+from . import gates, gitutil, prs, publish, workspace
+from .trail import STATES, WAITING, Trail, all_intents
+from .util import FactoryError
+
+
+def _cfg() -> cfgmod.Config:
+    return cfgmod.load(cfgmod.find_workspace(Path.cwd()))
+
+
+def _split(value: str | None) -> list[str] | None:
+    if value is None:
+        return None
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+
+def cmd_workspace(a: argparse.Namespace) -> Any:
+    if a.action == "init":
+        root = Path.cwd()
+        created = workspace.init(root)
+        return {"message": "created: " + ", ".join(created) if created else "already initialised; nothing changed",
+                "created": created}
+    cfg = _cfg()
+    if a.action == "sync":
+        cloned = workspace.sync(cfg)
+        return {"message": f"cloned {cloned}" if cloned else "every repo in repos.txt is present", "cloned": cloned}
+    if not a.name:
+        raise FactoryError("add-app needs an App name")
+    if a.list:
+        prefix = a.prefix or next((x["prefix"] for x in cfg.apps if x["name"] == a.name), a.name.lower() + "-")
+        found = workspace.discover(cfg, prefix)
+        lines = [f"  {r['name']} ({r['branch']})" for r in found] or ["  (none)"]
+        return {"message": f"repos with prefix '{prefix}':\n" + "\n".join(lines), "candidates": found}
+    result = workspace.add_app(cfg, a.name, a.prefix, _split(a.repos), _split(a.write) or [])
+    result["message"] = f"added App {a.name}: {', '.join(result['repos'])}\nnext: {result['next']}"
+    return result
+
+
+def cmd_config(a: argparse.Namespace) -> Any:
+    cfg = _cfg()
+    rules = cfg.gate_rules(refresh=a.refresh)
+    notes = []
+    for entry in cfg.get("knowledge", "tech_gov"):
+        if entry["kind"] == "skill":
+            notes.append(f"Tech Gov KB skill '{entry['name']}' must be installed in the host agent")
+        else:
+            path = cfgmod.resolve_location(cfg, entry, a.refresh)
+            if not path.exists():
+                raise FactoryError(f"Tech Gov KB not found: {path}")
+            notes.append(f"Tech Gov KB: {path}")
+    missing = [r for r in cfg.repos if not gitutil.is_repo(cfg.repo_path(r))]
+    if missing:
+        notes.append(f"not cloned yet: {missing} (factoryctl workspace sync)")
+    lines = [f"config OK: {cfg.root / cfgmod.FACTORY_DIR / cfgmod.CONFIG_NAME}", "effective Gate Rules:"]
+    lines += [f"  {k} = {v}" for k, v in rules.items()] + notes
+    return {"message": "\n".join(lines), "gate_rules": rules, "notes": notes}
+
+
+def _status_line(s: dict[str, Any]) -> str:
+    return f"{s['id']:<14} {s['state']:<18} waiting on: {WAITING[s['state']]}  — {s['title']}"
+
+
+def cmd_status(a: argparse.Namespace) -> Any:
+    cfg = _cfg()
+    if a.id:
+        state = Trail(cfg, a.id).load()
+        state["waiting_on"] = WAITING[state["state"]]
+        return {"message": _status_line(state), **state}
+    items = all_intents(cfg)
+    for s in items:
+        s["waiting_on"] = WAITING[s["state"]]
+    msg = "\n".join(_status_line(s) for s in items) or "no Intents yet"
+    return {"message": msg, "intents": items}
+
+
+def cmd_intent(a: argparse.Namespace) -> Any:
+    cfg = _cfg()
+    t = Trail(cfg, a.id)
+    if a.action == "new":
+        state = t.create(a.kind, a.title, a.source or "", a.parent)
+        return {"message": f"created {a.id} ({state['source_type']} source) at {t.dir}", **state}
+    if a.action == "set":
+        state = t.set_complexity(a.complexity, a.rule or "")
+        return {"message": f"{a.id} complexity = {a.complexity}", **state}
+    state = t.advance(a.state, a.by, a.note or "")
+    return {"message": f"{a.id} → {state['state']}", **state}
+
+
+def cmd_plan(a: argparse.Namespace) -> Any:
+    t = Trail(_cfg(), a.id)
+    t.load()
+    problems = t.plan_problems()
+    if problems:
+        raise FactoryError("plan.json is invalid:\n  - " + "\n  - ".join(problems))
+    return {"message": f"{a.id} plan.json OK", "plan": t.plan()}
+
+
+def cmd_review(a: argparse.Namespace) -> Any:
+    state = Trail(_cfg(), a.id).tech_review(a.result, a.note or "")
+    return {"message": f"{a.id} Technical Review {a.result} (round {state['review_rounds']}) → {state['state']}", **state}
+
+
+def cmd_branch(a: argparse.Namespace) -> Any:
+    result = gates.create_branches(Trail(_cfg(), a.id))
+    return {"message": f"{a.id}: {result['branch']} in {', '.join(result['repos'])} → building", **result}
+
+
+def cmd_gate(a: argparse.Namespace) -> Any:
+    record = gates.run_gate(Trail(_cfg(), a.id))
+    lines = [f"Quality Gate round {record['round']}: {'PASSED' if record['passed'] else 'FAILED'} "
+             f"(Repair Rounds {record['repair_rounds']}/{record['max_repair_rounds']}) → {record['state']}"]
+    for check, info in record["checks"].items():
+        lines.append(f"  {'✓' if info['passed'] else '✗'} {check}")
+        lines += [f"      {p}" for p in info["problems"]]
+    return {"message": "\n".join(lines), "_exit": 0 if record["passed"] else 1, **record}
+
+
+def cmd_finding(a: argparse.Namespace) -> Any:
+    t = Trail(_cfg(), a.id)
+    if a.action == "add":
+        f = t.add_finding(a.severity, a.source, a.text)
+        return {"message": f"{a.id} {f['id']} {f['severity']} ({f['source']})", **f}
+    if a.action == "resolve":
+        f = t.resolve_finding(a.fid, a.note or "")
+        return {"message": f"{a.id} {f['id']} resolved", **f}
+    items = t.findings()
+    msg = "\n".join(f"{f['id']} {f['status']:<8} {f['severity']:<8} {f['source']:<13} {f['text']}" for f in items)
+    return {"message": msg or "no Findings", "findings": items}
+
+
+def cmd_verdict(a: argparse.Namespace) -> Any:
+    cfg = _cfg()
+    state = Trail(cfg, a.id).verdict(a.result, a.reason or "", gitutil.user_name(cfg.root))
+    if a.result == "accept":
+        msg = f"{a.id}: accept recorded (by {state['verdict']['by']}); next: factoryctl pr open {a.id}"
+    else:
+        msg = f"{a.id}: rejected → {state['state']} (reason recorded as Blocking Findings)"
+    return {"message": msg, **state}
+
+
+def cmd_pr(a: argparse.Namespace) -> Any:
+    t = Trail(_cfg(), a.id)
+    if a.action == "open":
+        result = prs.open_prs(t)
+        return {"message": "opened:\n" + "\n".join(f"  {k}: {v}" for k, v in result["prs"].items()), **result}
+    result = prs.pr_status(t)
+    lines = [f"{a.id}: {result['state']}"] + [f"  {k}: {v}" for k, v in result["prs"].items()]
+    return {"message": "\n".join(lines), **result}
+
+
+def cmd_publish(a: argparse.Namespace) -> Any:
+    t = Trail(_cfg(), a.id)
+    if a.action == "plan":
+        record = publish.plan(t)
+        lines = [f"  {k}: {v['status']}" for k, v in record["targets"].items()]
+        return {"message": f"{a.id} Publish targets:\n" + "\n".join(lines), **record}
+    if a.action == "local":
+        result = publish.publish_local(t)
+        lines = [f"  wrote {k} → {v}" for k, v in result["written"].items()] or ["  no local targets pending"]
+        return {"message": "\n".join(lines) + f"\n{a.id}: {result['state']}", **result}
+    record = publish.mark(t, a.target, a.status, a.detail or "")
+    return {"message": f"{a.id} {a.target} = {a.status} → {record['state']}", **record}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="factoryctl", description="Software Factory helper (deterministic, no AI).")
+    p.add_argument("--json", action="store_true", help="print JSON")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    w = sub.add_parser("workspace", help="init, add-app, sync")
+    w.add_argument("action", choices=["init", "add-app", "sync"])
+    w.add_argument("name", nargs="?")
+    w.add_argument("--list", action="store_true")
+    w.add_argument("--prefix")
+    w.add_argument("--repos")
+    w.add_argument("--write")
+    w.set_defaults(func=cmd_workspace)
+
+    c = sub.add_parser("config", help="validate configuration")
+    c.add_argument("action", choices=["check"])
+    c.add_argument("--refresh", action="store_true", help="pull cached KB clones")
+    c.set_defaults(func=cmd_config)
+
+    s = sub.add_parser("status", help="Intents and what they wait on")
+    s.add_argument("id", nargs="?")
+    s.set_defaults(func=cmd_status)
+
+    i = sub.add_parser("intent", help="new, set, advance")
+    isub = i.add_subparsers(dest="action", required=True)
+    n = isub.add_parser("new")
+    n.add_argument("id")
+    n.add_argument("--kind", required=True, choices=["story", "jira-task"])
+    n.add_argument("--title", required=True)
+    n.add_argument("--source")
+    n.add_argument("--parent")
+    st = isub.add_parser("set")
+    st.add_argument("id")
+    st.add_argument("--complexity", required=True, choices=["simple", "complicated"])
+    st.add_argument("--rule")
+    ad = isub.add_parser("advance")
+    ad.add_argument("id")
+    ad.add_argument("state", choices=STATES)
+    ad.add_argument("--by", default="ai", choices=["ai", "dev"])
+    ad.add_argument("--note")
+    i.set_defaults(func=cmd_intent)
+
+    pl = sub.add_parser("plan", help="validate plan.json")
+    pl.add_argument("action", choices=["check"])
+    pl.add_argument("id")
+    pl.set_defaults(func=cmd_plan)
+
+    r = sub.add_parser("tech-review", help="record a Technical Review round")
+    r.add_argument("id")
+    r.add_argument("result", choices=["pass", "fail", "question"])
+    r.add_argument("--note")
+    r.set_defaults(func=cmd_review)
+
+    b = sub.add_parser("branch", help="create the Intent branch in every plan repo")
+    b.add_argument("action", choices=["create"])
+    b.add_argument("id")
+    b.set_defaults(func=cmd_branch)
+
+    g = sub.add_parser("gate", help="run the Quality Gate")
+    g.add_argument("action", choices=["run"])
+    g.add_argument("id")
+    g.set_defaults(func=cmd_gate)
+
+    f = sub.add_parser("finding", help="add, resolve, list")
+    fsub = f.add_subparsers(dest="action", required=True)
+    fa = fsub.add_parser("add")
+    fa.add_argument("id")
+    fa.add_argument("--severity", required=True, choices=["blocking", "advisory"])
+    fa.add_argument("--source", required=True, choices=["code-review", "gate", "output-review"])
+    fa.add_argument("--text", required=True)
+    fr = fsub.add_parser("resolve")
+    fr.add_argument("id")
+    fr.add_argument("fid")
+    fr.add_argument("--note")
+    fl = fsub.add_parser("list")
+    fl.add_argument("id")
+    f.set_defaults(func=cmd_finding)
+
+    v = sub.add_parser("verdict", help="the DEV's accept or reject at Output Review")
+    v.add_argument("id")
+    v.add_argument("result", choices=["accept", "reject"])
+    v.add_argument("--reason")
+    v.set_defaults(func=cmd_verdict)
+
+    pr = sub.add_parser("pr", help="open PRs or check whether they merged")
+    pr.add_argument("action", choices=["open", "status"])
+    pr.add_argument("id")
+    pr.set_defaults(func=cmd_pr)
+
+    pb = sub.add_parser("publish", help="plan, local, mark")
+    pbsub = pb.add_subparsers(dest="action", required=True)
+    pp = pbsub.add_parser("plan")
+    pp.add_argument("id")
+    plc = pbsub.add_parser("local")
+    plc.add_argument("id")
+    pm = pbsub.add_parser("mark")
+    pm.add_argument("id")
+    pm.add_argument("target")
+    pm.add_argument("status", choices=["ok", "failed"])
+    pm.add_argument("--detail")
+    pb.set_defaults(func=cmd_publish)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    as_json = "--json" in argv
+    argv = [x for x in argv if x != "--json"]
+    args = build_parser().parse_args(argv)
+    args.json = as_json
+    try:
+        result = args.func(args)
+    except FactoryError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"factoryctl: {exc}", file=sys.stderr)
+        return exc.exit_code
+    code = result.pop("_exit", 0)
+    if args.json:
+        print(json.dumps({"ok": code == 0, **result}, indent=2, ensure_ascii=False))
+    else:
+        print(result.get("message", "ok"))
+    return code

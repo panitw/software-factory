@@ -1,0 +1,6 @@
+sequenceDiagram
+  participant F as Finance officer
+  participant A as pay-api
+  F->>A: GET /payments/{id}
+  A->>A: payment_reference(order_number, paid_on)
+  A-->>F: {..., reference: "PAY-20261128-000042"}
