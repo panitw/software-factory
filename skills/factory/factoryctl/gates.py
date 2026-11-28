@@ -36,7 +36,7 @@ def create_branches(trail: Trail) -> dict[str, Any]:
     for name in plan_repos:
         repo = cfg.repo_path(name)
         if not gitutil.is_repo(repo):
-            raise FactoryError(f"{name} is not cloned at {repo} (run 'factoryctl workspace sync')")
+            raise FactoryError(f"{name} is not cloned at {repo} (run /factory init)")
         if gitutil.has_tracked_changes(repo):
             raise FactoryError(f"{name} has uncommitted changes; commit or stash them first")
         base_branch = manifest_branch(cfg, name)

@@ -19,7 +19,7 @@ LIST_RULES = ("required_checks", "required_gate_kinds", "dependency_manifests", 
 NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 
 SECTIONS: dict[str, dict[str, type]] = {
-    "workspace": {"name": str, "repo_root": str, "git_host": str, "git_org": str, "base_branch": str,
+    "workspace": {"name": str, "git_host": str, "git_org": str, "base_branch": str,
                   "branch_pattern": str},
     "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
@@ -43,7 +43,7 @@ CHOICES = {
     ("publish", "diagrams"): {"mermaid-macro", "image"},
 }
 DEFAULTS: dict[str, dict[str, Any]] = {
-    "workspace": {"repo_root": "..", "git_host": "none", "git_org": "", "base_branch": "",
+    "workspace": {"git_host": "none", "git_org": "", "base_branch": "",
                   "branch_pattern": "feature/{key}-{slug}"},
     "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": ""},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
@@ -86,10 +86,6 @@ class Config:
         return self.root / FACTORY_DIR
 
     @property
-    def repo_root(self) -> Path:
-        return (self.root / self.get("workspace", "repo_root")).resolve()
-
-    @property
     def apps(self) -> list[dict[str, Any]]:
         return self.data.get("apps", [])
 
@@ -103,7 +99,7 @@ class Config:
         return self.repos[name]
 
     def repo_path(self, name: str) -> Path:
-        return self.repo_root / name
+        return self.root / name  # App repos are submodules at the workspace's top level
 
     def app_of(self, repo: str) -> str:
         return self.repo(repo)["app"]

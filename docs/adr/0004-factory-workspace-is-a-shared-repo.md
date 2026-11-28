@@ -1,6 +1,8 @@
 ---
-status: accepted
+status: superseded by ADR-0005
 ---
+
+> **Superseded by [ADR-0005](0005-app-repos-are-submodules-of-the-workspace.md):** App repos are now submodules inside the workspace, not sibling clones listed in `repos.txt`. The rest of this decision stands: the workspace is a committed, shared repo that holds the configuration, write modes and gate commands.
 
 # A Factory Workspace is a shared team repo with App repos cloned beside it
 

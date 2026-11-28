@@ -32,21 +32,16 @@ def cmd_workspace(a: argparse.Namespace) -> Any:
             root = cfgmod.find_workspace(Path.cwd())  # inside an existing workspace: complete that one
         except cfgmod.ConfigError:
             root = Path.cwd()
-        created, editor = workspace.init(root)
-        lines = ["created: " + ", ".join(created) if created else "already initialised; nothing created"]
-        if editor["added"] and not editor["created"]:
-            lines.append(f"{editor['file']}: added {', '.join(editor['added'])}")
-        if editor["problem"]:
-            lines.append(editor["problem"])
-        return {"message": "\n".join(lines), "created": created, "editor_file": editor}
+        created = workspace.init(root)
+        return {"message": "created: " + ", ".join(created) if created else "already initialised; nothing created",
+                "created": created}
     cfg = _cfg()
-    if a.action == "sync":
-        cloned = workspace.sync(cfg)
-        return {"message": f"cloned {cloned}" if cloned else "every repo in repos.txt is present", "cloned": cloned}
     if a.action == "checkout":
         result = workspace.checkout(cfg, _split(a.repos))
-        lines = [f"switched {s}" for s in result["switched"]] + [f"left {k}: {v}" for k, v in result["skipped"].items()]
-        return {"message": "\n".join(lines) or "every repo is on its Base Branch", **result}
+        lines = ([f"cloned {r}" for r in result["cloned"]] + [f"switched {s}" for s in result["switched"]]
+                 + [f"updated {r} from origin" for r in result["updated"]]
+                 + [f"left {k}: {v}" for k, v in result["skipped"].items()])
+        return {"message": "\n".join(lines) or "every repo is cloned and up to date on its Base Branch", **result}
     if not a.name:
         raise FactoryError("add-app needs an App name")
     if a.list:
@@ -59,12 +54,8 @@ def cmd_workspace(a: argparse.Namespace) -> Any:
     result = workspace.add_app(cfg, a.name, a.prefix, _split(a.repos), _split(a.write) or [], a.page_id or "")
     msg = [f"added App {a.name}: {', '.join(result['repos'])}"]
     if result["not_on_base_branch"]:
-        msg.append(f"no {result['base_branch']} branch, so repos.txt uses: "
+        msg.append(f"no {result['base_branch']} branch, so the Base Branch is: "
                    + ", ".join(f"{k} {v}" for k, v in result["not_on_base_branch"].items()))
-    if result["editor_file"]["added"]:
-        msg.append(f"{result['editor_file']['file']}: added {', '.join(result['editor_file']['added'])}")
-    if result["editor_file"]["problem"]:
-        msg.append(result["editor_file"]["problem"])
     result["message"] = "\n".join(msg + [f"next: {result['next']}"])
     return result
 
@@ -86,7 +77,7 @@ def cmd_config(a: argparse.Namespace) -> Any:
     notes.append(f"Definition of Ready: {cfg.checklist}")
     missing = [r for r in cfg.repos if not gitutil.is_repo(cfg.repo_path(r))]
     if missing:
-        notes.append(f"not cloned yet: {missing} (factoryctl workspace sync)")
+        notes.append(f"not cloned yet: {missing} (factoryctl workspace checkout)")
     lines = [f"config OK: {cfg.root / cfgmod.FACTORY_DIR / cfgmod.CONFIG_NAME}", "effective Gate Rules:"]
     lines += [f"  {k} = {v}" for k, v in rules.items()] + notes
     return {"message": "\n".join(lines), "gate_rules": rules, "notes": notes}
@@ -223,12 +214,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print JSON")
     sub = p.add_subparsers(dest="command", required=True)
 
-    w = sub.add_parser("workspace", help="init, add-app, sync, checkout")
-    w.add_argument("action", choices=["init", "add-app", "sync", "checkout"])
+    w = sub.add_parser("workspace", help="init, add-app, checkout")
+    w.add_argument("action", choices=["init", "add-app", "checkout"])
     w.add_argument("name", nargs="?")
     w.add_argument("--list", action="store_true")
     w.add_argument("--prefix")
-    w.add_argument("--repos")
+    w.add_argument("--repos", help="add-app: repo names (GitHub) or URLs/paths (no GitHub); checkout: repo names")
     w.add_argument("--write")
     w.add_argument("--page-id", help="the App's Confluence page ID (add-app)")
     w.set_defaults(func=cmd_workspace)

@@ -10,7 +10,7 @@ Design: `docs/spec/v0.3-development-loop.md`, vocabulary: `GLOSSARY.md`, decisio
     Python ≥3.11 standard library only), `templates/` and `references/`.
   - `skills/factory-*/` are the stage skills. They call the helper as `../factory/scripts/factoryctl`.
 - `.claude-plugin/` holds the Claude Code plugin and marketplace manifests.
-- `examples/demo/` is the offline demo: `setup.sh` creates a Factory Workspace and sibling App repos.
+- `examples/demo/` is the offline demo: `setup.sh` creates a Factory Workspace with its App repos as submodules.
 
 When changing the factory, update the helper, its tests, the affected SKILL.md files, the spec and the glossary together.
 

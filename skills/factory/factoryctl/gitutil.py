@@ -19,7 +19,12 @@ def ok(repo: Path, *args: str) -> bool:
 
 
 def is_repo(path: Path) -> bool:
-    return path.is_dir() and ok(path, "rev-parse", "--git-dir")
+    """`path` is the top of its own git repo. An uninitialised submodule folder is not: git there
+    would act on the workspace around it."""
+    if not path.is_dir():
+        return False
+    proc = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return proc.returncode == 0 and Path(proc.stdout.strip()).resolve() == path.resolve()
 
 
 def current_branch(repo: Path) -> str:
