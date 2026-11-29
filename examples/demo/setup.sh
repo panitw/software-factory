@@ -63,6 +63,10 @@ git commit --quiet -m "App repos as submodules"
 if [[ "$SEED" == 1 ]]; then
   "$FACTORYCTL" intent new PAY-1 --kind story --title "Payment reference" --source stories/PAY-1.md >/dev/null
   cp -R "$HERE/seed/PAY-1/." .software-factory/intents/PAY-1/
+  for repo in pay-api pay-config; do  # the commit design "read" each repo at, for factoryctl drift
+    sed -i.bak "s/{{$repo HEAD}}/$(git -C "$repo" rev-parse HEAD)/" .software-factory/intents/PAY-1/impact.md
+  done
+  rm .software-factory/intents/PAY-1/impact.md.bak
   "$FACTORYCTL" intent advance PAY-1 verified --note "seeded" >/dev/null
   "$FACTORYCTL" intent set PAY-1 --complexity simple --note "no new integration or store; one shippable outcome" >/dev/null
   "$FACTORYCTL" intent advance PAY-1 analysed >/dev/null

@@ -97,6 +97,7 @@ What to expect:
 
 Things to check:
 - `git -C pay-api log --oneline main..` shows one commit per Development Task.
+- **Drift:** before build starts, push a change to `src/pay/payments.py` from another clone of `remotes/pay-api.git`. After `branch create`, `factoryctl drift PAY-1` names that file, because `impact.md` cites it, and build stops for you to continue or re-open the design.
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
 

@@ -140,6 +140,10 @@ def cmd_plan(a: argparse.Namespace) -> Any:
     return {"message": f"{a.id} plan.json OK", "plan": t.plan()}
 
 
+def cmd_drift(a: argparse.Namespace) -> Any:
+    return gates.drift(Trail(_cfg(), a.id))
+
+
 def cmd_review(a: argparse.Namespace) -> Any:
     t = Trail(_cfg(), a.id)
     state = t.tech_review(a.result, a.note or "")
@@ -262,6 +266,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("action", choices=["check"])
     pl.add_argument("id")
     pl.set_defaults(func=cmd_plan)
+
+    dr = sub.add_parser("drift", help="cited files that changed between design and the build's base commit")
+    dr.add_argument("id")
+    dr.set_defaults(func=cmd_drift)
 
     r = sub.add_parser("tech-review", help="record a Technical Review round")
     r.add_argument("id")

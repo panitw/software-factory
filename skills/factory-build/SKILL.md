@@ -45,7 +45,7 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`, which is a list. 
 
 The Development Tasks are already in `plan.json`: design wrote them, and the DEV approved them with the Technical Solution. Don't add, split, merge or reword them. If a task can't be done as written, stop and tell the DEV, who can re-open the design (`escalated → solution-proposed`).
 
-Run `factoryctl plan check <ID>`, then `factoryctl branch create <ID>`. That switches each plan repo to the Intent branch, started from the latest Base Branch (fetched from `origin` when the repo has one), and moves the Intent to `building`. If it refuses because the fetch failed or the local Base Branch has unpushed commits, show the DEV its message and stop. Never push, reset or discard their commits yourself.
+Run `factoryctl plan check <ID>`, then `factoryctl branch create <ID>`. Then run `factoryctl drift <ID>`. It lists the files cited in `impact.md` or `solution.md` that changed on the Base Branch after design read them. If it reports any, stop and show the DEV the list: the approved solution may rest on code that has since moved. The DEV either tells you to continue, or re-opens the design (`escalated → solution-proposed`). That switches each plan repo to the Intent branch, started from the latest Base Branch (fetched from `origin` when the repo has one), and moves the Intent to `building`. If it refuses because the fetch failed or the local Base Branch has unpushed commits, show the DEV its message and stop. Never push, reset or discard their commits yourself.
 
 ### 3. Implement (state `building`)
 

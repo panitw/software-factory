@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import gitutil
-from .trail import Trail, unmet_dependencies
+from .trail import Trail, _plain, _section, _table, unmet_dependencies
 from .util import FactoryError, now, path_matches, write_json
 from .workspace import manifest_branch
 
@@ -180,6 +180,50 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         trail.advance("escalated", "ai", f"{state['repair_rounds']} failed Repair Rounds", internal=True)
     record["state"] = trail.load()["state"]
     return record
+
+
+def read_at(trail: Trail) -> dict[str, str]:
+    """repo -> the commit design read it at, from the '## Read at' table of impact.md."""
+    path = trail.file("impact.md")
+    body = _section(path.read_text(encoding="utf-8"), "Read at") if path.exists() else None
+    rows = _table(body or "")
+    header = next((r for r in rows if r and _plain(r[0]).lower() == "repo"), None)
+    if header is None:
+        raise FactoryError(f"{trail.id}: impact.md has no '## Read at' table (| Repo | Commit |); "
+                           "design records the commit it read each repo at")
+    out = {}
+    for r in rows[rows.index(header) + 1:]:
+        if len(r) >= 2 and not all(set(c) <= set("-: ") for c in r):
+            out[_plain(r[0])] = _plain(r[1])
+    return out
+
+
+def drift(trail: Trail) -> dict[str, Any]:
+    """Files cited by impact.md or solution.md that changed between design's read and the build's base."""
+    state = trail.load()
+    if not state["repos"]:
+        raise FactoryError(f"{state['id']}: drift is checked after branch create (no base commit yet)")
+    cited = "\n".join(trail.file(n).read_text(encoding="utf-8") for n in ("impact.md", "solution.md")
+                      if trail.file(n).exists())
+    found: dict[str, list[str]] = {}
+    problems: list[str] = []
+    for name, sha in read_at(trail).items():
+        info = state["repos"].get(name)
+        if not info:
+            continue  # read for impact, not changed by the plan
+        repo = trail.cfg.repo_path(name)
+        if not gitutil.ok(repo, "cat-file", "-e", f"{sha}^{{commit}}"):
+            problems.append(f"{name}: design's commit {sha[:12]} isn't in this clone; fetch it, then run drift again")
+            continue
+        changed = [f for f in gitutil.git(repo, "diff", "--name-only", "-z", sha, info["base_sha"]).split("\0") if f]
+        hits = [f for f in changed if f in cited]
+        if hits:
+            found[name] = hits
+    if problems:
+        raise FactoryError("\n".join(problems))
+    lines = [f"{repo}/{f} changed after design read it" for repo, files in found.items() for f in files]
+    message = "\n".join(lines) if lines else f"{state['id']}: no drift; the cited files are as design read them"
+    return {"message": message, "drift": found, "_exit": 1 if found else 0}
 
 
 def scrub(text: str, patterns: list[re.Pattern[str]]) -> str:

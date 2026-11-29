@@ -48,7 +48,7 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
 
    **No page, or a page with no human-written text?** A page has no human-written text when everything below its title is inside factory-owned sections: between `<!-- factory:begin … -->` and `<!-- factory:end … -->` markers on a local page, or under the factory's level-2 headings (App overview, API spec, Sequence diagrams, State diagrams, Activity diagrams, Component diagrams, Data model, Architecture decisions, Change log) on Confluence. In that case, write `design/app-<APP>.md` from `../factory/templates/app-overview.md`: an overview generated from the code, with a citation for each claim. Publish adds it to the page, marked as a draft. Never write an overview for an App whose page already has human-written text.
 3. **Read the code** each AC touches: entry points, the modules that change, their tests, and the current API spec at the repo's `api_spec` path.
-4. **Write `impact.md`** from `../factory/templates/impact.md`.
+4. **Write `impact.md`** from `../factory/templates/impact.md`. Fill its `## Read at` table with the full commit you read each affected repo at (`git -C <repo> rev-parse HEAD`), including `read` repos. Days can pass before build, and `factoryctl drift` uses these commits to show what moved.
 5. **Check Complexity again.** If the code shows a Complexity rule that scope missed, such as a call to a system the App has never called, don't advance. Tell the DEV which rule fires, and why. The Intent is still `verified`, so the DEV can run `factoryctl intent set <ID> --complexity complicated --rule <rule>` and `factory-scope`.
 6. Run `factoryctl intent advance <ID> analysed`.
 

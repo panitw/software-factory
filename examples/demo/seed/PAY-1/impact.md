@@ -1,5 +1,14 @@
 # Impact Analysis: PAY-1
 
+## Read at
+
+| Repo | Commit |
+|---|---|
+| pay-api | {{pay-api HEAD}} |
+| pay-config | {{pay-config HEAD}} |
+
+## Impact
+
 | App | Repo | Impact |
 |---|---|---|
 | PAY | pay-api | `get_payment` gains `reference`; new `payment_reference()`; OpenAPI response schema |

@@ -1275,6 +1275,44 @@ class CommittedTrailTests(TempCase):
             self.assertIn(".software-factory/intents/PAY-1/state.json has git conflict markers", error)
 
 
+class DriftTests(TempCase):
+    def design_at_head(self, w: Workspace) -> None:
+        """PAY-1 approved, with impact.md recording the pay-api commit design read."""
+        w.to_verified()
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "# Impact\n\n## Read at\n\n| Repo | Commit |\n|---|---|\n"
+                f"| pay-api | {sha} |\n\n## Existing behaviour\n\n- `pay-api/src/app.py:1` run() returns 1\n")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+
+    def test_cited_files_that_moved_since_design_are_reported(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        other = other_clone(self.tmp, w.remotes["pay-api"])
+        (other / "src" / "app.py").write_text("def run():\n    return 3\n")
+        (other / "NEW.md").write_text("unrelated\n")
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "someone else's change")
+        git(other, "push", "--quiet", "origin", "main")
+        w.run("branch", "create", "PAY-1")
+        result = w.run("drift", "PAY-1", ok=False)
+        self.assertEqual(result["exit"], 1)
+        self.assertEqual(result["drift"], {"pay-api": ["src/app.py"]})
+        self.assertIn("pay-api/src/app.py changed after design read it", result["message"])
+
+    def test_no_drift_when_the_base_has_not_moved(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        w.run("branch", "create", "PAY-1")
+        result = w.run("drift", "PAY-1")
+        self.assertEqual(result["drift"], {})
+
+
 class DemoTests(TempCase):
     def test_setup_seeds_a_solution_approved_intent(self):
         target = self.tmp / "demo"
@@ -1288,6 +1326,11 @@ class DemoTests(TempCase):
         tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
                                cwd=target / "demo-workspace" / "pay-api", capture_output=True, text=True)
         self.assertEqual(tests.returncode, 0, tests.stderr)
+        ws = target / "demo-workspace"
+        self.assertIn("PAY-1: solution-proposed → solution-approved", git(ws, "log", "--format=%s"))
+        for args in (["branch", "create", "PAY-1"], ["drift", "PAY-1"]):
+            run = subprocess.run([str(ctl), *args, "--json"], cwd=ws, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         again = subprocess.run([str(ROOT / "examples" / "demo" / "setup.sh"), str(target)], capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)  # refuses a non-empty folder
 
