@@ -716,7 +716,8 @@ class LifecycleTests(TempCase):
     def test_plan_check_matches_design_and_config(self):
         w = Workspace(self.tmp)
         cfg = w.ws / ".software-factory" / "factory.toml"
-        cfg.write_text(cfg.read_text().replace('mode = "write"', 'mode = "write"\napi_spec = "api/openapi.yaml"', 1))
+        cfg.write_text(cfg.read_text().replace('mode = "write"', 'mode = "write"\napi_spec = "api/openapi.yaml"', 1)
+                       .replace('{ kind = "lint", run = ', f'{{ kind = "api-spec", run = {toml_list(PASS)} }},\n  {{ kind = "lint", run = ', 1))
         w.to_verified()
         w.run("intent", "set", "PAY-1", "--complexity", "simple")
         w.write("impact.md", "i")
@@ -1792,6 +1793,56 @@ class TriageTests(TempCase):
         w.run("finding", "resolve", "PAY-1", plan)
         self.assertIn("no open real Finding", w.run("finding", "escalate", "PAY-1", "--group", "design", "--ask", "409, or a no-op?", ok=False)["error"])
         w.run("intent", "advance", "PAY-1", "escalated", ok=False)  # only through gate run or finding escalate
+
+
+class ApiSpecTests(TempCase):
+    def with_spec(self, w: Workspace, spec: str, gate: bool = True) -> None:
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        extra = f'api_spec = "{spec}"\n'
+        if gate:
+            extra += f'gates = [\n  {{ kind = "test", run = {toml_list(PASS)} }},\n  {{ kind = "lint", run = {toml_list(PASS)} }},\n' \
+                     f'  {{ kind = "api-spec", run = {toml_list(PASS)} }},\n]\n'
+        text = cfg.read_text()
+        start = text.index('mode = "write"\n') + len('mode = "write"\n')
+        end = text.index("]\n", start) + 2
+        cfg.write_text(text[:start] + extra + text[end:] if gate else text[:start] + extra + text[start:])
+
+    def test_a_repo_with_an_api_spec_needs_a_spec_gate(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w, "api/openapi.yaml", gate=False)
+        error = w.run("config", "check", ok=False)["error"]
+        self.assertIn("pay-api has api_spec = 'api/openapi.yaml' but no gate of kind 'api-spec'", error)
+        w2 = Workspace(self.tmp / "second")
+        self.with_spec(w2, "api/openapi.yaml")
+        w2.run("config", "check")
+
+    def test_a_json_spec_must_parse_at_design(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w, "api/openapi.json")
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.plan(paths=("src/**", "tests/**", "api/openapi.json"))
+        w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3",\n "paths": {"/x": {"get": {}},}}\n')
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/api/pay-api/openapi.json is not valid JSON (line 2", error)
+        w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3", "paths": {}}\n')
+        w.run("plan", "check", "PAY-1")
+
+    def test_a_yaml_spec_is_left_to_the_gate(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w, "api/openapi.yaml")
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.plan(paths=("src/**", "tests/**", "api/openapi.yaml"))
+        w.write("design/api/pay-api/openapi.yaml", "info: {description: up to 5,000,000 satang}\n")  # wrong, but YAML
+        result = w.run("plan", "check", "PAY-1")
+        self.assertIn("checked at the Quality Gate by the api-spec gate", result["message"])
 
 
 class DemoTests(TempCase):

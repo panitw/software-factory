@@ -53,6 +53,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "gates": {},
     "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published"},
 }
+# The gate kind that validates a repo's API spec (api_spec), required wherever one is set.
+API_SPEC_GATE = "api-spec"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # Paths counted as tests when sizing a diff; [repos.<name>] tests replaces them for one repo.
 DEFAULT_TEST_GLOBS = ["tests/**", "test/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*_test.go",
@@ -360,6 +362,9 @@ def check_repo_gate_kinds(cfg: Config, rules: dict[str, Any]) -> None:
         lacking = [k for k in rules["required_gate_kinds"] if k not in kinds]
         if lacking:
             missing.append(f"write repo '{name}' has no gate of kind {lacking}")
+        if repo.get("api_spec") and API_SPEC_GATE not in kinds:
+            missing.append(f"{name} has api_spec = {repo['api_spec']!r} but no gate of kind '{API_SPEC_GATE}': add one "
+                           "that runs the repo's own spec validator on that file, so the Quality Gate checks the spec")
     if missing:
         raise ConfigError("missing required gates:\n  - " + "\n  - ".join(missing))
 

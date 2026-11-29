@@ -1,6 +1,6 @@
 {
   "repos": [
-    {"name": "pay-api", "paths": ["src/pay/**", "tests/**", "api/openapi.yaml"]}
+    {"name": "pay-api", "paths": ["src/pay/**", "tests/**", "api/openapi.json"]}
   ],
   "dependency_changes": [],
   "read_overrides": [],
@@ -11,7 +11,7 @@
      "rationale": "The reference format and the order-number range are the core of AC-1 and AC-2",
      "serves": ["AC-1", "AC-2"], "status": "todo"},
     {"id": "DT-2", "title": "Return the reference from GET /payments/{id}", "repos": ["pay-api"],
-     "files": ["src/pay/payments.py", "tests/test_payments.py", "api/openapi.yaml"],
+     "files": ["src/pay/payments.py", "tests/test_payments.py", "api/openapi.json"],
      "action": "Add reference to get_payment's response and to the OpenAPI response schema, with a test",
      "rationale": "AC-3 exposes the reference to callers; the spec is the repo-bound Design Artifact",
      "serves": ["AC-3"], "status": "todo"}

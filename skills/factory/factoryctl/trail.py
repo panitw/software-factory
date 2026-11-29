@@ -472,6 +472,12 @@ class Trail:
             return came_from == "building"
         return state["state"] in LOCKED_STATES
 
+    def unchecked_specs(self) -> list[str]:
+        """Design API specs plan check can't parse (not JSON); the api-spec gate checks them in the repo."""
+        api_dir = self.file("design") / "api"
+        return sorted(p.relative_to(self.dir).as_posix() for p in api_dir.rglob("*")
+                      if p.is_file() and p.suffix != ".json") if api_dir.is_dir() else []
+
     def plan_problems(self) -> list[str]:
         try:
             plan = self.plan()
@@ -523,6 +529,12 @@ class Trail:
                                     f"{Path(spec).name}, the file at api_spec = {spec!r}")
             if not path_matches(spec, paths_of.get(repo_dir.name, [])):
                 problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
+            for f in sorted(p for p in repo_dir.rglob("*.json") if p.is_file()):
+                try:
+                    json.loads(f.read_text(encoding="utf-8"))
+                except json.JSONDecodeError as exc:
+                    problems.append(f"{f.relative_to(self.dir).as_posix()} is not valid JSON "
+                                    f"(line {exc.lineno}, column {exc.colno}: {exc.msg})")
         if not plan.get("tasks"):
             problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
                             "with the Technical Solution")

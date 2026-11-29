@@ -13,7 +13,7 @@ Reviewed: `solution.md`, `plan.json`, `design/` as of this round.
 | 3 | Fits the existing code and the App pages (impact.md) | | |
 | 4 | plan.json covers every changed path, and nothing more | | |
 | 5 | Dependencies and read-repo changes justified | | |
-| 6 | API contract, data and errors consistent with the Design Artifacts; the API spec file is well-formed (parse it, or run the repo's own spec validator if it has one; a value with commas inside an inline `{…}` mapping silently splits into extra keys) | | |
+| 6 | API contract, data and errors consistent with the Design Artifacts; the API spec file is well-formed (`plan check` parses JSON; for YAML, read it as a parser would: a value with commas inside an inline `{…}` mapping silently splits into extra keys. The repo's `api-spec` gate checks it for certain at build) | | |
 | 7 | Security, PII and permissions | | |
 | 8 | Ready for Development: every task in `plan.json` names its files and an action, the tasks are ordered by dependency, every AC-n is served by a task, and nothing is left as TBD | | |
 | 9 | Boundaries are specific enough to check in Code Review, and don't contradict the Tech Gov KB | | |

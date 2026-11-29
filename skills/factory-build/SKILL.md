@@ -145,7 +145,7 @@ Re-check Findings from a reject Verdict (`output-review`) and from the gate the 
    Never change a row's expected outcome to make a test pass: fix the code, or stop and tell the DEV. The Quality Gate's `coverage` check fails a row with no entry, an entry outside the plan repos, a file the repo doesn't have, or a test name that isn't in its file. Whether the test really exercises the row is what the Verification Gap lens checks.
 4. Run `factoryctl gate run <ID>`.
    - **Passed:** the Intent is now `gate-passed`. Go to step 6.
-   - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. When the fix changed no code (for example only `coverage.json`), `diff --since-review` is empty: skip the lens and say so. The helper counts a Repair Round for each failed gate run, not for each fix: fixing Findings before a gate that passes costs none.
+   - **Failed:** read the newest `gates/round-NN.json`. A failed `api-spec` gate means the spec copied from `design/api/` is invalid. `design/` is locked, so that's a `bad-plan`: triage it, and escalate it for the spec to be fixed in design. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. When the fix changed no code (for example only `coverage.json`), `diff --since-review` is empty: skip the lens and say so. The helper counts a Repair Round for each failed gate run, not for each fix: fixing Findings before a gate that passes costs none.
    - **State became `escalated`:** stop and go to step 6.
 
 ### 6. Hand back

@@ -139,7 +139,9 @@ def cmd_plan(a: argparse.Namespace) -> Any:
     problems = t.plan_problems()
     if problems:
         raise FactoryError("plan.json is invalid:\n  - " + "\n  - ".join(problems))
-    return {"message": f"{a.id} plan.json OK", "plan": t.plan()}
+    unchecked = t.unchecked_specs()
+    note = "".join(f"\n{name}: not JSON, so it is checked at the Quality Gate by the api-spec gate" for name in unchecked)
+    return {"message": f"{a.id} plan.json OK" + note, "plan": t.plan(), "specs_checked_at_gate": unchecked}
 
 
 def cmd_diff(a: argparse.Namespace) -> Any:

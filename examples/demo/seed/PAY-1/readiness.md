@@ -4,7 +4,7 @@
 | 2 | Acceptance criteria | OK | AC 1–3 in the story |
 | 3 | Scope boundary | OK | Out of scope written from Business logic |
 | 4 | Target system | OK | pay-api `src/pay/payments.py` |
-| 5 | API contract | OK | `api/openapi.yaml` GET /payments/{id} |
+| 5 | API contract | OK | `api/openapi.json` GET /payments/{id} |
 | 6 | Data | ASSUMED | Reference is derived on read, not stored; `paid_on` is the payment date |
 | 7 | Business rules & validation | OK | Business logic: format and 1–999999 |
 | 8 | Error & edge cases | OK | AC-2 |

@@ -10,7 +10,7 @@ Add a pure `payment_reference(order_number, paid_on)` function to `src/pay/payme
 
 1. `src/pay/payments.py`: `payment_reference(order_number: int, paid_on: date) -> str`. It raises `ValueError("order_number must be 1–999999")` outside the range (Tech Gov rule 3). Serves AC-1 and AC-2.
 2. `src/pay/payments.py`: `get_payment` adds `"reference": payment_reference(order_number, paid_on)`. Serves AC-3.
-3. `api/openapi.yaml`: add `reference: {type: string, example: PAY-20261128-000042}` to the response. Serves AC-3.
+3. `api/openapi.json`: add `"reference": {"type": "string", "example": "PAY-20261128-000042"}` to the response. Serves AC-3.
 
 ## Acceptance criteria coverage
 
@@ -49,7 +49,7 @@ None: no trigger fires. The reference is computed inside the one endpoint that r
 
 ## Design Artifacts
 
-- `design/api/pay-api/openapi.yaml`: the full updated spec, committed at build
+- `design/api/pay-api/openapi.json`: the full updated spec, committed at build
 - `design/decisions.md`: why the reference is computed, not stored
 
 ## Alternatives considered
