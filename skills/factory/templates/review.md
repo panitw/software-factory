@@ -2,36 +2,76 @@
 
 Source Issue: {{source}} · Branch: `{{branch}}` · Prepared: {{date}}
 
-## Acceptance criteria
-
-| AC | Criterion | Evidence (tests, gate checks) | Delivered in |
-|---|---|---|---|
-| AC-1 | … | `test_…` passes (gates/round-NN.json) | `<repo>@<sha>` DT-1 |
-
-## Quality Gate
-
-Gate round {{n}} passed · failed gate rounds since the last Review Pack (or since the start): {{repair_rounds}} · Output Review rejections so far: {{rejections}}.
-Checks: repo-gates, scope, secrets, dependencies, findings.
+Each section below is for one audience. Send each role its section; the whole pack is also the PR description.
 
 ## Changes since the last review
 
 (only after a reject) F-00n "<reason>" → <what changed, commit>
 
-## Assumptions to confirm
+## For PO
 
-- … (from intent.md; reviewers confirm or reject)
+### Acceptance criteria
 
-## Advisory Findings
+| AC | Criterion | Status | Evidenced by |
+|---|---|---|---|
+| AC-1 | {{as in intent.md}} | {{met / not met}} | EC-1, EC-2 (see For QA) |
 
-- F-00n … (not blocking)
+### Deferred Work
 
-## What changed
+(from v1.0: work the review found worth doing outside this Intent, as candidate Stories for you to decide on)
 
-| Repo | Files | Summary |
-|---|---|---|
-| `<repo>` | n | … |
+## For QA
 
-## Try it locally
+### Edge-Case Matrix and its tests
+
+Generated from `coverage.json` and the passing gate round `gates/round-{{NN}}.json`, which ran each repo's test command (it records commands and exit codes, not individual tests).
+
+| EC | Given | When | Then | Test | Origin |
+|---|---|---|---|---|---|
+| EC-1 | … | … | … | `<repo>/<file>::<test>` | source |
+
+### Assumed rows to confirm
+
+- EC-n: {{the outcome that was assumed}} (confirm, or reject with the outcome you expect)
+
+### Other assumptions
+
+- … (from intent.md `## Assumptions`; confirm or reject)
+
+## For DEV / BA
+
+### Approved diagrams
+
+#### `design/{{file}}` ({{type}}; covers {{AC-n, EC-n}})
+
+```mermaid
+{{the diagram as approved}}
+```
+
+### Boundaries
+
+- **Always:** … · **Never:** … (from solution.md)
+
+### Review summary
+
+Depth: {{quick | thorough}} ({{the reason from state.json review_depth}}) · Lenses run: {{names}} · Findings: {{n}} blocking (all resolved), {{n}} advisory.
+
+### Advisory Findings
+
+- F-00n {{lens}}: … (not blocking)
+
+### Quality Gate
+
+Gate round {{n}} passed · failed gate rounds since the last Review Pack (or since the start): {{repair_rounds}} · Output Review rejections so far: {{rejections}}.
+Checks: repo-gates, scope, secrets, dependencies, coverage, findings.
+
+### What changed
+
+| Repo | Files | Lines (tests excluded) | Summary |
+|---|---|---|---|
+| `<repo>` | n | n | … |
+
+### Try it locally
 
 ```
 git -C <repo> switch {{branch}}
