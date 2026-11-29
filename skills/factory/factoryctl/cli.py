@@ -193,7 +193,7 @@ def cmd_finding(a: argparse.Namespace) -> Any:
         f = t.resolve_finding(a.fid, a.note or "")
         return {"message": f"{a.id} {f['id']} resolved", **f}
     if a.action == "escalate":
-        state = t.escalate_group(a.group)
+        state = t.escalate_group(a.group, a.ask or "")
         return {"message": f"{a.id} → escalated ({state['escalation']['route']}, group {a.group})", **state}
     if a.action == "triage":
         story = {"title": a.title, "app": a.app, "ac": a.ac, "evidence": a.evidence}
@@ -343,6 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
     fe = fsub.add_parser("escalate", help="take an intent-gap or bad-plan group to the DEV at once")
     fe.add_argument("id")
     fe.add_argument("--group", required=True)
+    fe.add_argument("--ask", help="the question for the DEV (intent-gap, with options) or what to redo (bad-plan)")
     ft = fsub.add_parser("triage", help="record whether a Finding is real, and its root-cause group and route")
     ft.add_argument("id")
     ft.add_argument("fid")

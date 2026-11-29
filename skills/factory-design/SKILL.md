@@ -27,6 +27,7 @@ Run `factoryctl status <ID> --json`, then go to the step for its state:
 | `verified`, complexity `simple` | 2 |
 | `verified`, no complexity or `complicated` | stop: run `factory-scope` first |
 | `analysed` | 3 |
+| `solution-proposed`, and the last `history` entry is from `solution-approved` (the DEV had the design redone), with no review since | "Back from approval" in 6, then 4 |
 | `solution-proposed`, `last_review` empty or `fail`, or `changed_since_review` is true | 4 |
 | `solution-proposed`, `last_review` = `pass` and `changed_since_review` is false | 5 |
 | `escalated`, and the last `history` entry is from `solution-proposed` | 6 (an escalation from `building` belongs to `factory-build`) |
@@ -48,7 +49,7 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
 
    **No page, or a page with no human-written text?** A page has no human-written text when everything below its title is inside factory-owned sections: between `<!-- factory:begin … -->` and `<!-- factory:end … -->` markers on a local page, or under the factory's level-2 headings (App overview, API spec, Sequence diagrams, State diagrams, Activity diagrams, Component diagrams, Data model, Architecture decisions, Change log) on Confluence. In that case, write `design/app-<APP>.md` from `../factory/templates/app-overview.md`: an overview generated from the code, with a citation for each claim. Publish adds it to the page, marked as a draft. Never write an overview for an App whose page already has human-written text.
 3. **Read the code** each AC touches: entry points, the modules that change, their tests, and the current API spec at the repo's `api_spec` path.
-4. **Write `impact.md`** from `../factory/templates/impact.md`. Fill its `## Read at` table with the full commit you read each affected repo at (`git -C <repo> rev-parse HEAD`), including `read` repos. Days can pass before build, and `factoryctl drift` uses these commits to show what moved.
+4. **Write `impact.md`** from `../factory/templates/impact.md`. Fill its `## Read at` table with the full commit you read each affected repo at, including `read` repos. When the repo has an `origin`, fetch first (`git -C <repo> fetch origin <Base Branch>`) and read and record `origin/<Base Branch>` (`git -C <repo> rev-parse origin/<Base Branch>`): a local Base Branch can lag behind it, and build starts from `origin`. Otherwise record `HEAD`. Days can pass before build, and `factoryctl drift` uses these commits to show what moved.
 5. **Check Complexity again.** If the code shows a Complexity rule that scope missed, such as a call to a system the App has never called, don't advance. Tell the DEV which rule fires, and why. The Intent is still `verified`, so the DEV can run `factoryctl intent set <ID> --complexity complicated --rule <rule>` and `factory-scope`.
 6. Run `factoryctl intent advance <ID> analysed`.
 
@@ -153,7 +154,7 @@ The Intent is waiting on the DEV, after a review question or after `max_review_r
 - **No answer yet:** show the open question, or the last round's "Must change" list, and stop.
 - **The DEV answers:** record the answer verbatim in `tech-review.md` under the round that asked, with who and the date. Then run `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`, which resets the round counter. Revise the solution to follow the answer, and review again from step 4.
 
-**Back from approval.** When `branch create` refused on drift and the DEV had the design redone (`solution-approved → solution-proposed`), the approval is withdrawn. Read the drift in the DEV's note and in `factoryctl drift`'s list, update `impact.md` (including `## Read at`, with the new commits) and the solution against the moved code, and review again from step 4.
+**Back from approval.** When `branch create` refused on drift and the DEV had the design redone (`solution-approved → solution-proposed`), the approval is withdrawn. Read the drift in the DEV's note and in `drift_found` (`factoryctl status <ID> --json`: the moved files per repo), and the changes themselves (`git -C <repo> diff <the Read at commit> origin/<Base Branch> -- <file>`). Revise first: update `impact.md` (including `## Read at`, with the new commits, step 2.4) and the solution, tasks and diagrams against the moved code. Only then review again from step 4. Reviewing the unchanged design first would only fail.
 
 **Back from build.** An Intent escalated from `building` can also come back here, when the DEV moves it to `solution-proposed` because approved content has to change: a reject at Output Review that changes an acceptance criterion, or a fix that needs a new Boundary or diagram. Then edits to the locked content are expected. Make the change the DEV's note asks for, in `intent.md`, `solution.md` or `design/`, keep the Development Tasks already `done` as they are, add tasks for the new work, and review again from step 4. A new approval locks the new content.
 

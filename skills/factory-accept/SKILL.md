@@ -28,7 +28,7 @@ The pack is organised by audience. Fill every part from the trail, and **never c
 
 - **For PO:**
   - **Acceptance criteria:** a row per `AC-n` from `intent.md`, verbatim, with its status and the `EC-n` rows that evidence it (the rows whose Refines names it). An `AC-n` is met only when every one of its rows has a test in `coverage.json` and the gate passed.
-  - **Deferred Work:** one candidate Story per Finding Triage routed `defer` (`factoryctl finding list <ID> --json`: `route` is `defer`, and `story` holds the title, App, suggested acceptance criterion and the `repo/path:line` evidence). Give each its title, why (the Finding and its id), evidence, App and suggested acceptance criterion, for the PO to discuss at Output Review. Write "None" when there are none. The factory never creates tickets: the PO decides, and a Story they create comes back through intake as an ordinary Source Issue.
+  - **Deferred Work:** one candidate Story per `defer` group (`factoryctl finding list <ID> --json`: `route` is `defer`; one Finding of each group has the `story`, with the title, App, suggested acceptance criterion and the `repo/path:line` evidence). Give each its title, why (every Finding of the group, with its id), evidence, App and suggested acceptance criterion, for the PO to discuss at Output Review. Write "None" when there are none. The factory never creates tickets: the PO decides, and a Story they create comes back through intake as an ordinary Source Issue.
 - **For QA:**
   - **Edge-Case Matrix and its tests:** every row of the matrix in `intent.md`, verbatim, with its tests taken from `coverage.json` (`<repo>/<file>::<test>`) and its Origin. Name the passing gate round (`gates/round-NN.json`). It records each repo's test command and exit code, not individual tests, so say that the round ran the suite, never that it ran a named test.
   - **Assumed rows to confirm:** each row with Origin `assumed`, and the outcome assumed.
@@ -38,7 +38,7 @@ The pack is organised by audience. Fill every part from the trail, and **never c
   - **Boundaries:** from `solution.md`.
   - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and from `findings.json` how many Findings were raised and how Triage settled them (false, patched, deferred, escalated).
   - **Advisory Findings:** from `findings.json`, each with the lens that raised it, other than the deferred ones (they're under For PO).
-  - **Quality Gate:** the latest round number, the Repair Rounds (`repair_rounds`) and the Output Review rejections (`rejections`), all from `state.json`.
+  - **Quality Gate:** the latest round number, the failed gate rounds (count the `gates/round-NN.json` files with `passed: false`; `repair_rounds` in `state.json` restarts after a reject) and the Output Review rejections (`rejections` in `state.json`).
   - **What changed:** per repo, the files and the line counts from `factoryctl diff <ID>` (tests excluded), with a one-line summary.
   - **Try it locally:** the branch per repo and the commands to run.
 
@@ -79,7 +79,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
      | Section | Key | So the section… |
      |---|---|---|
      | App overview | the App name | holds one draft |
-     | API spec | the API spec path | holds the current spec |
+     | API spec | `<repo>/<file name>` (from `design/api/<repo>/<file>`) | holds the current spec |
      | Sequence diagrams, Activity diagrams | `<ID>/<file>` | accumulates, one item per Intent's flow |
      | State diagrams | the entity, from `state-<entity>.mmd` | holds the current diagram of each entity |
      | Component diagrams, Data model | the App name, from `component-<APP>.mmd` and `data-<APP>.mmd` | holds the App's one current diagram |

@@ -145,13 +145,17 @@ DEFERRED_BEGIN, DEFERRED_END = "<!-- factory:begin deferred-work -->", "<!-- fac
 def with_deferred_work(text: str, findings: list[dict[str, Any]]) -> str:
     """The Delivery Record with its Deferred Work section written from the Findings Triage deferred, so
     the local record and the Jira comment carry the same candidate Stories. Rewritten on every Publish."""
-    deferred = [f for f in findings if f.get("verdict") == "real" and f.get("route") == "defer" and f.get("story")]
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for f in findings:
+        if f.get("verdict") == "real" and f.get("route") == "defer":
+            groups.setdefault(f["group"], []).append(f)
+    deferred = [(next((m["story"] for m in members if m.get("story")), None), members) for members in groups.values()]
+    deferred = [(story, members) for story, members in deferred if story]  # one candidate Story per root cause
     lines = ["Found in review, outside this Intent. The PO decides whether each becomes a Story; the factory "
              "creates no tickets, and a Story the PO creates enters the factory like any other.", ""]
-    for f in deferred:
-        story = f["story"]
-        lines += [f"### {story['title']}", "", f"- App: {story['app']}", f"- Why: {f['text']} ({f['id']})",
-                  f"- Evidence: {story['evidence']}",
+    for story, members in deferred:
+        why = [f"- Why: {members[0]['text']} ({members[0]['id']})"] + [f"  - also {m['text']} ({m['id']})" for m in members[1:]]
+        lines += [f"### {story['title']}", "", f"- App: {story['app']}", *why, f"- Evidence: {story['evidence']}",
                   f"- Suggested acceptance criterion: {story['ac']}", ""]
     if not deferred:
         lines += ["None.", ""]

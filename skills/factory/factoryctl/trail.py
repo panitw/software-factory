@@ -302,6 +302,9 @@ class Trail:
         for stale in ("story", "triage_note"):  # a new Triage replaces the last one
             item.pop(stale, None)
         if verdict == "false":
+            if item["source"] == "output-review":
+                raise FactoryError("a reject reason is the DEV's decision and is never false; if it looks met "
+                                   "already, route it intent-gap and ask the DEV")
             if route:
                 raise FactoryError("a false Finding has no route: it isn't fixed, deferred or escalated")
             if not note.strip():
@@ -313,8 +316,13 @@ class Trail:
             others = {f["route"] for f in items if f.get("group") == group and f["id"] != fid and f.get("verdict") == "real"}
             if others and others != {route}:
                 raise FactoryError(f"group {group!r} is routed {', '.join(sorted(others))}; one root cause has one route")
-            if route == "defer":
-                story = {k: (v or "").strip() for k, v in (story or {}).items()}
+            given = {k: (v or "").strip() for k, v in (story or {}).items() if (v or "").strip()}
+            holder = next((f for f in items if f.get("group") == group and f.get("story") and f["id"] != fid), None)
+            if route == "defer" and holder and given:
+                raise FactoryError(f"group {group!r} already has its candidate Story ({holder['id']}); one root cause, "
+                                   "one Story: record this Finding with just --route defer --group")
+            if route == "defer" and not holder:
+                story = given
                 if not all(story.get(k) for k in ("title", "app", "ac", "evidence")):
                     raise FactoryError("a deferred Finding needs --title, --app, --ac and --evidence: the candidate "
                                        "Story for the PO, and where the review found it")
@@ -346,10 +354,13 @@ class Trail:
         write_json(self.file("findings.json"), items)
         state.setdefault("escalations", []).append({**escalation, "resolution": note, "resumed_to": to, "resolved_at": now()})
 
-    def escalate_group(self, group: str) -> dict[str, Any]:
+    def escalate_group(self, group: str, ask: str) -> dict[str, Any]:
         """Take a root-cause group Triage routed to the DEV (an intent gap or a flawed Technical Solution) to
         'escalated' at once, without spending Repair Rounds on what no fix can solve."""
-        group = group.strip()
+        group, ask = group.strip(), ask.strip()
+        if not ask:
+            raise FactoryError("finding escalate needs --ask: the question for the DEV, with options (an intent gap), "
+                               "or what in the Technical Solution doesn't work and what to redo (a bad plan)")
         state = self.load()
         if state["state"] != "building":
             raise FactoryError(f"{self.id}: Triage escalates from 'building'; the Intent is not in 'building' "
@@ -364,9 +375,8 @@ class Trail:
         pending = [f for f in members if f["status"] == "open"]
         if not pending:
             raise FactoryError(f"{self.id}: group {group!r} has no open real Finding to escalate")
-        ask = "a question for the DEV" if route == "intent-gap" else "re-open the design (→ solution-proposed)"
         note = f"Triage {route}, group {group}: {ask}; " + "; ".join(f"{f['id']} {f['text'][:120]}" for f in pending)
-        escalation = {"group": group, "route": route, "findings": [f["id"] for f in pending], "at": now()}
+        escalation = {"group": group, "route": route, "ask": ask, "findings": [f["id"] for f in pending], "at": now()}
         return self.advance("escalated", "ai", note, internal=True, record={"escalation": escalation})
 
     def open_blocking(self) -> list[dict[str, Any]]:
@@ -911,6 +921,10 @@ def breakdown_problems(t: Trail) -> list[str]:
 
 def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     s = state["state"]
+    if s == "escalated" and state.get("escalation"):
+        return f"DEV: {state['escalation']['ask']}"
+    if s == "in-review" and (state.get("verdict") or {}).get("result") == "accept":
+        return "pr open (accepted)"
     if s == "solution-approved" and state.get("drift_found"):
         return "DEV: continue past drift (branch create --accept-drift) or have the design redone"
     if s == "verified" and state.get("complexity") == "simple":

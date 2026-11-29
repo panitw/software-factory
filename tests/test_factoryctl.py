@@ -1123,6 +1123,7 @@ class AcceptAndPublishTests(TempCase):
         w.run("intent", "advance", "PAY-1", "in-review")
         w.run("pr", "open", "PAY-1", ok=False)  # no accept yet
         w.run("verdict", "PAY-1", "accept")
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "pr open (accepted)")
         prs = w.run("pr", "open", "PAY-1")["prs"]
         self.assertEqual(list(prs), ["pay-api"])
         self.assertFalse(w.run("pr", "status", "PAY-1")["merged"])
@@ -1684,6 +1685,11 @@ class TriageTests(TempCase):
         w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "defer", "--group", "logging",
               "--title", "Mask card numbers in logs", "--app", "PAY", "--ac", "No log line holds a full card number",
               "--evidence", "pay-api/src/app.py:9")
+        same = self.finding(w, "pay-api/src/client.py:4 logs the card number too")
+        w.run("finding", "triage", "PAY-1", same, "--verdict", "real", "--route", "defer", "--group", "logging")  # the group's Story
+        self.assertIn("group 'logging' already has its candidate Story", w.run(
+            "finding", "triage", "PAY-1", same, "--verdict", "real", "--route", "defer", "--group", "logging",
+            "--title", "t", "--app", "PAY", "--ac", "a", "--evidence", "pay-api/src/client.py:4", ok=False)["error"])
         state_file = w.trail() / "state.json"
         state = json.loads(state_file.read_text())
         state["state"] = "merged"  # as if accepted and merged
@@ -1694,10 +1700,23 @@ class TriageTests(TempCase):
         self.assertEqual(record, (w.trail() / "delivery.md").read_text())  # the Jira comment gets the same text
         for part in ("## Deferred Work", "### Mask card numbers in logs", "App: PAY",
                      "Why: pay-api/src/app.py:9 logs the card number", "Suggested acceptance criterion: No log line",
-                     f"({fid})", "The PO decides whether"):
+                     f"({fid})", f"({same})", "pay-api/src/client.py:4 logs the card number too", "The PO decides whether"):
             self.assertIn(part, record)
+        self.assertEqual(record.count("### Mask card numbers in logs"), 1)  # one Story per root cause
         w.run("publish", "plan", "PAY-1")  # publishing again never repeats the section
         self.assertEqual((w.trail() / "delivery.md").read_text().count("## Deferred Work"), 1)
+
+    def test_a_dev_reject_reason_is_never_triaged_false(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        w.run("gate", "run", "PAY-1")
+        w.write("review.md", "# Review Pack\n")
+        w.run("intent", "advance", "PAY-1", "in-review")
+        w.run("verdict", "PAY-1", "reject", "--reason", "the reference must be upper case")
+        fid = [f for f in w.run("finding", "list", "PAY-1")["findings"] if f["source"] == "output-review"][0]["id"]
+        error = w.run("finding", "triage", "PAY-1", fid, "--verdict", "false", "--note", "already upper case", ok=False)["error"]
+        self.assertIn("a reject reason is the DEV's decision", error)
 
     def test_a_false_finding_does_not_block_the_gate(self):
         w = Workspace(self.tmp)
@@ -1713,8 +1732,10 @@ class TriageTests(TempCase):
         w.to_building()
         gap = self.finding(w, "src/app.py:2 a second refund: 409 or no-op? the matrix doesn't say")
         w.run("finding", "triage", "PAY-1", gap, "--verdict", "real", "--route", "intent-gap", "--group", "refund")
-        state = w.run("finding", "escalate", "PAY-1", "--group", "refund")
+        self.assertIn("--ask", w.run("finding", "escalate", "PAY-1", "--group", "refund", ok=False)["error"])
+        state = w.run("finding", "escalate", "PAY-1", "--group", "refund", "--ask", "409, or a no-op?")
         self.assertEqual(state["state"], "escalated")
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "DEV: 409, or a no-op?")
         self.assertEqual((state["repair_rounds"], state["escalation"]["route"]), (0, "intent-gap"))
         self.assertIn(gap, state["history"][-1]["note"])
         w.run("intent", "advance", "PAY-1", "building", "--by", "dev", ok=False)  # the answer is the note
@@ -1731,11 +1752,11 @@ class TriageTests(TempCase):
         w.to_building()
         fid = self.finding(w, "solution.md: DT-1 retries in the wrong layer")
         w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "bad-plan", "--group", " design ")
-        self.assertEqual(w.run("finding", "escalate", "PAY-1", "--group", "design")["escalation"]["route"], "bad-plan")
+        self.assertEqual(w.run("finding", "escalate", "PAY-1", "--group", "design", "--ask", "409, or a no-op?")["escalation"]["route"], "bad-plan")
         state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "retry in the client")
         self.assertNotIn("escalation", state)
         self.assertEqual(w.run("finding", "list", "PAY-1")["findings"][0]["status"], "resolved")
-        self.assertIn("not in 'building'", w.run("finding", "escalate", "PAY-1", "--group", "design", ok=False)["error"])
+        self.assertIn("not in 'building'", w.run("finding", "escalate", "PAY-1", "--group", "design", "--ask", "409, or a no-op?", ok=False)["error"])
         self.assertNotIn("escalation", w.run("status", "PAY-1"))  # a refused escalation leaves nothing behind
 
     def test_escalation_is_refused_for_groups_that_are_not_for_the_dev(self):
@@ -1743,12 +1764,12 @@ class TriageTests(TempCase):
         w.to_building()
         fix = self.finding(w)
         w.run("finding", "triage", "PAY-1", fix, "--verdict", "real", "--route", "patch", "--group", "retry")
-        self.assertIn("routed patch", w.run("finding", "escalate", "PAY-1", "--group", "retry", ok=False)["error"])
-        self.assertIn("no group 'nope'", w.run("finding", "escalate", "PAY-1", "--group", "nope", ok=False)["error"])
+        self.assertIn("routed patch", w.run("finding", "escalate", "PAY-1", "--group", "retry", "--ask", "409, or a no-op?", ok=False)["error"])
+        self.assertIn("no group 'nope'", w.run("finding", "escalate", "PAY-1", "--group", "nope", "--ask", "409, or a no-op?", ok=False)["error"])
         plan = self.finding(w, "solution.md: the retry belongs in the client")
         w.run("finding", "triage", "PAY-1", plan, "--verdict", "real", "--route", "bad-plan", "--group", "design")
         w.run("finding", "resolve", "PAY-1", plan)
-        self.assertIn("no open real Finding", w.run("finding", "escalate", "PAY-1", "--group", "design", ok=False)["error"])
+        self.assertIn("no open real Finding", w.run("finding", "escalate", "PAY-1", "--group", "design", "--ask", "409, or a no-op?", ok=False)["error"])
         w.run("intent", "advance", "PAY-1", "escalated", ok=False)  # only through gate run or finding escalate
 
 
