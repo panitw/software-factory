@@ -18,7 +18,16 @@ Each section below is for one audience. Send each role its section; the whole pa
 
 ### Deferred Work
 
-(from v1.0: work the review found worth doing outside this Intent, as candidate Stories for you to decide on)
+Work the review found worth doing outside this Intent, as candidate Stories for you to decide on. The factory creates no tickets.
+
+#### {{candidate Story title}}
+
+- App: {{APP}}
+- Why: {{the Finding}} ({{F-00n}})
+- Evidence: `{{repo/path:line}}`
+- Suggested acceptance criterion: {{…}}
+
+(or "None")
 
 ## For QA
 
@@ -29,6 +38,10 @@ Generated from `coverage.json` and the passing gate round `gates/round-{{NN}}.js
 | EC | Given | When | Then | Test | Origin |
 |---|---|---|---|---|---|
 | EC-1 | … | … | … | `<repo>/<file>::<test>` | source |
+
+### Tests outside the matrix
+
+- `<repo>/<file>::<test>`: {{what it checks}} (or "None")
 
 ### Assumed rows to confirm
 
@@ -54,7 +67,7 @@ Generated from `coverage.json` and the passing gate round `gates/round-{{NN}}.js
 
 ### Review summary
 
-Depth: {{quick | thorough}} ({{the reason from state.json review_depth}}) · Lenses run: {{names}} · Findings: {{n}} blocking (all resolved), {{n}} advisory.
+Depth: {{quick | thorough}} ({{the reason from state.json review_depth}}) · Lenses run: {{names}} · Findings raised: {{n}} · Triage: {{n}} false, {{n}} patched, {{n}} deferred, {{n}} escalated.
 
 ### Advisory Findings
 
@@ -62,7 +75,7 @@ Depth: {{quick | thorough}} ({{the reason from state.json review_depth}}) · Len
 
 ### Quality Gate
 
-Gate round {{n}} passed · failed gate rounds since the last Review Pack (or since the start): {{repair_rounds}} · Output Review rejections so far: {{rejections}}.
+Gate round {{n}} passed · failed gate rounds: {{count of gates/round-NN.json with passed: false}} · Output Review rejections so far: {{rejections}}.
 Checks: repo-gates, scope, secrets, dependencies, coverage, findings.
 
 ### What changed

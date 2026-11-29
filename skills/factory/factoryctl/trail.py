@@ -39,6 +39,10 @@ WAITING = {
 READINESS_STATUSES = {"OK", "ASSUMED", "GAP-CLARIFY", "GAP-BLOCKER", "N/A"}
 NO_ASSUMPTION_ITEMS = ("acceptance criteria", "business rules")
 SEVERITIES = ("blocking", "advisory")
+# Triage routes (spec §9 build): fix it now, offer it to the PO, or take it to the DEV.
+ROUTES = ("patch", "defer", "intent-gap", "bad-plan")
+ESCALATING_ROUTES = ("intent-gap", "bad-plan")
+EVIDENCE_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)/(.+):(\d+)")
 SOURCES = ("code-review", "gate", "output-review")
 # The Complexity rules from the spec; any one of them makes an Intent Complicated.
 COMPLEXITY_RULES = ("new-integration", "new-data-store", "multiple-outcomes", "too-large")
@@ -128,7 +132,9 @@ class Trail:
         return "jira", source
 
     # --- lifecycle -------------------------------------------------------
-    def advance(self, to: str, by: str = "ai", note: str = "", internal: bool = False) -> dict[str, Any]:
+    def advance(self, to: str, by: str = "ai", note: str = "", internal: bool = False,
+                record: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Move the Intent to `to` if the lifecycle allows it. `record` is saved with the transition."""
         state = self.load()
         frm = state["state"]
         if to not in STATES:
@@ -144,10 +150,21 @@ class Trail:
         problems = guard(self, state, by) if guard else []
         if problems:
             raise FactoryError(f"{self.id}: cannot move to '{to}':\n  - " + "\n  - ".join(problems))
-        if frm == "escalated":
+        redesign = (frm, to) == ("solution-approved", "solution-proposed")
+        settles = frm == "escalated" and state.get("escalation")  # the DEV's answer to a Triage escalation
+        if (redesign or settles) and not note.strip():
+            raise FactoryError(f"{self.id}: record the DEV's decision with --note "
+                               + ("(why the design is redone)" if redesign else "(the answer to the escalation)"))
+        if frm == "escalated" or redesign:
             state["repair_rounds"] = 0
             state["review_rounds"] = 0
             state["last_review"] = None
+        if redesign:
+            for key in ("plan_fingerprint", "content_fingerprint"):
+                state.pop(key, None)  # the approval is withdrawn: review and approve again (drift_found stays for design)
+        if settles:
+            self._settle_escalation(state, to, note.strip())
+        state.update(record or {})
         if to == "solution-approved":
             state["plan_fingerprint"] = self.plan_fingerprint()
             state["content_fingerprint"] = self.content_fingerprint()
@@ -195,6 +212,7 @@ class Trail:
         state["complexity_note"] = note
         self.save(state)
         self._set_intent_meta("complexity", value)
+        commits.commit_trails(self.cfg, [self.id], f"{self.id}: complexity {value}")
         return state
 
     def _set_intent_meta(self, key: str, value: str) -> None:
@@ -229,6 +247,8 @@ class Trail:
         state["review_rounds"] = state["review_rounds"] + 1 if result == "fail" else 0
         reviews.append({"round": len(reviews) + 1, "result": result, "at": now(), "note": note})
         self.save(state)
+        if result != "question":  # a question escalates, and that transition commits the round
+            commits.commit_trails(self.cfg, [self.id], f"{self.id}: Technical Review round {len(reviews)} {result}")
         cap = self.cfg.get("loop", "max_review_rounds")
         if result == "question":
             return self.advance("escalated", "ai", f"Technical Review question: {note}", internal=True)
@@ -270,8 +290,102 @@ class Trail:
                 return item
         raise FactoryError(f"{self.id}: no Finding {fid}")
 
+    def triage_finding(self, fid: str, verdict: str, route: str = "", group: str = "", note: str = "",
+                       story: dict[str, str] | None = None) -> dict[str, Any]:
+        """Record Triage of one Finding: whether it is real when checked at the cited line, and for a real one
+        its root-cause group and route. The route sets the severity; the lens's own severity is not kept."""
+        state = self.load()
+        if state["state"] != "building":
+            raise FactoryError(f"Triage happens in 'building' (state is '{state['state']}')")
+        items = self.findings()
+        item = next((f for f in items if f["id"] == fid), None)
+        if item is None:
+            raise FactoryError(f"{self.id}: no Finding {fid}")
+        group = group.strip()
+        for stale in ("story", "triage_note"):  # a new Triage replaces the last one
+            item.pop(stale, None)
+        if verdict == "false":
+            if item["source"] == "output-review":
+                raise FactoryError("a reject reason is the DEV's decision and is never false; if it looks met "
+                                   "already, route it intent-gap and ask the DEV")
+            if route:
+                raise FactoryError("a false Finding has no route: it isn't fixed, deferred or escalated")
+            if not note.strip():
+                raise FactoryError("a false Finding needs --note: why it isn't real at the cited line")
+            item.update(verdict="false", route=None, group=None, triage_note=note.strip())
+        elif verdict == "real":
+            if route not in ROUTES or not group:
+                raise FactoryError(f"a real Finding needs --route ({', '.join(ROUTES)}) and --group (its root cause)")
+            others = {f["route"] for f in items if f.get("group") == group and f["id"] != fid and f.get("verdict") == "real"}
+            if others and others != {route}:
+                raise FactoryError(f"group {group!r} is routed {', '.join(sorted(others))}; one root cause has one route")
+            given = {k: (v or "").strip() for k, v in (story or {}).items() if (v or "").strip()}
+            holder = next((f for f in items if f.get("group") == group and f.get("story") and f["id"] != fid), None)
+            if route == "defer" and holder and given:
+                raise FactoryError(f"group {group!r} already has its candidate Story ({holder['id']}); one root cause, "
+                                   "one Story: record this Finding with just --route defer --group")
+            if route == "defer" and not holder:
+                story = given
+                if not all(story.get(k) for k in ("title", "app", "ac", "evidence")):
+                    raise FactoryError("a deferred Finding needs --title, --app, --ac and --evidence: the candidate "
+                                       "Story for the PO, and where the review found it")
+                if story["app"] not in {a["name"] for a in self.cfg.data.get("apps", [])}:
+                    raise FactoryError(f"{story['app']!r} is not an App in factory.toml")
+                where = EVIDENCE_RE.fullmatch(story["evidence"])
+                if not (where and where.group(1) in self.cfg.repos and safe_relative(where.group(2))):
+                    raise FactoryError(f"--evidence must be <repo>/<path>:<line> in a configured repo, "
+                                       f"not {story['evidence']!r}")
+                item["story"] = story
+            item.update(verdict="real", route=route, group=group,
+                        severity="advisory" if route == "defer" else "blocking")
+            if note.strip():
+                item["triage_note"] = note.strip()
+        else:
+            raise FactoryError("--verdict must be 'real' or 'false'")
+        item["triaged_at"] = now()
+        write_json(self.file("findings.json"), items)
+        return item
+
+    def _settle_escalation(self, state: dict[str, Any], to: str, note: str) -> None:
+        """The DEV answered a Triage escalation: its Findings are resolved by that answer, and the escalation
+        moves to the history in `escalations`."""
+        escalation = state.pop("escalation")
+        items = self.findings()
+        for f in items:
+            if f["id"] in escalation["findings"] and f["status"] == "open":
+                f.update(status="resolved", resolved_at=now(), resolution=f"DEV: {note} (asked: {escalation['ask']})")
+        write_json(self.file("findings.json"), items)
+        state.setdefault("escalations", []).append({**escalation, "resolution": note, "resumed_to": to, "resolved_at": now()})
+
+    def escalate_group(self, group: str, ask: str) -> dict[str, Any]:
+        """Take a root-cause group Triage routed to the DEV (an intent gap or a flawed Technical Solution) to
+        'escalated' at once, without spending Repair Rounds on what no fix can solve."""
+        group, ask = group.strip(), ask.strip()
+        if not ask:
+            raise FactoryError("finding escalate needs --ask: the question for the DEV, with options (an intent gap), "
+                               "or what in the Technical Solution doesn't work and what to redo (a bad plan)")
+        state = self.load()
+        if state["state"] != "building":
+            raise FactoryError(f"{self.id}: Triage escalates from 'building'; the Intent is not in 'building' "
+                               f"(it is '{state['state']}')")
+        members = [f for f in self.findings() if f.get("group") == group and f.get("verdict") == "real"]
+        if not members:
+            raise FactoryError(f"{self.id}: no group {group!r} of real Findings (finding triage … --group)")
+        route = members[0]["route"]
+        if route not in ESCALATING_ROUTES:
+            raise FactoryError(f"{self.id}: group {group!r} is routed {route}; only {' and '.join(ESCALATING_ROUTES)} "
+                               "go to the DEV (a patch is fixed in a Repair Round, a defer goes to the Review Pack)")
+        pending = [f for f in members if f["status"] == "open"]
+        if not pending:
+            raise FactoryError(f"{self.id}: group {group!r} has no open real Finding to escalate")
+        note = f"Triage {route}, group {group}: {ask}; " + "; ".join(f"{f['id']} {f['text'][:120]}" for f in pending)
+        escalation = {"group": group, "route": route, "ask": ask, "findings": [f["id"] for f in pending], "at": now()}
+        return self.advance("escalated", "ai", note, internal=True, record={"escalation": escalation})
+
     def open_blocking(self) -> list[dict[str, Any]]:
-        return [f for f in self.findings() if f["severity"] == "blocking" and f["status"] == "open"]
+        """Open Blocking Findings; one Triage found false at its cited line doesn't block."""
+        return [f for f in self.findings()
+                if f["severity"] == "blocking" and f["status"] == "open" and f.get("verdict") != "false"]
 
     # --- verdict ---------------------------------------------------------
     def verdict(self, result: str, reason: str, by_name: str) -> dict[str, Any]:
@@ -409,6 +523,9 @@ class Trail:
                                     f"{Path(spec).name}, the file at api_spec = {spec!r}")
             if not path_matches(spec, paths_of.get(repo_dir.name, [])):
                 problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
+        if not plan.get("tasks"):
+            problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
+                            "with the Technical Solution")
         return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self)
 
 
@@ -645,6 +762,7 @@ def _broken_down(t: Trail, state: dict, by: str) -> list[str]:
 
 ROUND_RE = re.compile(r"^##\s+Round\b", re.M)
 AC_RE = re.compile(r"\bAC-(\d+)\b")
+CRITERION_RE = re.compile(r"^\s*(?:[-*]|\d+\.)\s+(?:\*\*|`)?AC-(\d+)\b", re.M)
 BREAKDOWN_COLUMNS = ("child", "title", "acceptance criteria", "depends on")
 RANGE_RE = re.compile(r"AC-\d+\s*(?:\.\.|–|—|-|to)\s*(?:AC-)?\d+")
 NO_DEPENDENCY = {"", "-", "–", "—", "none", "n/a"}
@@ -666,7 +784,9 @@ def parent_acs(t: Trail) -> list[str]:
     if not path.exists():
         return []
     body = _section(path.read_text(encoding="utf-8"), "Acceptance criteria")
-    return sorted({f"AC-{n}" for n in AC_RE.findall(body)} if body else set(), key=lambda a: int(a[3:]))
+    # A criterion is a list item that starts with its id ("- **AC-2** …"); an AC-n later in the line, such as a
+    # Child Intent's "(parent AC-6)", is a reference, not a criterion of this Intent.
+    return sorted({f"AC-{n}" for n in CRITERION_RE.findall(body)} if body else set(), key=lambda a: int(a[3:]))
 
 
 def _section(text: str, heading: str) -> str | None:
@@ -810,11 +930,18 @@ def breakdown_problems(t: Trail) -> list[str]:
 
 def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     s = state["state"]
+    if s == "escalated" and state.get("escalation"):
+        return f"DEV: {state['escalation']['ask']}"
+    if s == "in-review" and (state.get("verdict") or {}).get("result") == "accept":
+        return "pr open (accepted)"
+    if s == "solution-approved" and state.get("drift_found"):
+        return "DEV: continue past drift (branch create --accept-drift) or have the design redone"
     if s == "verified" and state.get("complexity") == "simple":
-        return "design"
-    if s == "verified" and state.get("complexity") == "complicated":
+        text = "design"
+    elif s == "verified" and state.get("complexity") == "complicated":
         return "DEV approval of breakdown.md"
-    text = WAITING[s]
+    else:
+        text = WAITING[s]
     trail = Trail(cfg, state["id"]) if cfg is not None and state.get("id") else None
     if trail and s == "solution-proposed":
         approval = state.get("last_review") == "pass" and not trail.changed_since_review(state)
@@ -855,12 +982,7 @@ def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
 
 
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
-    problems = _needs("solution.md")(t, state, by) + t.plan_problems()
-    plan = read_json(t.file("plan.json"), {})
-    if isinstance(plan, dict) and not plan.get("tasks"):
-        problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
-                        "with the Technical Solution")
-    return problems
+    return _needs("solution.md")(t, state, by) + t.plan_problems()
 
 
 def _solution_approved(t: Trail, state: dict, by: str) -> list[str]:
@@ -900,8 +1022,9 @@ TRANSITIONS: dict[tuple[str, str], tuple[Guard | None, str, bool]] = {
     ("solution-proposed", "solution-approved"): (_solution_approved, "", False),
     ("solution-proposed", "escalated"): (None, "tech-review", False),
     ("solution-approved", "building"): (None, "branch create", False),
+    ("solution-approved", "solution-proposed"): (_solution_proposed, "", True),  # the DEV has the design redone
     ("building", "gate-passed"): (None, "gate run", False),
-    ("building", "escalated"): (None, "gate run", False),
+    ("building", "escalated"): (None, "gate run or finding escalate", False),
     ("escalated", "building"): (_resume_build, "", True),
     ("escalated", "solution-proposed"): (_solution_proposed, "", True),
     ("gate-passed", "in-review"): (_in_review, "", False),

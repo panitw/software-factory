@@ -2,7 +2,7 @@
 
 ## Read at
 
-The commit each repo was read at (`git -C <repo> rev-parse HEAD`). After `branch create`, `factoryctl drift` lists the files cited here or in `solution.md` that changed between this commit and the build's base.
+The commit each repo was read at: after `git -C <repo> fetch origin <Base Branch>`, `git -C <repo> rev-parse origin/<Base Branch>` (or `HEAD` for a repo with no `origin`). After `branch create`, `factoryctl drift` lists the files cited here or in `solution.md` that changed between this commit and the build's base.
 
 | Repo | Commit |
 |---|---|

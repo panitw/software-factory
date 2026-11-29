@@ -28,18 +28,19 @@ The pack is organised by audience. Fill every part from the trail, and **never c
 
 - **For PO:**
   - **Acceptance criteria:** a row per `AC-n` from `intent.md`, verbatim, with its status and the `EC-n` rows that evidence it (the rows whose Refines names it). An `AC-n` is met only when every one of its rows has a test in `coverage.json` and the gate passed.
-  - **Deferred Work:** leave the placeholder; Triage fills it from v1.0.
+  - **Deferred Work:** one candidate Story per `defer` group (`factoryctl finding list <ID> --json`: `route` is `defer`; one Finding of each group has the `story`, with the title, App, suggested acceptance criterion and the `repo/path:line` evidence). Give each its title, why (every Finding of the group, with its id), evidence, App and suggested acceptance criterion, for the PO to discuss at Output Review. Write "None" when there are none. The factory never creates tickets: the PO decides, and a Story they create comes back through intake as an ordinary Source Issue.
 - **For QA:**
   - **Edge-Case Matrix and its tests:** every row of the matrix in `intent.md`, verbatim, with its tests taken from `coverage.json` (`<repo>/<file>::<test>`) and its Origin. Name the passing gate round (`gates/round-NN.json`). It records each repo's test command and exit code, not individual tests, so say that the round ran the suite, never that it ran a named test.
+  - **Tests outside the matrix:** tests the change added that map to no row (a boundary test a reject asked for, say), from the patch files, each with what it checks.
   - **Assumed rows to confirm:** each row with Origin `assumed`, and the outcome assumed.
   - **Other assumptions:** the rest of `## Assumptions` in `intent.md`.
 - **For DEV / BA:**
   - **Approved diagrams:** every file listed under `## Diagrams` in `solution.md`, inline as Mermaid, as approved (the files in `design/`, which are locked).
   - **Boundaries:** from `solution.md`.
-  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and the Findings by severity from `findings.json`.
-  - **Advisory Findings:** from `findings.json`, each with the lens that raised it.
-  - **Quality Gate:** the latest round number, the Repair Rounds (`repair_rounds`) and the Output Review rejections (`rejections`), all from `state.json`.
-  - **What changed:** per repo, the files and the line counts from `factoryctl diff <ID>` (tests excluded), with a one-line summary.
+  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and from `findings.json` how many Findings were raised (by the lenses, a reject, or by hand) and how Triage settled them (false, patched, deferred, escalated). Gate Findings are reported under Quality Gate, not here.
+  - **Advisory Findings:** from `findings.json`, each with the lens that raised it. Leave out the deferred ones (they're under For PO) and the ones Triage found `false`.
+  - **Quality Gate:** the latest round number, the failed gate rounds (count the `gates/round-NN.json` files with `passed: false`; `repair_rounds` in `state.json` restarts after a reject) and the Output Review rejections (`rejections` in `state.json`).
+  - **What changed:** per repo, the file and line counts `factoryctl diff <ID>` prints (code and tests separately), with a one-line summary; for a per-file breakdown use `git -C <repo> diff --numstat <base_sha>`.
   - **Try it locally:** the branch per repo and the commands to run.
 
 Then run `factoryctl intent advance <ID> in-review`. If the Source Issue is in Jira (`source_type` is `jira` in `state.json`), read its current status through the MCP. Tell the DEV:
@@ -64,7 +65,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
 ### `merged`: Publish (only after the DEV says yes)
 
 1. **Ask the DEV:** "All PRs for <ID> merged. Publish the Delivery Record and App pages now?" Continue only on yes. If the DEV's current message already asks to publish, or says yes to this offer, that is the yes. Don't ask again.
-2. **Write the Delivery Record.** Fill `../factory/templates/delivery.md` into `.software-factory/intents/<ID>/delivery.md`: the final Intent, Complexity and why (`complexity_rules` and `complexity_note` in `state.json`), a summary of the Technical Solution, Development Tasks, gate results, Verdict (`accepted by <name>, <date>` from `state.json`) and PR links. Take the PR links from `state.json` `repos.<repo>.pr`, which `pr status` updates when the PRs merge.
+2. **Write the Delivery Record.** Fill `../factory/templates/delivery.md` into `.software-factory/intents/<ID>/delivery.md`: the final Intent, Complexity and why (`complexity_rules` and `complexity_note` in `state.json`), a summary of the Technical Solution, Development Tasks, gate results, Verdict (`accepted by <name>, <date>` from `state.json`) and PR links. Take the PR links from `state.json` `repos.<repo>.pr`, which `pr status` updates when the PRs merge. Leave its Deferred Work section to the helper: `publish plan` writes it from the deferred Findings, so the record and the Jira comment carry the same candidate Stories.
 3. **Plan the targets.** Run `factoryctl publish plan <ID>` and `factoryctl publish local <ID>`. The second writes any `record:` and `local:` targets deterministically. Those files sit in the Factory Workspace or beside the Source Issue. Tell the DEV which files changed, so the team can commit them, and don't commit them yourself.
 4. **For each `jira:<KEY>` target:**
    - Add a comment to the issue with the content of `delivery.md`. If this is a Child Intent, the target is the parent's issue, so start the comment with "Child Intent <ID>".
@@ -79,7 +80,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
      | Section | Key | So the section… |
      |---|---|---|
      | App overview | the App name | holds one draft |
-     | API spec | the API spec path | holds the current spec |
+     | API spec | `<repo>/<file name>` (from `design/api/<repo>/<file>`) | holds the current spec |
      | Sequence diagrams, Activity diagrams | `<ID>/<file>` | accumulates, one item per Intent's flow |
      | State diagrams | the entity, from `state-<entity>.mmd` | holds the current diagram of each entity |
      | Component diagrams, Data model | the App name, from `component-<APP>.mmd` and `data-<APP>.mmd` | holds the App's one current diagram |

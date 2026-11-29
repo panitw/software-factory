@@ -53,8 +53,10 @@ def plan(trail: Trail) -> dict[str, Any]:
     state = trail.load()
     if state["state"] not in ("merged", "published"):
         raise FactoryError(f"Publish happens after every PR has merged (state is '{state['state']}')")
-    if not trail.file("delivery.md").exists():
+    delivery = trail.file("delivery.md")
+    if not delivery.exists():
         raise FactoryError("delivery.md (the Delivery Record) must be written before Publish")
+    write_text(delivery, with_deferred_work(delivery.read_text(encoding="utf-8"), trail.findings()))
     record = read_json(trail.file("publish.json"), {"targets": {}})
     for target in targets(trail):
         record["targets"].setdefault(target, {"status": "pending"})
@@ -135,6 +137,33 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
     prs = ", ".join(info.get("pr", "") for info in state["repos"].values() if info.get("pr"))
     items["changelog"][f"{state['id']}"] = f"- {state['id']} · {today()} · {state['title']} · {prs}"
     return items
+
+
+DEFERRED_BEGIN, DEFERRED_END = "<!-- factory:begin deferred-work -->", "<!-- factory:end deferred-work -->"
+
+
+def with_deferred_work(text: str, findings: list[dict[str, Any]]) -> str:
+    """The Delivery Record with its Deferred Work section written from the Findings Triage deferred, so
+    the local record and the Jira comment carry the same candidate Stories. Rewritten on every Publish."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for f in findings:
+        if f.get("verdict") == "real" and f.get("route") == "defer":
+            groups.setdefault(f["group"], []).append(f)
+    deferred = [(next((m["story"] for m in members if m.get("story")), None), members) for members in groups.values()]
+    deferred = [(story, members) for story, members in deferred if story]  # one candidate Story per root cause
+    lines = ["Found in review, outside this Intent. The PO decides whether each becomes a Story; the factory "
+             "creates no tickets, and a Story the PO creates enters the factory like any other.", ""]
+    for story, members in deferred:
+        why = [f"- Why: {members[0]['text']} ({members[0]['id']})"] + [f"  - also {m['text']} ({m['id']})" for m in members[1:]]
+        lines += [f"### {story['title']}", "", f"- App: {story['app']}", *why, f"- Evidence: {story['evidence']}",
+                  f"- Suggested acceptance criterion: {story['ac']}", ""]
+    if not deferred:
+        lines += ["None.", ""]
+    block = f"{DEFERRED_BEGIN}\n" + "\n".join(lines).rstrip("\n") + f"\n{DEFERRED_END}"
+    if DEFERRED_BEGIN in text and DEFERRED_END in text:
+        start, stop = text.index(DEFERRED_BEGIN), text.index(DEFERRED_END) + len(DEFERRED_END)
+        return text[:start] + block + text[stop:]
+    return text.rstrip("\n") + f"\n\n## Deferred Work\n\n{block}\n"
 
 
 ITEM_RE = re.compile(r"<!-- factory:item (.+?) -->\n(.*?)\n<!-- /factory:item -->", re.S)

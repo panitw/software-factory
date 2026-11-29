@@ -17,7 +17,7 @@ title: {{title}}
 
 ## Edge-Case Matrix
 
-For QA. Each row is one concrete input or state and its expected outcome, and refines at least one `AC-n`. Every `AC-n` needs at least one row. Origin is `source`, `answer <row>` (a row of Answers), `assumed` (also listed under Assumptions) or `design` (added by design, citing `repo/path:line`).
+For QA. Each row is one concrete input or state and its expected outcome, and refines at least one `AC-n`. Every `AC-n` needs at least one row. Origin is `source`, `answer <n>` (row `n` of Answers), `assumed` (also listed under Assumptions), `design` (added by design, citing `repo/path:line`) or, until its question is answered, `open` (refused at verification).
 
 | EC | Given | When | Then | Refines | Origin |
 |---|---|---|---|---|---|
@@ -33,5 +33,5 @@ For QA. Each row is one concrete input or state and its expected outcome, and re
 
 ## Answers
 
-| Question | Role | Answered by | Date | Answer |
-|---|---|---|---|---|
+| # | Question | Role | Answered by | Date | Answer |
+|---|---|---|---|---|---|

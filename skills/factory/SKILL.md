@@ -153,7 +153,8 @@ Run `factoryctl status <ID> --json` and pass the DEV's words, verbatim, to the s
 | `verified`, complicated, with `breakdown.md` | breakdown approval or changes | `factory-scope`, step 4 |
 | `solution-proposed`, last review `pass` | solution approval or changes | `factory-design`, step 5 |
 | `escalated`, last escalation from `solution-proposed` | a review question or the round cap | `factory-design`, step 6 |
-| `escalated`, last escalation from `building` | the repair cap | `factory-build`, the escalation step |
+| `escalated`, last escalation from `building` | a Triage question or flawed solution (`escalation.ask` in the state, which `status` shows), or the repair cap | `factory-build`, step 6 (Hand back) |
+| `solution-approved`, `branch create` refused on drift | continue, or have the design redone | `factory-build`, step 2 (Drift) |
 | `in-review` | `accept` or `reject: <reason>` | `factory-accept` |
 | `merged` | the DEV's yes to Publish | `factory-accept`, Publish. Tell it the DEV's message already says yes, so it doesn't ask again |
 

@@ -48,7 +48,7 @@ Each Intent's trail is in `.software-factory/intents/<ID>/`, and the helper comm
 
 `/factory` runs **intake for both Stories first**, so each role gets one combined set of questions:
 
-- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. Its `intent.md` has plain `AC-n` for the PO and an **Edge-Case Matrix** for QA: rows such as order 0, order 1000000 and the largest allowed order, each naming the `AC-n` it refines. At least one row is likely `assumed` (for example the six-digit padding of order 999999), and it appears under Assumptions for QA to confirm at Output Review. Try deleting every row that refines AC-3 and running `factoryctl intent advance PAY-1 verified`: the helper refuses, naming AC-3.
+- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. Its `intent.md` has plain `AC-n` for the PO and an **Edge-Case Matrix** for QA: rows such as order 0, order 1000000 and the largest allowed order, each naming the `AC-n` it refines. A row whose outcome the Story doesn't settle may be `assumed` (for example what a non-integer order number does), and it appears under Assumptions for QA to confirm at Output Review. To see the matrix check, try it on PAY-2 while it waits in `needs-enrichment` (PAY-1 is verified at once): delete every row that refines one of its criteria and run `factoryctl intent advance PAY-2 verified`. Among the open gaps, the helper names that criterion. Put the rows back.
 - **PAY-2** ("Refund a payment") is written to fail:
   - its acceptance criteria aren't testable ("should work properly")
   - "large refunds need approval" has no threshold
@@ -62,7 +62,7 @@ Then it **drives PAY-1** without stopping:
 2. **Impact Analysis:** reads `published/PAY.md`, the stand-in for the App's Confluence page, and the `pay-api` code. It writes `impact.md`, with citations such as `src/pay/payments.py:5`.
 3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, with its **Boundaries** (Always / Never), then the Design Artifacts:
    - `design/api/pay-api/openapi.yaml`, the whole updated spec
-   - a `design/sequence-*.mmd` diagram, listed under `## Diagrams` in `solution.md` with the rows it covers. Try adding an unlisted `design/state-payment.mmd` and running `factoryctl plan check PAY-1`: it's refused
+   - no diagram: the reference is computed inside one endpoint that answers on its own, so no diagram trigger fires, and `## Diagrams` in `solution.md` says so (PAY-2 and PAY-3 below have diagrams). Try adding an unlisted `design/state-payment.mmd` and running `factoryctl plan check PAY-1`: it's refused
    - `design/decisions.md`
 
    Last comes `plan.json`, limited to `pay-api` paths, with the **Development Tasks** (`DT-1`, `DT-2`, …), each naming its files, action and the `AC-n` it serves. Try emptying `tasks` and running `factoryctl intent advance PAY-1 solution-proposed`: it's refused.
@@ -91,13 +91,24 @@ What to expect:
 
 1. Build dispatches one implementer that starts with no prior context: it gets only the trail path and the files to read, and implements the approved Development Tasks as written. `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
 2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3 and their matrix rows, and only its `status` changes in `plan.json`. The updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
-3. Build runs `factoryctl review depth PAY-1`, which writes `review/diff-pay-api.patch` and picks the depth. PAY-1 is small, so it's `quick`: one lens reviews the patch file, not the implementer's report. The lenses' Findings are recorded (`factoryctl finding list PAY-1`). To see the thorough depth chosen by size, give PAY-1 a bigger change before the review: in `pay-api`, add a module of more than 300 lines outside `tests/` (for example a table of bank codes in `src/pay/bank_codes.py`), commit it, and run `factoryctl review depth PAY-1`. It now says `thorough (301 changed lines (more than 300))` and four lenses run: Blind Hunter, Edge Case Hunter, Verification Gap and Intent Alignment. (Delete the module again afterwards: it isn't in the plan's Development Tasks.) A Repair-Round fix is then re-reviewed by the quick lens on `review/fix-pay-api.patch` only, written by `factoryctl diff PAY-1 --since-review`. After a reject in section 5, the first review is `thorough` whatever the size.
-4. Build writes `coverage.json`, mapping each Edge-Case Matrix row to its test, then `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`. Try deleting the entry for one row from `coverage.json` and running the gate: the `coverage` check fails and names that `EC-n`.
-5. The Review Pack, `review.md`, is written in three sections: **For PO** (AC-1 to AC-3 with the matrix rows that evidence them), **For QA** (the Edge-Case Matrix with each row's test; check it matches `coverage.json` row for row, and that the assumed padding row is listed to confirm) and **For DEV / BA** (the approved sequence diagram inline, the Boundaries, the review depth and lenses, the gate result). `/factory` stops and asks you to send each role its section. In the demo, you play all of them.
+3. Build runs `factoryctl review depth PAY-1`, which writes `review/diff-pay-api.patch` and picks the depth. PAY-1 is small, so it's `quick`: one lens reviews the patch file, not the implementer's report. The lenses' Findings are recorded, then **triaged**: each is checked at its cited line, marked `false` if it isn't real there, and the real ones are grouped by root cause and routed `patch`, `defer`, `intent-gap` or `bad-plan` (`factoryctl finding list PAY-1` shows the verdict and route). A Repair-Round fix is re-reviewed by the quick lens on `review/fix-pay-api.patch` only, written by `factoryctl diff PAY-1 --since-review`. After a reject in section 5, the first review is `thorough` whatever the size.
+4. Build writes `coverage.json`, mapping each Edge-Case Matrix row to its test, then `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`. Try deleting the entry for one row from `coverage.json` and running the gate: the `coverage` check fails and names that `EC-n`. That failed round counts as a Repair Round (`FAILED (Repair Rounds 1/3)`), so put the entry back and keep going.
+5. The Review Pack, `review.md`, is written in three sections: **For PO** (AC-1 to AC-3 with the matrix rows that evidence them, and the Deferred Work: any Finding Triage deferred, as a candidate Story), **For QA** (the Edge-Case Matrix with each row's test; check it matches `coverage.json` row for row, and that the assumed padding row is listed to confirm) and **For DEV / BA** (the Boundaries, the review depth and lenses, the gate result; PAY-1 has no diagrams to show). `/factory` stops and asks you to send each role its section. In the demo, you play all of them.
 
 Things to check:
-- `git -C pay-api log --oneline main..` shows one commit per Development Task.
-- **Drift:** before build starts (with the `--seed-solution` shortcut, before `/factory PAY-1`), push a change to `src/pay/payments.py` from another clone of `remotes/pay-api.git`. `factoryctl branch create PAY-1` refuses and names that file, because `impact.md` cites it, and build stops for you. Continue with `factoryctl branch create PAY-1 --accept-drift --by dev --note "<why it's fine>"`. Re-opening the design from `solution-approved` arrives in v1.0.
+- `git -C pay-api log --oneline <base_sha>..` shows one commit per Development Task, plus one per fix (`base_sha` is under `repos` in `factoryctl status PAY-1 --json`).
+- **The thorough depth, chosen by size** (in a separate `--seed-solution` demo, so it doesn't disturb the main run): once build has committed the Development Tasks, add a module of more than 300 lines outside `tests/` (for example a table of bank codes in `src/pay/bank_codes.py`), commit it, and run `factoryctl review depth PAY-1`. It prints `thorough review (… changed lines (more than 300))`, and four lenses run: Blind Hunter, Edge Case Hunter, Verification Gap and Intent Alignment. The module isn't in any Development Task, so a lens or Triage should flag it; that demo has done its job, and you can delete it.
+- **Drift:** before build starts (with the `--seed-solution` shortcut, before `/factory PAY-1`), push a change to `src/pay/payments.py` from another clone of `remotes/pay-api.git`. `factoryctl branch create PAY-1` refuses and names that file, because `impact.md` cites it, and build stops for you. Build says whether the change matters to the approved solution. Continue with `factoryctl branch create PAY-1 --accept-drift --by dev --note "<why it's fine>"`, or have the design redone: `factoryctl intent advance PAY-1 solution-proposed --by dev --note "payments.py moved"` withdraws the approval, design revises the solution against the new code, and you approve it again.
+- **An intent gap escalates at once.** Whether a lens finds a real gap depends on the code, so to see the mechanism on demand, raise one yourself right after `branch create`, while PAY-1 is `building` and before build dispatches the implementer (the line cited below is in the code as seeded): record it, triage it and escalate it.
+
+  ```bash
+  factoryctl finding add PAY-1 --severity blocking --source code-review --text "pay-api/src/pay/payments.py:5 a payment whose stored order number is out of range: error, or no reference?"
+  factoryctl finding triage PAY-1 <the id finding add printed> --verdict real --route intent-gap --group stored-range
+  factoryctl finding escalate PAY-1 --group stored-range --ask "(a) return the payment without a reference (b) return 500"
+  ```
+
+  PAY-1 is `escalated` at once, and `factoryctl status PAY-1` waits on `DEV: (a) return the payment without a reference (b) return 500`. `factoryctl status PAY-1 --json` shows `repair_rounds: 0`: no Repair Round was spent. Answer with `/factory PAY-1 (a)`. An answer that adds behaviour (here, a new matrix row for a stored out-of-range order) changes approved content, so build resumes to design (`escalated → solution-proposed`): design adds the row and its task, and you approve again. The helper resolves the group's Findings with your answer and the question as it resumes.
+- **A deferred Finding:** if a lens reports something worth doing outside PAY-1 (say, logging the order number), Triage routes its group `defer` with one candidate Story, carried by the group's first Finding. It appears under For PO in the Review Pack, and after Publish in the Deferred Work section of `stories/PAY-1.delivery.md`, which the helper writes, one Story per group.
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
 
@@ -106,11 +117,11 @@ Things to check:
 - **Reject once to see the loop:**
 
   ```
-  > /factory PAY-1 reject: the reference must be upper case
+  > /factory PAY-1 reject: nothing tests the smallest order number, 1; add that boundary test
   ```
 
-  The reason becomes a Blocking Finding, and the Intent goes back to `building`. `/factory` fixes it, passes the gate again and writes a new Review Pack, with a "Changes since the last review" section.
-- **A reject that changes an acceptance criterion:** `/factory PAY-1 reject: AC-1 must also cover refunds` asks for more than a fix. AC-1 was locked when you approved the solution, so build can't edit it: the gate's `scope` check fails with "intent.md Acceptance criteria changed after the DEV approved it" if it tries, and `factoryctl status PAY-1` lists the part under `locked_changes`. After the repair rounds run out, PAY-1 is `escalated`. Move it back to design with `factoryctl intent advance PAY-1 solution-proposed --by dev --note "AC-1 covers refunds"`: design changes AC-1, its matrix rows and tasks, the review runs again, and your new approval locks the new content. (From v1.0, Triage sends it back to design straight away.)
+  The reason becomes a Blocking Finding, and the Intent goes back to `building`. Build triages it first (a reject reason is never `false`; if it looks met already, build asks you what you meant), has it fixed, then runs the full set of lenses on the whole diff, passes the gate again and writes a new Review Pack, with a "Changes since the last review" section.
+- **A reject that changes an acceptance criterion:** `/factory PAY-1 reject: AC-1 must also cover refunds` asks for more than a fix. AC-1 was locked when you approved the solution, so build can't edit it: the gate's `scope` check fails with "intent.md Acceptance criteria changed after the DEV approved it" if it tries, and `factoryctl status PAY-1` lists the part under `locked_changes`. Instead, Triage routes the reason `bad-plan` and escalates it at once, asking you to have the design redone. Move it back to design with `factoryctl intent advance PAY-1 solution-proposed --by dev --note "AC-1 covers refunds"`: design changes AC-1, its matrix rows and tasks, the review runs again, and your new approval locks the new content.
 - **Then accept:**
 
   ```
@@ -138,7 +149,7 @@ Now run any `/factory` command, for example:
 Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged, so `/factory` offers to publish it. Say `yes`. Publish then:
 - writes `delivery.md`
 - writes `stories/PAY-1.delivery.md` beside the Source Issue
-- updates `published/PAY.md`, the stand-in for the App's Confluence page. The factory-owned sections (API spec, Sequence diagrams, Architecture decisions, Change log, and State diagrams, Activity diagrams, Component diagrams or Data model when the Intent has one) are added below the human-written text, which stays unchanged.
+- updates `published/PAY.md`, the stand-in for the App's Confluence page. The factory-owned sections PAY-1 has items for (API spec, Architecture decisions, Change log; the diagram sections appear once an Intent has a diagram, as PAY-2 and PAY-3 do) are added below the human-written text, which stays unchanged.
 
 `/factory status` now shows PAY-1 as `published`. **That is the full loop, from a markdown Story to a published record.**
 
@@ -155,7 +166,7 @@ The answers are recorded verbatim in `intent.md` (`## Answers`, with who and whe
 
 Try `factoryctl intent advance PAY-2 verified` while a gap is still open: the helper refuses.
 
-**Diagrams for a status change.** Once PAY-2 is verified and designed, a payment gains the status `REFUNDED`. That fires the state-diagram trigger, so design writes `design/state-payment.mmd` (settled → refunded, with the 409 on a second refund) next to the sequence diagram of the refund call, and lists both under `## Diagrams` in `solution.md`. Things to try before approving:
+**Diagrams for a status change.** Once PAY-2 is verified and designed, a payment gains the status `REFUNDED`. That fires the state-diagram trigger, so design writes `design/state-payment.mmd` (settled → refunded, with the 409 on a second refund). The approval rule (over 50,000 THB needs a supervisor approval id, otherwise reject) has three or more branches, which fires the activity-diagram trigger too. A sequence diagram appears only if the refund calls another component or a provider; with "record only", it doesn't. Design lists each diagram under `## Diagrams` in `solution.md`. Things to try before approving:
 - **A missing diagram:** delete `design/state-payment.mmd` and its row, then ask for a review (`/factory PAY-2 review it again`). The Technical Review round fails on check 10 and names the state-diagram trigger. The helper can't see triggers; this is the AI review's job.
 - **An unlisted diagram:** put the file back but leave its row out. `factoryctl plan check PAY-2` refuses it. This check is the helper's.
 

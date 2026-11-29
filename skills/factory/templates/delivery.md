@@ -25,4 +25,10 @@ Assumptions confirmed at Output Review: …
 
 ## Quality Gate
 
-Gate round {{n}} passed · Repair Rounds: {{repair_rounds}} · Output Review rejections: {{rejections}} · advisory Findings: n.
+Gate round {{n}} passed · failed gate rounds: {{n, counted from gates/}} · Output Review rejections: {{rejections}} · advisory Findings: n.
+
+## Deferred Work
+
+<!-- factory:begin deferred-work -->
+Written by `factoryctl publish plan` from the Findings Triage deferred. Leave it to the helper.
+<!-- factory:end deferred-work -->

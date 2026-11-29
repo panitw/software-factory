@@ -86,10 +86,10 @@ For each child, write `.software-factory/intents/<child>/intent.md` from `../fac
 
 - **Front matter:** `id` is the child ID, `parent` is the parent ID, and `source` and `source_kind` are the parent's. Leave `complexity` empty.
 - **Goal:** this child's outcome, in 1–2 sentences.
-- **Acceptance criteria:** copy the parent's criteria from its row in `state.json` `breakdown`, verbatim. Renumber them from `AC-1`, and write the parent's number after each one, for example `(parent AC-3)`.
+- **Acceptance criteria:** the ids are in this child's row of `state.json` `breakdown`; copy each criterion's text from the parent's `intent.md`, verbatim. Renumber them from `AC-1`, each a list item that starts with its id (`- **AC-1** …`), and write the parent's number at the end of the line, for example `(parent AC-3)`. The helper counts only the id that starts a list item, so the note is a reference, not a criterion.
   - If a parent criterion is shared and only part of it belongs to this child, keep only that part and write `(part of parent AC-10)`. Never add behaviour.
   - Rewrite references to other criteria to this child's numbers, or to `parent AC-n` when the criterion is in another child.
-- **Edge-Case Matrix:** copy the parent's rows that refine this child's criteria, verbatim. Renumber them from `EC-1`, write the parent's number after each one (`(parent EC-4)`), and point Refines at this child's `AC-n`. A row that refines criteria in two children goes into both. Don't add rows here.
+- **Edge-Case Matrix:** copy the parent's rows that refine this child's criteria, verbatim. Renumber them from `EC-1`, write the parent's number in the Origin cell after the parent's Origin (`source (parent EC-4)`), and point Refines at this child's `AC-n`. The EC cell holds only the new id. A row that refines criteria in two children goes into both. Don't add rows here.
 - **Out of scope:** the parent's own exclusions, plus what each other child delivers (`PAY-3.2: emailing the receipt`).
 - **Assumptions** and **Answers:** copy the parent's rows that apply to this child, unchanged.
 

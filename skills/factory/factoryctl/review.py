@@ -31,7 +31,9 @@ def write_diff(trail: Trail, since_review: bool = False) -> dict[str, Any]:
         counts = gitutil.line_counts(repo, start, trees[name])
         tests = trail.cfg.repo(name)["tests"]
         test_lines = sum(n for rel, n in counts.items() if path_matches(rel, tests))
+        test_files = sum(1 for rel in counts if path_matches(rel, tests))
         repos[name] = {"patch": str(dest.relative_to(trail.cfg.root)), "files": len(counts),
+                       "code_files": len(counts) - test_files, "test_files": test_files,
                        "changed_lines": sum(counts.values()) - test_lines, "test_lines": test_lines}
     changed = [n for n, r in repos.items() if r["files"]]
     state = trail.load()

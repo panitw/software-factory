@@ -27,6 +27,8 @@ Run `factoryctl status <ID> --json`, then go to the step for its state:
 | `verified`, complexity `simple` | 2 |
 | `verified`, no complexity or `complicated` | stop: run `factory-scope` first |
 | `analysed` | 3 |
+| `solution-proposed`, and the last `history` entry is from `solution-approved` (the DEV had the design redone), with no review since | "Back from approval" in 6, then 4 |
+| `solution-proposed`, and the last `history` entry is from `escalated` after an escalation from `building` (the DEV sent build back to design), with no review since | "Back from build" in 6, then 4 |
 | `solution-proposed`, `last_review` empty or `fail`, or `changed_since_review` is true | 4 |
 | `solution-proposed`, `last_review` = `pass` and `changed_since_review` is false | 5 |
 | `escalated`, and the last `history` entry is from `solution-proposed` | 6 (an escalation from `building` belongs to `factory-build`) |
@@ -48,7 +50,7 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
 
    **No page, or a page with no human-written text?** A page has no human-written text when everything below its title is inside factory-owned sections: between `<!-- factory:begin … -->` and `<!-- factory:end … -->` markers on a local page, or under the factory's level-2 headings (App overview, API spec, Sequence diagrams, State diagrams, Activity diagrams, Component diagrams, Data model, Architecture decisions, Change log) on Confluence. In that case, write `design/app-<APP>.md` from `../factory/templates/app-overview.md`: an overview generated from the code, with a citation for each claim. Publish adds it to the page, marked as a draft. Never write an overview for an App whose page already has human-written text.
 3. **Read the code** each AC touches: entry points, the modules that change, their tests, and the current API spec at the repo's `api_spec` path.
-4. **Write `impact.md`** from `../factory/templates/impact.md`. Fill its `## Read at` table with the full commit you read each affected repo at (`git -C <repo> rev-parse HEAD`), including `read` repos. Days can pass before build, and `factoryctl drift` uses these commits to show what moved.
+4. **Write `impact.md`** from `../factory/templates/impact.md`. Fill its `## Read at` table with the full commit you read each affected repo at, including `read` repos. When the repo has an `origin`, fetch first (`git -C <repo> fetch origin <Base Branch>`) and read and record `origin/<Base Branch>` (`git -C <repo> rev-parse origin/<Base Branch>`): a local Base Branch can lag behind it, and build starts from `origin`. Otherwise record `HEAD`. Days can pass before build, and `factoryctl drift` uses these commits to show what moved.
 5. **Check Complexity again.** If the code shows a Complexity rule that scope missed, such as a call to a system the App has never called, don't advance. Tell the DEV which rule fires, and why. The Intent is still `verified`, so the DEV can run `factoryctl intent set <ID> --complexity complicated --rule <rule>` and `factory-scope`.
 6. Run `factoryctl intent advance <ID> analysed`.
 
@@ -60,7 +62,7 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
    - Choose the simplest design that meets the AC and fits the existing code.
    - **Boundaries:** the Always and Never rules build must follow inside the planned paths, such as "Always reuse `RetryPolicy`" or "Never change the `/v1` response shape". Write only rules a reviewer can check in the diff. They come from the existing code, the Tech Gov KB and the Out of scope list. Build's implementer starts with no knowledge of this design, and the Boundaries are how it learns what it must not do.
 2. **Write the Design Artifacts** in `design/`:
-   - **API spec** (only when an API changes, and the repo has an `api_spec`): the **whole** updated file at `design/api/<repo>/<file name of api_spec>`. Build copies it into the repo.
+   - **API spec** (only when an API changes, and the repo has an `api_spec`): the **whole** updated file at `design/api/<repo>/<file name of api_spec>`. Build copies it into the repo. If another Intent in flight also changes that spec (`factoryctl status` shows them), say so under Risks in `impact.md`: whichever builds second meets drift on the spec file, and its design has to be redone on top of the first one's merged spec.
    - **Diagrams**, in Mermaid. Each one is evidence the DEV reviews before approving and that stays on record, so write every diagram whose trigger fires, and no others:
 
      | Diagram | File | Required when |
@@ -144,7 +146,7 @@ Read .software-factory/intents/<ID>/solution.md. Approve, or tell me what to cha
 ```
 
 - **Approved:** `factoryctl intent advance <ID> solution-approved --by dev --note "<their words>"`. Then continue with `factory-build`.
-- **Changes asked:** write the request verbatim in `tech-review.md`, as the first line of the next round: `DEV change request (<who>, <date>): <their words>`. Make the changes, then review again from step 4. The helper refuses approval of anything changed since the last passing review.
+- **Changes asked:** write the request verbatim in `tech-review.md` yourself, as the first line of the next round, before any reviewer starts: `DEV change request (<who>, <date>): <their words>`. The next round's number is one more than the `## Round` headings already in `tech-review.md`. Make the changes, then review again from step 4. The helper refuses approval of anything changed since the last passing review.
 
 ## 6. Escalated
 
@@ -153,7 +155,13 @@ The Intent is waiting on the DEV, after a review question or after `max_review_r
 - **No answer yet:** show the open question, or the last round's "Must change" list, and stop.
 - **The DEV answers:** record the answer verbatim in `tech-review.md` under the round that asked, with who and the date. Then run `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`, which resets the round counter. Revise the solution to follow the answer, and review again from step 4.
 
-**Back from build.** An Intent escalated from `building` can also come back here, when the DEV moves it to `solution-proposed` because approved content has to change: a reject at Output Review that changes an acceptance criterion, or a fix that needs a new Boundary or diagram. Then edits to the locked content are expected. Make the change the DEV's note asks for, in `intent.md`, `solution.md` or `design/`, keep the Development Tasks already `done` as they are, add tasks for the new work, and review again from step 4. A new approval locks the new content.
+**Back from approval.** When `branch create` refused on drift and the DEV had the design redone (`solution-approved → solution-proposed`), the approval is withdrawn. Write the DEV's note as the first line of the next round in `tech-review.md`, `DEV redesign (<who>, <date>): <their words>`. Read the drift in that note and in `drift_found` (`factoryctl status <ID> --json`: the moved files per repo; it stays until `branch create` succeeds), and the changes themselves (`git -C <repo> diff <the Read at commit> origin/<Base Branch> -- <file>`). Revise first: update `impact.md` (including `## Read at`, with the new commits, step 2.4) and the solution, tasks and diagrams against the moved code. Only then review again from step 4. Reviewing the unchanged design first would only fail.
+
+**Back from build.** An Intent escalated from `building` comes back here when the DEV moves it to `solution-proposed` because approved content has to change: an answer to an intent gap that adds behaviour (a new `AC-n` or matrix row), a reject at Output Review that changes an acceptance criterion, or a fix that needs a new Boundary or diagram. Then edits to the locked content are expected.
+- **Read what was decided.** The DEV's note may be short ("(a)"). The question it answers is in `state.json` `escalations` (the last entry: `ask`, `resolution` and the Findings) and in each Finding's resolution (`factoryctl finding list <ID>`).
+- **Record it.** Write the answer as a numbered row of `## Answers` in `intent.md` (role DEV, or the role it came from), and start the next round of `tech-review.md` with `DEV decision (<who>, <date>): <the question> → <the answer>`.
+- **Change the design.** Make the change in `intent.md` (a new row with Origin `answer <n>`), `solution.md` or `design/`. Development Tasks already `done` stay as they are; change the ones still `todo`, or add tasks, for the new work.
+- Review again from step 4. A new approval locks the new content.
 
 ## Report and stop
 
