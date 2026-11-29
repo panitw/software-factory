@@ -313,8 +313,11 @@ class Trail:
         return bool(state.get("reviewed_digest")) and state["reviewed_digest"] != self.solution_digest()
 
     def plan_fingerprint(self) -> str:
-        """Hash of the approved plan, ignoring Development Task progress."""
-        plan = {k: v for k, v in self.plan().items() if k != "tasks"}
+        """Hash of the approved plan, Development Tasks included, ignoring each task's progress."""
+        plan = dict(self.plan())
+        if isinstance(plan.get("tasks"), list):
+            plan["tasks"] = [{k: v for k, v in t.items() if k != "status"} if isinstance(t, dict) else t
+                             for t in plan["tasks"]]
         return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
     def plan_problems(self) -> list[str]:
@@ -368,18 +371,54 @@ class Trail:
                                     f"{Path(spec).name}, the file at api_spec = {spec!r}")
             if not path_matches(spec, paths_of.get(repo_dir.name, [])):
                 problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
-        ids = set()
-        for task in plan.get("tasks", []):
-            if not (isinstance(task, dict) and task.get("id") and task.get("title")):
-                problems.append(f"each task needs id and title: {task!r}")
-                continue
-            if task["id"] in ids:
-                problems.append(f"duplicate task id {task['id']}")
-            ids.add(task["id"])
-            bad = [r for r in task.get("repos", []) if r not in names]
+        return problems + task_problems(plan.get("tasks", []), names, parent_acs(self))
+
+
+TASK_STATUSES = ("todo", "done")
+TASK_ID_RE = re.compile(r"DT-\d+")
+
+
+def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
+    """Development Tasks: each names its repos, files and action, and serves acceptance criteria; together
+    they serve every AC-n. An empty list is allowed here; 'solution-proposed' requires tasks."""
+    if not isinstance(tasks, list):
+        return ["plan.json 'tasks' must be a list"]
+    problems: list[str] = []
+    ids: set[str] = set()
+    served: set[str] = set()
+    for task in tasks:
+        if not (isinstance(task, dict) and task.get("id") and task.get("title")):
+            problems.append(f"each task needs id and title: {task!r}")
+            continue
+        tid = task["id"]
+        if not TASK_ID_RE.fullmatch(str(tid)):
+            problems.append(f"task id {tid!r} must be DT-<n>")
+        if tid in ids:
+            problems.append(f"duplicate task id {tid}")
+        ids.add(tid)
+        task_repos = task.get("repos")
+        if not (isinstance(task_repos, list) and task_repos):
+            problems.append(f"task {tid} needs repos")
+        else:
+            bad = [r for r in task_repos if r not in repos]
             if bad:
-                problems.append(f"task {task['id']} names repos outside the plan: {bad}")
-        return problems
+                problems.append(f"task {tid} names repos outside the plan: {bad}")
+        files = task.get("files")
+        if not (isinstance(files, list) and files and all(isinstance(f, str) and safe_relative(f) for f in files)):
+            problems.append(f"task {tid} needs files: the paths it changes, relative to its repo")
+        if not str(task.get("action", "")).strip():
+            problems.append(f"task {tid} needs an action")
+        if task.get("status", "todo") not in TASK_STATUSES:
+            problems.append(f"task {tid} status {task.get('status')!r} must be todo or done")
+        serves = task.get("serves")
+        if not (isinstance(serves, list) and serves):
+            problems.append(f"task {tid} needs serves: the AC-n it implements")
+            continue
+        problems += [f"task {tid} serves {a}, which is not an acceptance criterion" for a in serves if a not in acs]
+        served |= set(serves)
+    if tasks:
+        problems += [f"{a} is not served by any Development Task" for a in acs if a not in served]
+    return problems
 
 
 # --- guards ---------------------------------------------------------------
@@ -678,8 +717,10 @@ def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
 
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
     problems = _needs("solution.md")(t, state, by) + t.plan_problems()
-    if state["state"] == "analysed" and read_json(t.file("plan.json"), {}).get("tasks"):
-        problems.append("plan.json 'tasks' must be empty at design; build fills them")
+    plan = read_json(t.file("plan.json"), {})
+    if isinstance(plan, dict) and not plan.get("tasks"):
+        problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
+                        "with the Technical Solution")
     return problems
 
 

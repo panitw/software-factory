@@ -14,7 +14,22 @@
 
 | AC | How it is met | How it is tested |
 |---|---|---|
-| AC-1 | {{…}} | {{test name or kind}} |
+| AC-1 | {{…}} | {{test name or kind, and the EC-n rows it covers}} |
+
+## Development Tasks
+
+The tasks themselves are in `plan.json` (`DT-1`, `DT-2`, …), ordered by dependency, each with its repos, files, action, rationale and the `AC-n` it serves. The DEV approves them with this solution, and build implements them as written.
+
+| Task | Action | Serves |
+|---|---|---|
+| DT-1 | {{one line}} | AC-1 |
+
+## Boundaries
+
+Rules the implementation must follow inside the planned repos and paths. Code Review treats a broken Boundary as Blocking.
+
+- **Always:** {{for example: reuse the existing `RetryPolicy`; log through the App's logger}}
+- **Never:** {{for example: change the public `/v1` response shape; add a dependency}}
 
 ## Tech Gov KB
 

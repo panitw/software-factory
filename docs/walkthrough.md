@@ -48,24 +48,24 @@ Each Intent's trail is in `.software-factory/intents/<ID>/`. You can check the h
 
 `/factory` runs **intake for both Stories first**, so each role gets one combined set of questions:
 
-- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. At most it will have an Assumption, such as what "payment date" means, which then appears in `intent.md` for confirmation at Output Review.
+- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. Its `intent.md` has plain `AC-n` for the PO and an **Edge-Case Matrix** for QA: rows such as order 0, order 1000000 and the largest allowed order, each naming the `AC-n` it refines. At least one row is likely `assumed` (for example the six-digit padding of order 999999), and it appears under Assumptions for QA to confirm at Output Review. Try deleting every row that refines AC-3 and running `factoryctl intent advance PAY-1 verified`: the helper refuses, naming AC-3.
 - **PAY-2** ("Refund a payment") is written to fail:
   - its acceptance criteria aren't testable ("should work properly")
   - "large refunds need approval" has no threshold
   - a comment from the Finance lead (partial refunds) contradicts one from the PO (full refunds only)
 
-  It goes to `needs-enrichment`, and `questions.md` groups the questions by role, mostly for the PO, each with options. PAY-2 now waits on other people, so `/factory` moves on.
+  It goes to `needs-enrichment`, and `questions.md` groups the questions by role, mostly for the PO, each with options. If QA has questions, its section also carries the draft Edge-Case Matrix. PAY-2 now waits on other people, so `/factory` moves on.
 
 Then it **drives PAY-1** without stopping:
 
 1. **Scope:** no Complexity rule fires (it adds a field to an existing endpoint, with one outcome), so PAY-1 is Simple. Nobody is asked.
 2. **Impact Analysis:** reads `published/PAY.md`, the stand-in for the App's Confluence page, and the `pay-api` code. It writes `impact.md`, with citations such as `src/pay/payments.py:5`.
-3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, then the Design Artifacts:
+3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, with its **Boundaries** (Always / Never), then the Design Artifacts:
    - `design/api/pay-api/openapi.yaml`, the whole updated spec
    - a `design/sequence-*.mmd` diagram
    - `design/decisions.md`
 
-   Last comes `plan.json`, limited to `pay-api` paths.
+   Last comes `plan.json`, limited to `pay-api` paths, with the **Development Tasks** (`DT-1`, `DT-2`, …), each naming its files, action and the `AC-n` it serves. Try emptying `tasks` and running `factoryctl intent advance PAY-1 solution-proposed`: it's refused.
 4. **Technical Review:** a round is appended to `tech-review.md`. If it fails, the solution is revised and reviewed again, for up to 2 failed rounds.
 
 It stops with **PAY-1 waiting for you to approve the solution**, and PAY-2 waiting on the PO.
@@ -83,14 +83,14 @@ Then approve:
 > /factory PAY-1 approved
 ```
 
-PAY-1 is `solution-approved`, and `plan.json` is fingerprinted, so build can't widen it. `/factory` carries straight on.
+PAY-1 is `solution-approved`, and `plan.json` is fingerprinted, Development Tasks included, so build can't widen or re-plan it. `/factory` carries straight on.
 
 ## 4. Build
 
 What to expect:
 
-1. The Development Tasks are filled into `plan.json`, and `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
-2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3, and the updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
+1. Build implements the approved Development Tasks as written. `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
+2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3 and their matrix rows, and only its `status` changes in `plan.json`. The updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
 3. Code Review records Findings (`factoryctl finding list PAY-1`).
 4. `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`.
 5. The Review Pack, `review.md`, is written. `/factory` stops and asks you to share it with the PO, BA and QA. In the demo, you play all of them.

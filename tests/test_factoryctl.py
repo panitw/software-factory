@@ -174,7 +174,7 @@ class Workspace:
         path.write_text(text)
 
     def plan(self, iid: str = "PAY-1", paths: tuple[str, ...] = ("src/**", "tests/**"), **extra) -> None:
-        plan = {"repos": [{"name": "pay-api", "paths": list(paths)}], "tasks": [], **extra}
+        plan = {"repos": [{"name": "pay-api", "paths": list(paths)}], "tasks": [task(1)], **extra}
         self.write("plan.json", json.dumps(plan), iid)
 
     def review(self, result: str, iid: str = "PAY-1", ok: bool = True) -> dict:
@@ -712,10 +712,10 @@ class LifecycleTests(TempCase):
         w.write("design/api/pay-deploy/openapi.yaml", "openapi: 3.0.0\n")
         w.plan(dependency_changes=[{"repo": "pay-api", "file": "src/app.py", "reason": "x"}],
                read_overrides=[{"repo": "pay-deploy", "reason": "x", "approved_by_dev": True}],
-               tasks=[{"id": "DT-1", "title": "early"}])
+               tasks=[{"id": "DT-1", "title": "vague"}])
         error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
         for part in ("must be named openapi.yaml", "must include its api_spec", "design/api/pay-deploy/",
-                     "read_overrides names 'pay-deploy'", "not a dependency manifest", "'tasks' must be empty"):
+                     "read_overrides names 'pay-deploy'", "not a dependency manifest", "task DT-1 needs files"):
             self.assertIn(part, error)
         (w.trail() / "design/api/pay-api/spec.yaml").rename(w.trail() / "design/api/pay-api/openapi.yaml")
         (w.trail() / "design/api/pay-deploy/openapi.yaml").unlink()
@@ -749,7 +749,8 @@ class LifecycleTests(TempCase):
         w.write("plan.json", json.dumps({"repos": [{"name": "pay-deploy", "paths": ["k8s/**"]}]}))
         self.assertIn("read repo", w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"])
         w.write("plan.json", json.dumps({"repos": [{"name": "pay-deploy", "paths": ["k8s/**"]}],
-                                         "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]}))
+                                         "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}],
+                                         "tasks": [task(1, repos=("pay-deploy",))]}))
         w.run("intent", "advance", "PAY-1", "solution-proposed")
 
     def test_complexity_records_the_rule_that_fired(self):
@@ -919,6 +920,55 @@ class EdgeCaseMatrixTests(TempCase):
         w.run("intent", "advance", "PAY-1.2", "verified")
 
 
+def task(n: int = 1, serves: tuple[str, ...] = ("AC-1",), repos: tuple[str, ...] = ("pay-api",), **extra) -> dict:
+    return {"id": f"DT-{n}", "title": f"task {n}", "repos": list(repos), "files": ["src/app.py"],
+            "action": "add the retry", "rationale": "AC needs it", "serves": list(serves), "status": "todo", **extra}
+
+
+class DevelopmentTaskTests(TempCase):
+    def to_analysed(self) -> Workspace:
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        return w
+
+    def test_a_solution_needs_development_tasks(self):
+        w = self.to_analysed()
+        w.plan(tasks=[])
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("plan.json needs the Development Tasks", error)
+
+    def test_tasks_name_their_work_and_serve_every_criterion(self):
+        w = self.to_analysed()
+        w.write("intent.md", intent_md(acs=("AC-1", "AC-2")))
+        w.plan(tasks=[task(1, repos=("pay-deploy",)), task(1), task(2, serves=("AC-9",)),
+                      task(3, files=[], action=""), task(4, status="started"), {"id": "T4", "title": "x"}])
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        for part in ("task DT-1 names repos outside the plan: ['pay-deploy']", "duplicate task id DT-1",
+                     "task DT-2 serves AC-9, which is not an acceptance criterion", "task DT-3 needs files",
+                     "task DT-3 needs an action", "task DT-4 status 'started' must be todo or done",
+                     "task id 'T4' must be DT-<n>", "AC-2 is not served by any Development Task"):
+            self.assertIn(part, error)
+        w.plan(tasks=[task(1), task(2, serves=("AC-1", "AC-2"))])
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_approval_fixes_the_tasks_but_not_their_progress(self):
+        w = Workspace(self.tmp)
+        w.to_building(tasks=[task(1), task(2)])
+        w.change("src/app.py", "x = 2\n")
+        w.plan(tasks=[task(1, status="done"), task(2, status="done")])
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+        w2 = Workspace(self.tmp / "second")
+        w2.to_building(tasks=[task(1), task(2)])
+        w2.change("src/app.py", "x = 2\n")
+        w2.plan(tasks=[task(1, action="also rewrite the client"), task(2)])  # the AI re-plans after approval
+        result = w2.run("gate", "run", "PAY-1")
+        self.assertFalse(result["checks"]["scope"]["passed"])
+
+
 class GateTests(TempCase):
     def test_gate_passes_and_records(self):
         w = Workspace(self.tmp)
@@ -987,16 +1037,6 @@ class GateTests(TempCase):
         result = w.run("gate", "run", "PAY-1")
         self.assertFalse(result["checks"]["scope"]["passed"])
         self.assertIn("changed since the DEV approved", json.dumps(result["checks"]["scope"]))
-
-    def test_task_progress_does_not_break_the_fingerprint(self):
-        w = Workspace(self.tmp)
-        w.to_building()
-        w.change("src/app.py", "x = 2\n")
-        plan = json.loads((w.trail() / "plan.json").read_text())
-        plan["tasks"] = [{"id": "DT-1", "title": "retry", "repos": ["pay-api"], "status": "done"},
-                         {"id": "DT-2", "title": "tests", "repos": ["pay-api"], "status": "done"}]
-        (w.trail() / "plan.json").write_text(json.dumps(plan))
-        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
 
     def test_missing_command_fails_gate(self):
         w = Workspace(self.tmp, test_cmd=["definitely-not-a-command-xyz"])

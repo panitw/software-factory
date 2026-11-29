@@ -139,7 +139,7 @@ factoryctl status [ID]              # each Intent's state and what it waits on
 
 - **The Quality Gate is deterministic.** It runs each repo's tests and lint, as argv from `factory.toml` and never through a shell, plus checks on scope, secrets, dependencies and Blocking Findings. The AI never decides whether the gate passes.
 - **Gate Rules come from the organisation's Tech Gov KB.** A workspace can tighten them, never loosen them.
-- **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths or dependencies in `plan.json` fails the Quality Gate.
+- **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths, dependencies or Development Tasks in `plan.json` fails the Quality Gate.
 - **The DEV gives the Output Review Verdict** (accept or reject), after agreeing it with the PO, BA and QA outside the factory.
 - **Publish happens only after merge.** It writes the Delivery Record to Jira, and updates only the factory-owned sections of each App's Confluence page ([ADR-0003](docs/adr/0003-jira-and-confluence-are-the-record.md)).
 - **No credentials are stored.** Jira and Confluence are reached only through the agent's Atlassian MCP.

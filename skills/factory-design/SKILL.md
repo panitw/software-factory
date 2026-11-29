@@ -1,6 +1,6 @@
 ---
 name: factory-design
-description: Software Factory design stage (Impact Analysis, Technical Solution, Technical Review). For a Simple, verified Intent, reads the affected Apps' pages and code, writes the Technical Solution, Design Artifacts and plan.json against the Tech Gov KB, runs the AI Technical Review, and gets the DEV's approval. Use for an Intent that is verified and Simple, analysed, solution-proposed, or escalated from Technical Review. Normally started by /factory.
+description: Software Factory design stage (Impact Analysis, Technical Solution, Technical Review). For a Simple, verified Intent, reads the affected Apps' pages and code, writes the Technical Solution (with its Development Tasks and Boundaries), Design Artifacts and plan.json against the Tech Gov KB, runs the AI Technical Review, and gets the DEV's approval. Use for an Intent that is verified and Simple, analysed, solution-proposed, or escalated from Technical Review. Normally started by /factory.
 ---
 
 # factory-design
@@ -58,6 +58,7 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
    - Every `AC-n` has a row in the coverage table, saying how it's met and how it's tested.
    - Every Tech Gov rule that applies is named, with how the solution complies.
    - Choose the simplest design that meets the AC and fits the existing code.
+   - **Boundaries:** the Always and Never rules build must follow inside the planned paths, such as "Always reuse `RetryPolicy`" or "Never change the `/v1` response shape". Write only rules a reviewer can check in the diff. They come from the existing code, the Tech Gov KB and the Out of scope list. Build's implementer starts with no knowledge of this design, and the Boundaries are how it learns what it must not do.
 2. **Write the Design Artifacts** in `design/`:
    - **API spec** (only when an API changes, and the repo has an `api_spec`): the **whole** updated file at `design/api/<repo>/<file name of api_spec>`. Build copies it into the repo.
    - **Sequence diagrams:** `design/sequence-<name>.mmd`, in Mermaid, one per changed flow that involves two or more of your components, or an external system. A client calling a single endpoint that answers on its own isn't worth a diagram.
@@ -71,14 +72,27 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
      "repos": [{"name": "pay-api", "paths": ["src/pay/**", "tests/**", "api/openapi.yaml"]}],
      "dependency_changes": [],
      "read_overrides": [],
-     "tasks": []
+     "tasks": [
+       {"id": "DT-1", "title": "Add retry policy to payment client", "repos": ["pay-api"],
+        "files": ["src/pay/client.py", "tests/test_client.py"],
+        "action": "Wrap charge() in RetryPolicy(max_attempts=2); add the retry and no-retry tests",
+        "rationale": "AC-1 needs one retry on timeout; RetryPolicy is the App's existing mechanism",
+        "serves": ["AC-1"], "status": "todo"}
+     ]
    }
    ```
 
    - `repos`: only repos that change. `paths` are the narrowest globs that cover the change, its tests and the `api_spec` file. The Quality Gate fails any change outside them.
    - `dependency_changes`: `{"repo", "file", "reason"}` for each dependency manifest that must change, such as `requirements.txt` or `go.mod`. Avoid them when the Tech Gov KB says to.
    - `read_overrides`: a `read` repo may change only with `{"repo", "reason", "approved_by_dev": true}`. Before writing one, stop and ask the DEV: "`<repo>` is read-only for the factory. This needs `<change>` there because `<reason>`. Allow it?" Record their yes in `reason`.
-   - `tasks`: leave empty. Build fills it.
+   - `tasks`: the **Development Tasks**, which the DEV approves with the solution. They are ordered so each one builds on those above it. Each task is one reviewable commit, with the tests for the code it changes. Each one names:
+     - `repos` and `files`: what it changes
+     - `action`: what to do, specific enough that someone who hasn't read this design could do it
+     - `rationale`: why
+     - `serves`: the `AC-n` it implements
+     - `status`: `"todo"`
+
+     Together, the tasks serve every `AC-n`. Leave no TBDs. Mirror the tasks in the solution's Development Tasks table. The helper refuses `solution-proposed` without valid tasks, and after approval it fingerprints them (all except `status`). Build implements them as written.
 4. Run `factoryctl plan check <ID>` and fix what it names.
 5. Run `factoryctl intent advance <ID> solution-proposed`.
 
@@ -107,6 +121,8 @@ To ask the DEV, show:
 <ID> Technical Solution ready (Technical Review passed, round <n>)
   Approach: <one line>
   Repos and paths: <repo>: <globs> …
+  Development Tasks: <n>, DT-1 <title> … (in plan.json)
+  Boundaries: <the Always and Never lines>
   Dependencies / read-repo changes: <none, or each with its reason>
   Design Artifacts: <list>
 Read .software-factory/intents/<ID>/solution.md. Approve, or tell me what to change.
