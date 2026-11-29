@@ -196,7 +196,7 @@ def cmd_finding(a: argparse.Namespace) -> Any:
         state = t.escalate_group(a.group)
         return {"message": f"{a.id} → escalated ({state['escalation']['route']}, group {a.group})", **state}
     if a.action == "triage":
-        story = {"title": a.title, "app": a.app, "ac": a.ac}
+        story = {"title": a.title, "app": a.app, "ac": a.ac, "evidence": a.evidence}
         f = t.triage_finding(a.fid, a.verdict, a.route or "", a.group or "", a.note or "", story)
         routed = f" → {f['route']} (group {f['group']})" if f.get("route") else ""
         return {"message": f"{a.id} {f['id']} {f['verdict']}{routed}", **f}
@@ -353,6 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     ft.add_argument("--title", help="defer: the candidate Story's title")
     ft.add_argument("--app", help="defer: the App it belongs to")
     ft.add_argument("--ac", help="defer: a suggested acceptance criterion")
+    ft.add_argument("--evidence", help="defer: where the review found it, as <repo>/<path>:<line>")
     f.set_defaults(func=cmd_finding)
 
     v = sub.add_parser("verdict", help="the DEV's accept or reject at Output Review")

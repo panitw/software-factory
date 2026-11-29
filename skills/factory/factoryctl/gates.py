@@ -54,6 +54,9 @@ def create_branches(trail: Trail, accept_drift: bool = False, by: str = "ai", no
         raise FactoryError(f"{root_id}: only the DEV accepts drift: --accept-drift --by dev --note '<why it is fine>'")
     moved = drift(trail, {name: info["base_sha"] for name, info in prepared.items()})
     if moved and not accept_drift:
+        found = trail.load()
+        found["drift_found"] = {"files": moved, "at": now()}  # so status shows what the Intent waits on
+        trail.save(found)
         raise FactoryError(f"{root_id}: files the design cites changed on the Base Branch after design read them:\n  - "
                            + "\n  - ".join(drift_lines(moved)) + "\nNo branch was created. The DEV either continues "
                            "(branch create --accept-drift --by dev --note …) or has the design redone")
@@ -65,6 +68,7 @@ def create_branches(trail: Trail, accept_drift: bool = False, by: str = "ai", no
             gitutil.git(repo, "switch", "--quiet", "-c", info["branch"], info["base_sha"])
     state = trail.load()
     state["repos"] = prepared
+    state.pop("drift_found", None)
     if moved:
         state["drift_accepted"] = {"files": moved, "by": by, "note": note.strip(), "at": now()}
     trail.save(state)

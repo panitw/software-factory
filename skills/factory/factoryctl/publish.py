@@ -53,9 +53,9 @@ def plan(trail: Trail) -> dict[str, Any]:
     state = trail.load()
     if state["state"] not in ("merged", "published"):
         raise FactoryError(f"Publish happens after every PR has merged (state is '{state['state']}')")
-    if not trail.file("delivery.md").exists():
-        raise FactoryError("delivery.md (the Delivery Record) must be written before Publish")
     delivery = trail.file("delivery.md")
+    if not delivery.exists():
+        raise FactoryError("delivery.md (the Delivery Record) must be written before Publish")
     write_text(delivery, with_deferred_work(delivery.read_text(encoding="utf-8"), trail.findings()))
     record = read_json(trail.file("publish.json"), {"targets": {}})
     for target in targets(trail):
@@ -140,7 +140,6 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
 
 
 DEFERRED_BEGIN, DEFERRED_END = "<!-- factory:begin deferred-work -->", "<!-- factory:end deferred-work -->"
-LOCATION_RE = re.compile(r"[\w./-]+:\d+")
 
 
 def with_deferred_work(text: str, findings: list[dict[str, Any]]) -> str:
@@ -151,9 +150,8 @@ def with_deferred_work(text: str, findings: list[dict[str, Any]]) -> str:
              "creates no tickets, and a Story the PO creates enters the factory like any other.", ""]
     for f in deferred:
         story = f["story"]
-        where = LOCATION_RE.search(f["text"])
         lines += [f"### {story['title']}", "", f"- App: {story['app']}", f"- Why: {f['text']} ({f['id']})",
-                  f"- Evidence: {where.group(0) if where else 'see the Finding'}",
+                  f"- Evidence: {story['evidence']}",
                   f"- Suggested acceptance criterion: {story['ac']}", ""]
     if not deferred:
         lines += ["None.", ""]

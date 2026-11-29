@@ -1313,12 +1313,16 @@ class DriftTests(TempCase):
         git(other, "push", "--quiet", "origin", "main")
         error = w.run("branch", "create", "PAY-1", ok=False)["error"]
         self.assertIn("pay-api/src/app.py changed after design read it", error)
-        self.assertEqual(w.run("status", "PAY-1")["state"], "solution-approved")
+        status = w.run("status", "PAY-1")
+        self.assertEqual(status["state"], "solution-approved")
+        self.assertEqual(status["drift_found"]["files"], {"pay-api": ["src/app.py"]})
+        self.assertIn("DEV: continue past drift (branch create --accept-drift) or have the design redone", status["waiting_on"])
         self.assertEqual(git(w.ws / "pay-api", "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
         w.run("branch", "create", "PAY-1", "--accept-drift", "--note", "fine", ok=False)  # the DEV decides
         w.run("branch", "create", "PAY-1", "--accept-drift", "--by", "dev", ok=False)  # with a note
         state = w.run("branch", "create", "PAY-1", "--accept-drift", "--by", "dev", "--note", "only a comment changed")
         self.assertEqual(w.run("status", "PAY-1")["state"], "building")
+        self.assertNotIn("drift_found", w.run("status", "PAY-1"))
         self.assertEqual(state["drift_accepted"]["files"], {"pay-api": ["src/app.py"]})
         result = w.run("drift", "PAY-1", ok=False)  # still reported, for the record
         self.assertEqual((result["exit"], result["drift"]), (1, {"pay-api": ["src/app.py"]}))
@@ -1356,6 +1360,12 @@ class DriftTests(TempCase):
         w.review("pass")
         w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
         w.run("branch", "create", "PAY-1")
+        self.assertIn("not an allowed transition", w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev",
+                                                         "--note", "again", ok=False)["error"])  # only from solution-approved
+        other = Workspace(self.tmp / "other")
+        other.to_verified()
+        self.assertIn("not an allowed transition", other.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev",
+                                                             "--note", "x", ok=False)["error"])
 
     def test_no_drift_when_the_base_has_not_moved(self):
         w = Workspace(self.tmp)
@@ -1624,8 +1634,10 @@ class TriageTests(TempCase):
         self.assertEqual((f["verdict"], f["route"], f["group"], f["severity"]), ("real", "patch", "retry", "blocking"))
         other = self.finding(w, "src/app.py:9 logs the card number")
         f = w.run("finding", "triage", "PAY-1", other, "--verdict", "real", "--route", "defer", "--group", "logging",
-                  "--title", "Mask card numbers in logs", "--app", "PAY", "--ac", "No log line holds a full card number")
-        self.assertEqual((f["severity"], f["story"]["title"], f["story"]["app"]), ("advisory", "Mask card numbers in logs", "PAY"))
+                  "--title", "Mask card numbers in logs", "--app", "PAY", "--ac", "No log line holds a full card number",
+                  "--evidence", "pay-api/src/app.py:9")
+        self.assertEqual((f["severity"], f["story"]["title"], f["story"]["evidence"]),
+                         ("advisory", "Mask card numbers in logs", "pay-api/src/app.py:9"))
         dismissed = self.finding(w, "src/app.py:1 unused import")
         f = w.run("finding", "triage", "PAY-1", dismissed, "--verdict", "false", "--note", "the import is used on line 4")
         self.assertEqual((f["verdict"], f.get("route")), ("false", None))
@@ -1636,8 +1648,11 @@ class TriageTests(TempCase):
         fid = self.finding(w)
         for args, part in (
             ((), "a real Finding needs --route (patch, defer, intent-gap, bad-plan) and --group"),
-            (("--route", "defer", "--group", "g"), "a deferred Finding needs --title, --app and --ac"),
-            (("--route", "defer", "--group", "g", "--title", "t", "--app", "NOPE", "--ac", "a"), "'NOPE' is not an App"),
+            (("--route", "defer", "--group", "g"), "a deferred Finding needs --title, --app, --ac and --evidence"),
+            (("--route", "defer", "--group", "g", "--title", "t", "--app", "NOPE", "--ac", "a", "--evidence", "pay-api/x.py:1"),
+             "'NOPE' is not an App"),
+            (("--route", "defer", "--group", "g", "--title", "t", "--app", "PAY", "--ac", "a", "--evidence", "at 10:30"),
+             "--evidence must be <repo>/<path>:<line> in a configured repo"),
         ):
             error = w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", *args, ok=False)["error"]
             self.assertIn(part, error)
@@ -1648,13 +1663,27 @@ class TriageTests(TempCase):
         self.assertIn("group 'retry' is routed bad-plan", error)
         self.assertIn("false Finding needs --note", w.run("finding", "triage", "PAY-1", second, "--verdict", "false",
                                                            ok=False)["error"])
+        self.assertIn("a false Finding has no route", w.run("finding", "triage", "PAY-1", second, "--verdict", "false",
+                                                             "--note", "n", "--route", "patch", ok=False)["error"])
+        third = self.finding(w, "src/app.py:4 also the retry")
+        w.run("finding", "triage", "PAY-1", third, "--verdict", "real", "--route", "patch", "--group", " retry ", ok=False)  # trimmed: still bad-plan
+
+    def test_re_triage_drops_what_no_longer_applies(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        fid = self.finding(w)
+        w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "defer", "--group", "later",
+              "--title", "t", "--app", "PAY", "--ac", "a", "--evidence", "pay-api/src/app.py:2", "--note", "out of scope")
+        f = w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "patch", "--group", "now")
+        self.assertEqual((f["severity"], f.get("story"), f.get("triage_note")), ("blocking", None, None))
 
     def test_deferred_work_reaches_the_delivery_record(self):
         w = Workspace(self.tmp)
         w.to_building()
         fid = self.finding(w, "pay-api/src/app.py:9 logs the card number")
         w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "defer", "--group", "logging",
-              "--title", "Mask card numbers in logs", "--app", "PAY", "--ac", "No log line holds a full card number")
+              "--title", "Mask card numbers in logs", "--app", "PAY", "--ac", "No log line holds a full card number",
+              "--evidence", "pay-api/src/app.py:9")
         state_file = w.trail() / "state.json"
         state = json.loads(state_file.read_text())
         state["state"] = "merged"  # as if accepted and merged
@@ -1688,7 +1717,26 @@ class TriageTests(TempCase):
         self.assertEqual(state["state"], "escalated")
         self.assertEqual((state["repair_rounds"], state["escalation"]["route"]), (0, "intent-gap"))
         self.assertIn(gap, state["history"][-1]["note"])
-        w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "PO: 409")  # an answered intent gap
+        w.run("intent", "advance", "PAY-1", "building", "--by", "dev", ok=False)  # the answer is the note
+        state = w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "PO: 409")  # an answered intent gap
+        self.assertNotIn("escalation", state)
+        self.assertEqual(state["escalations"][-1]["resolution"], "PO: 409")
+        f = next(f for f in w.run("finding", "list", "PAY-1")["findings"] if f["id"] == gap)
+        self.assertEqual((f["status"], f["resolution"]), ("resolved", "DEV: PO: 409"))
+        w.change("src/app.py", "def run():\n    return 409\n")
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])  # the answered gap no longer blocks
+
+    def test_a_bad_plan_goes_back_to_design(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        fid = self.finding(w, "solution.md: DT-1 retries in the wrong layer")
+        w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "bad-plan", "--group", " design ")
+        self.assertEqual(w.run("finding", "escalate", "PAY-1", "--group", "design")["escalation"]["route"], "bad-plan")
+        state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "retry in the client")
+        self.assertNotIn("escalation", state)
+        self.assertEqual(w.run("finding", "list", "PAY-1")["findings"][0]["status"], "resolved")
+        self.assertIn("not in 'building'", w.run("finding", "escalate", "PAY-1", "--group", "design", ok=False)["error"])
+        self.assertNotIn("escalation", w.run("status", "PAY-1"))  # a refused escalation leaves nothing behind
 
     def test_escalation_is_refused_for_groups_that_are_not_for_the_dev(self):
         w = Workspace(self.tmp)

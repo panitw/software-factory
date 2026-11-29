@@ -102,7 +102,7 @@ Lenses over-report by design. Triage decides what each Finding is, and the helpe
    | Route | When | What happens |
    |---|---|---|
    | `patch` | the fix is plain, and stays inside the approved plan and content | Blocking; fixed in a Repair Round (step 5) |
-   | `defer` | worth doing, but outside this Intent | Advisory; offered to the PO as Deferred Work. Add `--title "<candidate Story>" --app <APP> --ac "<a suggested acceptance criterion>"` |
+   | `defer` | worth doing, but outside this Intent | Advisory; offered to the PO as Deferred Work. Add `--title "<candidate Story>" --app <APP> --ac "<a suggested acceptance criterion>" --evidence <repo>/<path>:<line>` |
    | `intent-gap` | the Intent is ambiguous or silent on it: two defensible readings, or an edge case with no Edge-Case Matrix row | escalated to the DEV with a question with options |
    | `bad-plan` | the Technical Solution is wrong: a Development Task, a Boundary or a diagram doesn't work for the code | escalated to the DEV, proposing the design be redone |
 
@@ -147,7 +147,7 @@ Re-check Findings from a reject Verdict (`output-review`) and from the gate the 
   - **From Triage** (`escalation` in `state.json`): an `intent-gap` comes with its question and options; a `bad-plan` with what in the solution doesn't work and why. List the group's Findings.
   - **From the repair cap:** the open Findings and what was tried.
 
-  The DEV either answers or fixes it without changing approved content and runs `factoryctl intent advance <ID> building --by dev --note "<answer>"`, or has the design redone (`… solution-proposed --by dev --note "<why>"`). Record an answer to an intent gap in `## Answers` of `intent.md`.
+  The DEV either answers or fixes it without changing approved content and runs `factoryctl intent advance <ID> building --by dev --note "<answer>"`, or has the design redone (`… solution-proposed --by dev --note "<why>"`). After a Triage escalation the note is required: the helper resolves the group's Findings with it, so they no longer block the gate. Record an answer to an intent gap in `## Answers` of `intent.md` too, and build the answer as a `patch` if code has to change.
 
 ## Resuming
 
