@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import commits, frontmatter
+from . import commits, frontmatter, gitutil
 from .config import Config
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, write_json
 
@@ -408,6 +408,37 @@ def diagram_problems(t: Trail) -> list[str]:
         elif not Path(name).name.startswith(prefix):
             problems.append(f"{name} is a {kind} diagram, so its file name starts with '{prefix}'")
     problems += [f"{name} is not listed under '## Diagrams' in solution.md" for name in sorted(files - set(listed))]
+    return problems
+
+
+def coverage_problems(t: Trail, changes: dict[str, list[str]]) -> list[str]:
+    """coverage.json maps every EC-n to at least one test: in a plan repo, in a file the repo tracks or the
+    Intent adds, whose text contains the test's name. `changes` are the changed files per plan repo."""
+    rows, problems = _parse_matrix(t)
+    if problems:
+        return problems
+    cover = read_json(t.file("coverage.json"))
+    if cover is None:
+        return ["coverage.json is missing: build maps each Edge-Case Matrix row to the test that covers it"]
+    if not isinstance(cover, dict):
+        return ["coverage.json must map each EC-n to a list of {repo, file, test}"]
+    plan_repos = {r["name"] for r in t.plan()["repos"]}
+    for ec in [r["ec"] for r in rows]:
+        entries = cover.get(ec)
+        if not entries:
+            problems.append(f"{ec} has no test in coverage.json")
+            continue
+        for e in entries if isinstance(entries, list) else [entries]:
+            repo, rel, test = (e.get(k, "") for k in ("repo", "file", "test")) if isinstance(e, dict) else ("", "", "")
+            if not (repo and rel and test):
+                problems.append(f"{ec}: each entry needs repo, file and test: {e!r}")
+            elif repo not in plan_repos:
+                problems.append(f"{ec}: {repo} is not a plan repo")
+            elif not safe_relative(rel) or not (rel in changes.get(repo, []) or gitutil.ok(
+                    t.cfg.repo_path(repo), "ls-files", "--error-unmatch", "--", rel)) or not (t.cfg.repo_path(repo) / rel).is_file():
+                problems.append(f"{ec}: {repo}/{rel} is not in the repo")
+            elif test not in (t.cfg.repo_path(repo) / rel).read_text(encoding="utf-8", errors="replace"):
+                problems.append(f"{ec}: {test!r} is not in {repo}/{rel}")
     return problems
 
 

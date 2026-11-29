@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import gitutil
-from .trail import Trail, cites, read_at, unmet_dependencies
+from .trail import Trail, cites, coverage_problems, read_at, unmet_dependencies
 from .util import FactoryError, now, path_matches, write_json
 from .workspace import manifest_branch
 
@@ -162,6 +162,11 @@ def run_gate(trail: Trail) -> dict[str, Any]:
             gate_runs.append(result)
             if not result["passed"]:
                 fail("repo-gates", f"{name} {gate['kind']} gate failed ({result['reason']})")
+
+    # coverage: every Edge-Case Matrix row names a test that exists (whether it ran is for the Verification Gap lens)
+    if "coverage" in checks:
+        for problem in coverage_problems(trail, changes):
+            fail("coverage", problem)
 
     # findings
     for finding in trail.open_blocking():

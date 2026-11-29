@@ -92,7 +92,7 @@ What to expect:
 1. Build dispatches one implementer that starts with no prior context: it gets only the trail path and the files to read, and implements the approved Development Tasks as written. `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
 2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3 and their matrix rows, and only its `status` changes in `plan.json`. The updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
 3. Build runs `factoryctl review depth PAY-1`, which writes `review/diff-pay-api.patch` and picks the depth. PAY-1 is small, so it's `quick`: one lens reviews the patch file, not the implementer's report. The lenses' Findings are recorded (`factoryctl finding list PAY-1`). To see the thorough depth, set `code_review = "thorough"` under `[loop]` in `factory.toml` before build: four lenses run (Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignment), and a Repair-Round fix is re-reviewed by the quick lens on the fix diff only.
-4. `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`.
+4. Build writes `coverage.json`, mapping each Edge-Case Matrix row to its test, then `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`. Try deleting the entry for one row from `coverage.json` and running the gate: the `coverage` check fails and names that `EC-n`.
 5. The Review Pack, `review.md`, is written. `/factory` stops and asks you to share it with the PO, BA and QA. In the demo, you play all of them.
 
 Things to check:

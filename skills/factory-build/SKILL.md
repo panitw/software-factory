@@ -102,7 +102,14 @@ Record every finding a lens reports, as reported: `factoryctl finding add <ID> -
    - If the Finding changes what an acceptance criterion or an Assumption says, update `intent.md` to match. Add a row to `## Answers` quoting the Finding, with role DEV, the Finding id and the date. The Review Pack reads `intent.md`, so it must match the code.
    - If a fix needs repos, paths or dependencies outside the approved plan, do not edit the plan. Stop and tell the DEV, who has to re-approve it. Commit with `<ID>: fix <F-id> <summary>`, then `factoryctl finding resolve <ID> <F-id> --note "<what changed>"`.
 2. Re-review the fixes with the quick lens on the fix diff only (step 4, Repair Rounds), and record any new Finding.
-3. Run `factoryctl gate run <ID>`.
+3. **Write `coverage.json`** in the trail, mapping every Edge-Case Matrix row to the test that covers it, read from the test code (never from memory or the implementer's report):
+
+   ```json
+   {"EC-1": [{"repo": "pay-api", "file": "tests/test_retry.py", "test": "test_retry_once"}]}
+   ```
+
+   Never change a row's expected outcome to make a test pass: fix the code, or stop and tell the DEV. The Quality Gate's `coverage` check fails a row with no entry, an entry outside the plan repos, a file the repo doesn't have, or a test name that isn't in its file. Whether the test really exercises the row is what the Verification Gap lens checks.
+4. Run `factoryctl gate run <ID>`.
    - **Passed:** the Intent is now `gate-passed`. Go to step 6.
    - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. The helper counts Repair Rounds.
    - **State became `escalated`:** stop and go to step 6.

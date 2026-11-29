@@ -112,7 +112,8 @@ class Workspace:
         self.tmp = tmp
         self.ws = tmp / "pay-workspace"
         self.remotes = {
-            "pay-api": make_remote(tmp, "pay-api", {"src/app.py": "def run():\n    return 1\n", "go.mod": "module pay\n"}),
+            "pay-api": make_remote(tmp, "pay-api", {"src/app.py": "def run():\n    return 1\n", "go.mod": "module pay\n",
+                                                    "tests/test_app.py": "def test_run():\n    assert True\n"}),
             "pay-deploy": make_remote(tmp, "pay-deploy", {"k8s/app.yaml": "replicas: 1\n"}),
         }
         make_repo(self.ws, {"README.md": "workspace\n"})
@@ -222,6 +223,7 @@ class Workspace:
         self.to_verified(iid)
         self.to_approved(iid, **plan_extra)
         self.run("branch", "create", iid)
+        self.write("coverage.json", json.dumps({"EC-1": [{"repo": "pay-api", "file": "tests/test_app.py", "test": "test_run"}]}), iid)
 
     def change(self, rel: str, text: str, repo: str = "pay-api", commit: bool = True) -> None:
         path = self.ws / repo / rel
@@ -1429,6 +1431,41 @@ class ReviewDepthTests(TempCase):
         w.change("src/big.py", "x = 1\n" * 1000)
         result = w.run("review", "depth", "PAY-1")
         self.assertEqual((result["depth"], result["setting"]), ("quick", "quick"))
+
+
+class CoverageTests(TempCase):
+    def test_every_matrix_row_maps_to_a_test_that_exists(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.write("intent.md", intent_md(acs=("AC-1", "AC-2")))
+        w.to_approved(tasks=[task(1, serves=("AC-1", "AC-2"))])
+        w.run("branch", "create", "PAY-1")
+        w.change("src/app.py", "def run():\n    return 2\n")
+        w.change("tests/test_new.py", "def test_two():\n    assert True\n", commit=False)  # untracked, in the diff
+        w.write("coverage.json", json.dumps({
+            "EC-1": [{"repo": "pay-deploy", "file": "k8s/app.yaml", "test": "replicas"},
+                     {"repo": "pay-api", "file": "tests/test_gone.py", "test": "test_x"},
+                     {"repo": "pay-api", "file": "tests/test_app.py", "test": "test_never_written"}]}))
+        result = w.run("gate", "run", "PAY-1")
+        problems = " ".join(result["checks"]["coverage"]["problems"])
+        for part in ("EC-2 has no test in coverage.json", "EC-1: pay-deploy is not a plan repo",
+                     "EC-1: pay-api/tests/test_gone.py is not in the repo", "EC-1: 'test_never_written' is not in pay-api/tests/test_app.py"):
+            self.assertIn(part, problems)
+        self.assertTrue(any("[coverage]" in f["text"] for f in w.run("finding", "list", "PAY-1")["findings"]))
+        w.write("coverage.json", json.dumps({"EC-1": [{"repo": "pay-api", "file": "tests/test_app.py", "test": "test_run"}],
+                                             "EC-2": [{"repo": "pay-api", "file": "tests/test_new.py", "test": "test_two"}]}))
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+
+    def test_a_missing_map_fails_and_the_check_cannot_be_removed(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        (w.trail() / "coverage.json").unlink()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        result = w.run("gate", "run", "PAY-1")
+        self.assertIn("coverage.json is missing", " ".join(result["checks"]["coverage"]["problems"]))
+        base = cfgmod.load_rules(cfgmod.BUNDLED_GATE_RULES)
+        eff = cfgmod.merge_rules(base, {"required_checks": ["repo-gates", "scope"]}, {})  # a shorter list adds nothing
+        self.assertIn("coverage", eff["required_checks"])
 
 
 class DemoTests(TempCase):
