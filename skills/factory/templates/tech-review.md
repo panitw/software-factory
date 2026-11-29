@@ -15,6 +15,10 @@ Reviewed: `solution.md`, `plan.json`, `design/` as of this round.
 | 5 | Dependencies and read-repo changes justified | | |
 | 6 | API contract, data and errors consistent with the Design Artifacts | | |
 | 7 | Security, PII and permissions | | |
+| 8 | Ready for Development: every task in `plan.json` names its files and an action, the tasks are ordered by dependency, every AC-n is served by a task, and nothing is left as TBD | | |
+| 9 | Boundaries are specific enough to check in Code Review, and don't contradict the Tech Gov KB | | |
+| 10 | Every diagram trigger that fires has its diagram (sequence, state, activity, component, data model), and each diagram's `%% covers:` line names rows that exist | | |
+| 11 | Every Edge-Case Matrix row with Origin `design` cites its evidence (`repo/path:line`), and changes no outcome the Source Issue or an answer settled | | |
 
 **Must change before it can pass:** {{numbered list, or "nothing"}}
 

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, its Intent Trail part superseded by ADR-0006
 ---
 
 # Jira and Confluence are the permanent record; the repo holds only code and Design Artifacts

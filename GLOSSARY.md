@@ -66,14 +66,26 @@ _Avoid_: DoR checklist, readiness criteria
 **Assumption**:
 A **Definition of Ready** gap the AI filled with a stated guess instead of a question; it lets Verification pass but must be confirmed by the reviewers in **Output Review**. Never allowed for acceptance criteria or business rules.
 
+**Edge-Case Matrix**:
+The table of concrete inputs and states for an **Intent**, each with its expected outcome and the acceptance criterion it refines. QA reviews the matrix, while the PO reviews the acceptance criteria.
+_Avoid_: Test matrix, I/O matrix, test cases
+
 ## Decisions in the loop
 
 **Complexity**:
 The classification of a verified **Intent** as **Simple** (proceeds straight to impact analysis) or **Complicated** (must be broken down into **Child Intents** first).
 
 **Technical Solution**:
-How an **Intent** will be implemented: what changes in which repos, with its **Design Artifacts**, written against the **Tech Gov KB** and approved by the DEV before any code is written.
+How an **Intent** will be implemented: what changes in which repos, its **Development Tasks**, **Boundaries** and **Design Artifacts**, written against the **Tech Gov KB** and approved by the DEV before any code is written.
 _Avoid_: Design (alone), plan
+
+**Boundaries**:
+The Always and Never rules of a **Technical Solution** that the implementation must follow inside the repos and paths it may change.
+_Avoid_: Constraints, guardrails
+
+**Drift**:
+A change on a **Base Branch**, made after Impact Analysis read the code, to a file the **Technical Solution** relies on; build doesn't start on drift unless the DEV accepts it.
+_Avoid_: Staleness, conflict
 
 **Technical Review**:
 The AI's review of a **Technical Solution** against the **Intent**, the code and the **Tech Gov KB**, in a limited number of rounds before the DEV is pulled in. It is separate from the Code Review of the written code.
@@ -81,9 +93,21 @@ The AI's review of a **Technical Solution** against the **Intent**, the code and
 **Quality Gate**:
 The deterministic pass/fail check of an **Intent**'s code against its **Gate Rules**; no AI judgement decides it.
 
+**Review Lens**:
+One independent reviewer of an **Intent**'s code that looks from a single angle, such as the bare diff, edge cases, gaps in the tests or fit with the **Intent**, without knowing how the code was written.
+_Avoid_: Reviewer persona, agent
+
 **Finding**:
-An issue raised by code review, either **Blocking** (starts a **Repair Round**) or **Advisory** (carried into the **Output Review** pack).
+An issue raised by a **Review Lens**, the **Quality Gate** or a rejecting **Verdict**, either **Blocking** (starts a **Repair Round**) or **Advisory** (carried into the **Review Pack**).
 _Avoid_: Comment, defect
+
+**Triage**:
+The confirming, grouping and routing of the **Findings** raised by the **Review Lenses**: each confirmed group is fixed in a **Repair Round**, becomes **Deferred Work**, or goes to the DEV as a gap in the **Intent** or a flaw in the **Technical Solution**.
+_Avoid_: Classification, filtering
+
+**Deferred Work**:
+An **Advisory Finding** worth doing but outside its **Intent**, offered to the PO as a candidate **Story**; it enters the factory only if the PO creates and prioritises that **Story**.
+_Avoid_: Tech debt, backlog item, follow-up
 
 **Repair Round**:
 One pass of code review, issue fixing and **Quality Gate** without a human; after a configured number of failed rounds the **Intent** is handed to a developer.
@@ -101,10 +125,10 @@ _Avoid_: Sign-off, approval (per role)
 ## Records
 
 **Intent Trail**:
-The working record of one **Intent**'s journey through the **Development Loop**: its analysis, solution, **Development Tasks**, **Findings** and **Verdicts**. It is temporary until **Publish**.
+The working and audit record of one **Intent**'s journey through the **Development Loop**: its analysis, solution, **Development Tasks**, **Findings** and **Verdicts**. It is kept in the **Factory Workspace** after **Publish**.
 
 **Design Artifact**:
-A lasting design output of an **Intent**, such as an API spec, a sequence diagram or an architecture decision; its permanent home is the affected **App**'s page.
+A lasting design output of an **Intent**, such as an API spec, a diagram or an architecture decision; its permanent home is the affected **App**'s page.
 _Avoid_: Design doc
 
 **Delivery Record**:

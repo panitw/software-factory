@@ -1,4 +1,4 @@
-# Software Factory v0.3: the Development Loop as agent skills
+# Software Factory v0.4: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v0.3-development-loop.md](docs/spec/v0.3-development-loop.md).
+- **Design:** [docs/spec/v0.4-development-loop.md](docs/spec/v0.4-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **v0.3 replaces the v0.2 engine** (Codex in Docker) entirely ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -117,7 +117,7 @@ pay-workspace/
   pay-api/  pay-config/           App repos, as submodules
   .software-factory/
     factory.toml                  committed configuration: Apps, repos and write mode, gate commands, KBs, publish
-    intents/<ID>/                 Intent Trails: the factory's working state (gitignored)
+    intents/<ID>/                 Intent Trails: working and audit record, committed by the helper (ADR-0006)
     cache/                        KB clones (gitignored)
   .agents/skills/  .claude/skills/  skills-lock.json    the committed skill install
 ```
@@ -139,11 +139,31 @@ factoryctl status [ID]              # each Intent's state and what it waits on
 
 - **The Quality Gate is deterministic.** It runs each repo's tests and lint, as argv from `factory.toml` and never through a shell, plus checks on scope, secrets, dependencies and Blocking Findings. The AI never decides whether the gate passes.
 - **Gate Rules come from the organisation's Tech Gov KB.** A workspace can tighten them, never loosen them.
-- **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths or dependencies in `plan.json` fails the Quality Gate.
+- **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths, dependencies or Development Tasks in `plan.json` fails the Quality Gate.
 - **The DEV gives the Output Review Verdict** (accept or reject), after agreeing it with the PO, BA and QA outside the factory.
 - **Publish happens only after merge.** It writes the Delivery Record to Jira, and updates only the factory-owned sections of each App's Confluence page ([ADR-0003](docs/adr/0003-jira-and-confluence-are-the-record.md)).
 - **No credentials are stored.** Jira and Confluence are reached only through the agent's Atlassian MCP.
 - **Code runs on the developer's machine.** There's no Docker sandbox, so turning on your agent's own sandbox is recommended.
+
+## Coming from BMAD
+
+v0.4 adopts several concepts from BMAD-Method's build skill. They are re-expressed in the factory's own vocabulary ([GLOSSARY.md](GLOSSARY.md)), and nothing from BMAD is bundled or required. The table shows how names map; it is not a compatibility claim.
+
+| BMAD | Software Factory |
+|---|---|
+| story / ticket | Source Issue, carried as an Intent |
+| plan | Technical Solution (`solution.md`), plus `plan.json` with its Development Tasks |
+| frozen intent block | content locked when the DEV approves the Technical Solution |
+| I/O & Edge-Case Matrix | Edge-Case Matrix (`EC-n` rows in `intent.md`, for QA) |
+| Boundaries (Always / Never) | Boundaries, in `solution.md` |
+| Checkpoint 1 | solution approval |
+| Open Questions | Definition of Ready gaps, sent as questions to the role that owns them |
+| review lenses | Review Lenses |
+| triage and its routes | Triage |
+| `deferred-work.md` | Deferred Work, offered to the PO as candidate Stories |
+| Matrix Test Audit | the `coverage` check of the Quality Gate |
+
+The Review Lenses, Triage, Deferred Work and the `coverage` check arrive in v0.5 and v1.0 (GitHub #21).
 
 ## Repository layout
 

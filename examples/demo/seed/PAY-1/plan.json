@@ -4,5 +4,16 @@
   ],
   "dependency_changes": [],
   "read_overrides": [],
-  "tasks": []
+  "tasks": [
+    {"id": "DT-1", "title": "Build the payment reference", "repos": ["pay-api"],
+     "files": ["src/pay/payments.py", "tests/test_payments.py"],
+     "action": "Add payment_reference(order_number, paid_on) with the range check, and its unit tests",
+     "rationale": "The reference format and the order-number range are the core of AC-1 and AC-2",
+     "serves": ["AC-1", "AC-2"], "status": "todo"},
+    {"id": "DT-2", "title": "Return the reference from GET /payments/{id}", "repos": ["pay-api"],
+     "files": ["src/pay/payments.py", "tests/test_payments.py", "api/openapi.yaml"],
+     "action": "Add reference to get_payment's response and to the OpenAPI response schema, with a test",
+     "rationale": "AC-3 exposes the reference to callers; the spec is the repo-bound Design Artifact",
+     "serves": ["AC-3"], "status": "todo"}
+  ]
 }

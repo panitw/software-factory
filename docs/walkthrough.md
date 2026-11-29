@@ -36,7 +36,7 @@ The demo workspace is already configured. Check it with:
 
 In a real team repo the first `/factory init` also asks for the settings and adds the Apps as submodules. After that, everyone clones the workspace and runs `/factory init`.
 
-Each Intent's trail is in `.software-factory/intents/<ID>/`. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
+Each Intent's trail is in `.software-factory/intents/<ID>/`, and the helper commits it to the workspace repo on every transition: `git log --oneline -- .software-factory/intents/PAY-1` shows one commit per step (`PAY-1: verified → analysed`, …). Nothing is pushed. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
 
 **Shortcut to build:** `examples/demo/setup.sh --seed-solution /tmp/factory-build` creates PAY-1 already at `solution-approved`, as if sections 2 and 3 had run. Start at section 4 with `/factory PAY-1`.
 
@@ -48,24 +48,24 @@ Each Intent's trail is in `.software-factory/intents/<ID>/`. You can check the h
 
 `/factory` runs **intake for both Stories first**, so each role gets one combined set of questions:
 
-- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. At most it will have an Assumption, such as what "payment date" means, which then appears in `intent.md` for confirmation at Output Review.
+- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. Its `intent.md` has plain `AC-n` for the PO and an **Edge-Case Matrix** for QA: rows such as order 0, order 1000000 and the largest allowed order, each naming the `AC-n` it refines. At least one row is likely `assumed` (for example the six-digit padding of order 999999), and it appears under Assumptions for QA to confirm at Output Review. Try deleting every row that refines AC-3 and running `factoryctl intent advance PAY-1 verified`: the helper refuses, naming AC-3.
 - **PAY-2** ("Refund a payment") is written to fail:
   - its acceptance criteria aren't testable ("should work properly")
   - "large refunds need approval" has no threshold
   - a comment from the Finance lead (partial refunds) contradicts one from the PO (full refunds only)
 
-  It goes to `needs-enrichment`, and `questions.md` groups the questions by role, mostly for the PO, each with options. PAY-2 now waits on other people, so `/factory` moves on.
+  It goes to `needs-enrichment`, and `questions.md` groups the questions by role, mostly for the PO, each with options. If QA has questions, its section also carries the draft Edge-Case Matrix. PAY-2 now waits on other people, so `/factory` moves on.
 
 Then it **drives PAY-1** without stopping:
 
 1. **Scope:** no Complexity rule fires (it adds a field to an existing endpoint, with one outcome), so PAY-1 is Simple. Nobody is asked.
 2. **Impact Analysis:** reads `published/PAY.md`, the stand-in for the App's Confluence page, and the `pay-api` code. It writes `impact.md`, with citations such as `src/pay/payments.py:5`.
-3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, then the Design Artifacts:
+3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, with its **Boundaries** (Always / Never), then the Design Artifacts:
    - `design/api/pay-api/openapi.yaml`, the whole updated spec
-   - a `design/sequence-*.mmd` diagram
+   - a `design/sequence-*.mmd` diagram, listed under `## Diagrams` in `solution.md` with the rows it covers. Try adding an unlisted `design/state-payment.mmd` and running `factoryctl plan check PAY-1`: it's refused
    - `design/decisions.md`
 
-   Last comes `plan.json`, limited to `pay-api` paths.
+   Last comes `plan.json`, limited to `pay-api` paths, with the **Development Tasks** (`DT-1`, `DT-2`, …), each naming its files, action and the `AC-n` it serves. Try emptying `tasks` and running `factoryctl intent advance PAY-1 solution-proposed`: it's refused.
 4. **Technical Review:** a round is appended to `tech-review.md`. If it fails, the solution is revised and reviewed again, for up to 2 failed rounds.
 
 It stops with **PAY-1 waiting for you to approve the solution**, and PAY-2 waiting on the PO.
@@ -83,20 +83,21 @@ Then approve:
 > /factory PAY-1 approved
 ```
 
-PAY-1 is `solution-approved`, and `plan.json` is fingerprinted, so build can't widen it. `/factory` carries straight on.
+PAY-1 is `solution-approved`, and `plan.json` is fingerprinted, Development Tasks included, so build can't widen or re-plan it. `/factory` carries straight on.
 
 ## 4. Build
 
 What to expect:
 
-1. The Development Tasks are filled into `plan.json`, and `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
-2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3, and the updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
+1. Build implements the approved Development Tasks as written. `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
+2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3 and their matrix rows, and only its `status` changes in `plan.json`. The updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
 3. Code Review records Findings (`factoryctl finding list PAY-1`).
 4. `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`.
 5. The Review Pack, `review.md`, is written. `/factory` stops and asks you to share it with the PO, BA and QA. In the demo, you play all of them.
 
 Things to check:
 - `git -C pay-api log --oneline main..` shows one commit per Development Task.
+- **Drift:** before build starts (with the `--seed-solution` shortcut, before `/factory PAY-1`), push a change to `src/pay/payments.py` from another clone of `remotes/pay-api.git`. `factoryctl branch create PAY-1` refuses and names that file, because `impact.md` cites it, and build stops for you. Continue with `factoryctl branch create PAY-1 --accept-drift --by dev --note "<why it's fine>"`. Re-opening the design from `solution-approved` arrives in v1.0.
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
 
@@ -136,7 +137,7 @@ Now run any `/factory` command, for example:
 Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged, so `/factory` offers to publish it. Say `yes`. Publish then:
 - writes `delivery.md`
 - writes `stories/PAY-1.delivery.md` beside the Source Issue
-- updates `published/PAY.md`, the stand-in for the App's Confluence page. The factory-owned sections (API spec, Sequence diagrams, Architecture decisions, Change log) are added below the human-written text, which stays unchanged.
+- updates `published/PAY.md`, the stand-in for the App's Confluence page. The factory-owned sections (API spec, Sequence diagrams, Architecture decisions, Change log, and State diagrams, Activity diagrams, Component diagrams or Data model when the Intent has one) are added below the human-written text, which stays unchanged.
 
 `/factory status` now shows PAY-1 as `published`. **That is the full loop, from a markdown Story to a published record.**
 
@@ -152,6 +153,10 @@ Answer as the DEV, quoting the PO:
 The answers are recorded verbatim in `intent.md` (`## Answers`, with who and when). `readiness.md` is re-checked, with the previous version kept as `readiness.prev.md`. PAY-2 then either reaches `verified` and carries on to design, or gets a shorter list of questions. Expect DEV-owned questions too, such as the endpoint contract or where the refund status is stored. You're the DEV, so answer those the same way.
 
 Try `factoryctl intent advance PAY-2 verified` while a gap is still open: the helper refuses.
+
+**Diagrams for a status change.** Once PAY-2 is verified and designed, a payment gains the status `REFUNDED`. That fires the state-diagram trigger, so design writes `design/state-payment.mmd` (settled → refunded, with the 409 on a second refund) next to the sequence diagram of the refund call, and lists both under `## Diagrams` in `solution.md`. Things to try before approving:
+- **A missing diagram:** delete `design/state-payment.mmd` and its row, then ask for a review (`/factory PAY-2 review it again`). The Technical Review round fails on check 10 and names the state-diagram trigger. The helper can't see triggers; this is the AI review's job.
+- **An unlisted diagram:** put the file back but leave its row out. `factoryctl plan check PAY-2` refuses it. This check is the helper's.
 
 ## 8. A Complicated Intent: PAY-3
 
@@ -190,6 +195,13 @@ Things to watch:
 - **A read-repo change:** PAY-3.2 needs `NOTIFY_URL` in `pay-config`, a `read` repo. Design stops before proposing and asks you to allow that change. The helper then requires your approval of the solution even if `confirm_solution` were `false`.
 
 Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`. The helper marks PAY-3 `published` after the last child.
+
+**Two Intents on one App page.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, with the new dependency highlighted, as well as the sequence diagram of the email call. It starts from the component diagram already on `published/PAY.md`, if PAY-1 or PAY-2 left one, and redraws it whole. After PAY-3.1 and PAY-3.2 have both published, `published/PAY.md` shows:
+- **one** item under Component diagrams, `**PAY** (as of PAY-3.2)`, because component and data-model diagrams are replaced per App
+- one item per Intent under Sequence diagrams (`PAY-3.1/…`, `PAY-3.2/…`), because flows accumulate
+- under State diagrams, one item per entity, replaced by the latest Intent that changed it
+
+Each Intent's own diagrams stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).
 
 ## 9. Status
 

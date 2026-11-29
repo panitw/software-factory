@@ -1,5 +1,15 @@
 # Impact Analysis: {{ID}}
 
+## Read at
+
+The commit each repo was read at (`git -C <repo> rev-parse HEAD`). After `branch create`, `factoryctl drift` lists the files cited here or in `solution.md` that changed between this commit and the build's base.
+
+| Repo | Commit |
+|---|---|
+| {{repo}} | {{full SHA}} |
+
+## Impact
+
 | App | Repo | Mode | Impact (cite `repo/path:line`) |
 |---|---|---|---|
 | {{APP}} | {{repo}} | {{write / read}} | {{what changes, or "none"}} |

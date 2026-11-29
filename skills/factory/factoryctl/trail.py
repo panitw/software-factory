@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import frontmatter
+from . import commits, frontmatter
 from .config import Config
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, write_json
 
@@ -60,7 +60,7 @@ class Trail:
         return self.state_path.exists()
 
     def load(self) -> dict[str, Any]:
-        state = read_json(self.state_path)
+        state = read_state(self.cfg, self.state_path)
         if state is None:
             raise FactoryError(f"Intent {self.id} not found (no {self.state_path})")
         return state
@@ -86,6 +86,7 @@ class Trail:
         source_type, source_ref = self._classify_source(source or self.id)
         state = self._new_state(kind, title.strip(), source_ref, source_type, None, [], "created")
         self.save(state)
+        commits.commit_trails(self.cfg, [self.id], f"{self.id}: created (gathered)")
         return state
 
     def _new_state(self, kind: str, title: str, source: str, source_type: str, parent: str | None,
@@ -158,6 +159,8 @@ class Trail:
         state["state"] = to
         state["history"].append({"from": frm, "to": to, "by": by, "at": now(), "note": note})
         self.save(state)
+        commits.commit_trails(self.cfg, [self.id, *(state["children"] if to == "broken-down" else [])],
+                              f"{self.id}: {frm} → {to}")
         if to == "published" and state.get("parent"):
             Trail(self.cfg, state["parent"]).rollup()
         return state
@@ -313,8 +316,11 @@ class Trail:
         return bool(state.get("reviewed_digest")) and state["reviewed_digest"] != self.solution_digest()
 
     def plan_fingerprint(self) -> str:
-        """Hash of the approved plan, ignoring Development Task progress."""
-        plan = {k: v for k, v in self.plan().items() if k != "tasks"}
+        """Hash of the approved plan, Development Tasks included, ignoring each task's progress."""
+        plan = dict(self.plan())
+        if isinstance(plan.get("tasks"), list):
+            plan["tasks"] = [{k: v for k, v in t.items() if k != "status"} if isinstance(t, dict) else t
+                             for t in plan["tasks"]]
         return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
     def plan_problems(self) -> list[str]:
@@ -368,18 +374,114 @@ class Trail:
                                     f"{Path(spec).name}, the file at api_spec = {spec!r}")
             if not path_matches(spec, paths_of.get(repo_dir.name, [])):
                 problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
-        ids = set()
-        for task in plan.get("tasks", []):
-            if not (isinstance(task, dict) and task.get("id") and task.get("title")):
-                problems.append(f"each task needs id and title: {task!r}")
-                continue
-            if task["id"] in ids:
-                problems.append(f"duplicate task id {task['id']}")
-            ids.add(task["id"])
-            bad = [r for r in task.get("repos", []) if r not in names]
+        return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self)
+
+
+# The diagram kinds of a Technical Solution: their file prefix, App page section, and what keys an item there
+# ("intent": one per Intent, so they accumulate; "subject": the entity in state-<entity>.mmd; "app": one per App).
+DIAGRAM_KINDS = {
+    "sequence": {"prefix": "sequence-", "section": "sequence-diagrams", "key": "intent"},
+    "activity": {"prefix": "activity-", "section": "activity-diagrams", "key": "intent"},
+    "state": {"prefix": "state-", "section": "state-diagrams", "key": "subject"},
+    "component": {"prefix": "component-", "section": "component-diagrams", "key": "app"},
+    "data model": {"prefix": "data-", "section": "data-model", "key": "app"},
+}
+
+
+def diagram_problems(t: Trail) -> list[str]:
+    """The diagrams listed under '## Diagrams' in solution.md are exactly the .mmd files in design/,
+    each named for its type. Whether a diagram was required is for Technical Review, not the helper."""
+    design = t.file("design")
+    files = {f"design/{p.name}" for p in design.glob("*.mmd")} if design.is_dir() else set()
+    rows = section_table(t.file("solution.md"), "Diagrams", ("file",)) or []
+    if rows and "type" not in rows[0]:
+        return ["the Diagrams table in solution.md needs a Type column"]
+    listed = {(r["_first"] if r["_first"].startswith("design/") else f"design/{r['_first']}"): r["type"].lower()
+              for r in rows}
+    problems: list[str] = []
+    for name, kind in listed.items():
+        if name not in files:
+            problems.append(f"{name} is listed under Diagrams but missing from the trail")
+        prefix = DIAGRAM_KINDS[kind]["prefix"] if kind in DIAGRAM_KINDS else None
+        if prefix is None:
+            problems.append(f"{name} has type {kind!r}; the types are {', '.join(DIAGRAM_KINDS)}")
+        elif not Path(name).name.startswith(prefix):
+            problems.append(f"{name} is a {kind} diagram, so its file name starts with '{prefix}'")
+    problems += [f"{name} is not listed under '## Diagrams' in solution.md" for name in sorted(files - set(listed))]
+    return problems
+
+
+def read_at(t: Trail) -> dict[str, str]:
+    """repo -> the commit design read it at, from the '## Read at' table of impact.md."""
+    rows = section_table(t.file("impact.md"), "Read at", ("repo",))
+    if rows is None:
+        raise FactoryError(f"{t.id}: impact.md has no '## Read at' table (| Repo | Commit |); "
+                           "design records the commit it read each repo at")
+    return {r["_first"]: r.get("commit", "") for r in rows}
+
+
+def cites(text: str, repo: str, path: str) -> bool:
+    """`path` of `repo` is cited in `text`, as `repo/path` or as the bare path (never inside a longer path)."""
+    return re.search(r"(?<![\w./-])(?:" + re.escape(repo) + "/)?" + re.escape(path) + r"(?![\w/-])", text) is not None
+
+
+TASK_STATUSES = ("todo", "done")
+TASK_ID_RE = re.compile(r"DT-\d+")
+
+
+def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
+    """Development Tasks: each names its repos, files and action, and serves acceptance criteria; together
+    they serve every AC-n. An empty list is allowed here; 'solution-proposed' requires tasks."""
+    if not isinstance(tasks, list):
+        return ["plan.json 'tasks' must be a list"]
+    problems: list[str] = []
+    ids: set[str] = set()
+    served: set[str] = set()
+    for task in tasks:
+        if not (isinstance(task, dict) and task.get("id") and task.get("title")):
+            problems.append(f"each Development Task needs id and title: {task!r}")
+            continue
+        tid = task["id"]
+        if not TASK_ID_RE.fullmatch(str(tid)):
+            problems.append(f"Development Task id {tid!r} must be DT-<n>")
+        if tid in ids:
+            problems.append(f"duplicate Development Task id {tid}")
+        ids.add(tid)
+        task_repos = task.get("repos")
+        if not (isinstance(task_repos, list) and task_repos):
+            problems.append(f"Development Task {tid} needs repos")
+        else:
+            bad = [r for r in task_repos if r not in repos]
             if bad:
-                problems.append(f"task {task['id']} names repos outside the plan: {bad}")
-        return problems
+                problems.append(f"Development Task {tid} names repos outside the plan: {bad}")
+        files = task.get("files")
+        if not (isinstance(files, list) and files and all(isinstance(f, str) and safe_relative(f) for f in files)):
+            problems.append(f"Development Task {tid} needs files: the paths it changes, relative to its repo")
+        if not str(task.get("action", "")).strip():
+            problems.append(f"Development Task {tid} needs an action")
+        if task.get("status", "todo") not in TASK_STATUSES:
+            problems.append(f"Development Task {tid} status {task.get('status')!r} must be todo or done")
+        serves = task.get("serves")
+        if not (isinstance(serves, list) and serves):
+            problems.append(f"Development Task {tid} needs serves: the AC-n it implements")
+            continue
+        problems += [f"Development Task {tid} serves {a}, which is not an acceptance criterion" for a in serves if a not in acs]
+        served |= set(serves)
+    if tasks:
+        problems += [f"{a} is not served by any Development Task" for a in acs if a not in served]
+    return problems
+
+
+CONFLICT_RE = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
+
+
+def read_state(cfg: Config, path: Path) -> dict[str, Any] | None:
+    """state.json, refused when a git merge left conflict markers in it (two clones advanced one Intent)."""
+    if path.exists() and CONFLICT_RE.search(path.read_text(encoding="utf-8")):
+        rel = path.relative_to(cfg.root).as_posix()
+        raise FactoryError(f"{rel} has git conflict markers: two clones advanced this Intent. Resolve the "
+                           "conflict in git (keep the history of the clone that should go on), then run again")
+    return read_json(path)
 
 
 # --- guards ---------------------------------------------------------------
@@ -437,7 +539,7 @@ def _verified(t: Trail, state: dict, by: str) -> list[str]:
     missing = _needs("source.md", "intent.md", "readiness.md")(t, state, by)
     if missing:
         return missing
-    return _readiness(t)
+    return _readiness(t) + matrix_problems(t)
 
 
 def _needs_enrichment(t: Trail, state: dict, by: str) -> list[str]:
@@ -483,8 +585,76 @@ def parent_acs(t: Trail) -> list[str]:
     path = t.file("intent.md")
     if not path.exists():
         return []
-    m = re.search(r"^##\s+Acceptance criteria\s*$(.*?)(?=^##\s|\Z)", path.read_text(encoding="utf-8"), re.M | re.S)
-    return sorted({f"AC-{n}" for n in AC_RE.findall(m.group(1))} if m else set(), key=lambda a: int(a[3:]))
+    body = _section(path.read_text(encoding="utf-8"), "Acceptance criteria")
+    return sorted({f"AC-{n}" for n in AC_RE.findall(body)} if body else set(), key=lambda a: int(a[3:]))
+
+
+def _section(text: str, heading: str) -> str | None:
+    """The body of a '## <heading>' section, or None when there is no such section."""
+    m = re.search(r"^##\s+" + re.escape(heading) + r"\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return m.group(1) if m else None
+
+
+MATRIX_COLUMNS = ("given", "when", "then", "refines", "origin")
+MATRIX_ORIGINS = ("source", "answer", "assumed", "design")
+EC_RE = re.compile(r"EC-\d+")
+
+
+def section_table(path: Path, heading: str, first: tuple[str, ...]) -> list[dict[str, str]] | None:
+    """The rows of the first table under '## <heading>' whose first column is named one of `first`,
+    as {column name (lower case): plain cell}, with the first cell also under "_first". None: no such table."""
+    body = _section(path.read_text(encoding="utf-8"), heading) if path.exists() else None
+    rows = _table(body or "")
+    header = next((r for r in rows if r and _plain(r[0]).lower() in first), None)
+    if header is None:
+        return None
+    names = [_plain(name).lower() for name in header]
+    return [{name: (_plain(r[i]) if i < len(r) else "") for i, name in enumerate(names)} | {"_first": _plain(r[0])}
+            for r in rows[rows.index(header) + 1:] if r and not all(set(c) <= set("-: ") for c in r)]
+
+
+def _parse_matrix(t: Trail) -> tuple[list[dict[str, str]], list[str]]:
+    """The Edge-Case Matrix rows of intent.md, and what makes the table unreadable."""
+    rows = section_table(t.file("intent.md"), "Edge-Case Matrix", ("ec", "ec-n"))
+    if rows is None:
+        return [], ["intent.md has no '## Edge-Case Matrix' table whose first column is 'EC'"]
+    missing = [c for c in MATRIX_COLUMNS if rows and c not in rows[0]]
+    if missing:
+        return [], [f"Edge-Case Matrix is missing columns: {missing}"]
+    return [row | {"ec": row["_first"]} for row in rows], []
+
+
+def matrix_problems(t: Trail) -> list[str]:
+    """Every AC-n is refined by at least one well-formed Edge-Case Matrix row, and every row by an AC-n."""
+    acs = parent_acs(t)
+    if not acs:
+        return ["intent.md has no AC-n under '## Acceptance criteria'"]
+    rows, problems = _parse_matrix(t)
+    if problems:
+        return problems
+    if not rows:
+        return ["the Edge-Case Matrix has no rows"]
+    seen: set[str] = set()
+    refined: set[str] = set()
+    for row in rows:
+        ec = row["ec"]
+        if not EC_RE.fullmatch(ec):
+            problems.append(f"{ec!r} is not a row id (EC-1, EC-2, …)")
+            continue
+        if ec in seen:
+            problems.append(f"duplicate row {ec}")
+        seen.add(ec)
+        problems += [f"{ec} has an empty {name.title()}" for name in ("given", "when", "then") if not row[name]]
+        if row["origin"].split(" ")[0].lower() not in MATRIX_ORIGINS:
+            problems.append(f"{ec} Origin {row['origin']!r} must be one of {', '.join(MATRIX_ORIGINS)}")
+        if RANGE_RE.search(row["refines"]):
+            problems.append(f"{ec}: list each acceptance criterion (AC-1, AC-2, …), not a range")
+        names = sorted({f"AC-{n}" for n in AC_RE.findall(row["refines"])}, key=lambda a: int(a[3:]))
+        if not names:
+            problems.append(f"{ec} refines no acceptance criterion")
+        problems += [f"{ec} refines {a}, which is not an acceptance criterion" for a in names if a not in acs]
+        refined |= set(names)
+    return problems + [f"{a} is not refined by any Edge-Case Matrix row" for a in acs if a not in refined]
 
 
 def _parse_breakdown(t: Trail) -> tuple[list[dict[str, Any]], list[str]]:
@@ -606,8 +776,10 @@ def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
 
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
     problems = _needs("solution.md")(t, state, by) + t.plan_problems()
-    if state["state"] == "analysed" and read_json(t.file("plan.json"), {}).get("tasks"):
-        problems.append("plan.json 'tasks' must be empty at design; build fills them")
+    plan = read_json(t.file("plan.json"), {})
+    if isinstance(plan, dict) and not plan.get("tasks"):
+        problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
+                        "with the Technical Solution")
     return problems
 
 
@@ -665,7 +837,7 @@ def all_intents(cfg: Config) -> list[dict[str, Any]]:
     base = cfg.factory_dir / "intents"
     out = []
     for path in sorted(base.iterdir()) if base.is_dir() else []:
-        state = read_json(path / "state.json")
+        state = read_state(cfg, path / "state.json")
         if state:
             out.append(state)
     return out

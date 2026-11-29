@@ -46,6 +46,17 @@ READY = textwrap.dedent("""\
     """)
 
 
+def intent_md(iid: str = "PAY-1", acs: tuple[str, ...] = ("AC-1",), rows: str | None = None, parent: str = "") -> str:
+    """An intent.md with acceptance criteria and an Edge-Case Matrix that refines each of them."""
+    if rows is None:
+        rows = "".join(f"| EC-{n} | a payment | it is retried | {ac} holds | {ac} | source |\n"
+                       for n, ac in enumerate(acs, start=1))
+    return (f"---\nid: {iid}\nparent: {parent}\ncomplexity:\n---\n\n## Goal\n\nRetry once.\n\n"
+            "## Acceptance criteria\n\n" + "".join(f"- **{ac}** {ac.lower()} holds\n" for ac in acs) +
+            "\n## Edge-Case Matrix\n\n| EC | Given | When | Then | Refines | Origin |\n|---|---|---|---|---|---|\n" + rows +
+            "\n## Out of scope\n\n- refunds\n")
+
+
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
 
@@ -163,7 +174,7 @@ class Workspace:
         path.write_text(text)
 
     def plan(self, iid: str = "PAY-1", paths: tuple[str, ...] = ("src/**", "tests/**"), **extra) -> None:
-        plan = {"repos": [{"name": "pay-api", "paths": list(paths)}], "tasks": [], **extra}
+        plan = {"repos": [{"name": "pay-api", "paths": list(paths)}], "tasks": [task(1)], **extra}
         self.write("plan.json", json.dumps(plan), iid)
 
     def review(self, result: str, iid: str = "PAY-1", ok: bool = True) -> dict:
@@ -176,15 +187,14 @@ class Workspace:
     def to_verified(self, iid: str = "PAY-1") -> None:
         self.run("intent", "new", iid, "--kind", "story", "--title", "Retry payment", "--source", str(self.source))
         self.write("source.md", "story", iid)
-        self.write("intent.md", "---\nid: PAY-1\ncomplexity: \n---\n# Goal\n", iid)
+        self.write("intent.md", intent_md(iid), iid)
         self.write("readiness.md", READY, iid)
         self.run("intent", "advance", iid, "verified")
 
     def to_split(self) -> None:
         """PAY-1 verified with three acceptance criteria and set Complicated."""
         self.to_verified()
-        self.write("intent.md", "---\nid: PAY-1\n---\n## Goal\n\n## Acceptance criteria\n\n"
-                   "- **AC-1** a\n- **AC-2** b\n- **AC-3** c\n\n## Out of scope\n\nAC-7 elsewhere\n")
+        self.write("intent.md", intent_md(acs=("AC-1", "AC-2", "AC-3")).replace("- refunds", "AC-7 elsewhere"))
         self.run("intent", "set", "PAY-1", "--complexity", "complicated", "--rule", "multiple-outcomes")
 
     def breakdown(self, rows: list[tuple[str, str, str]]) -> None:
@@ -195,13 +205,18 @@ class Workspace:
     def to_approved(self, iid: str = "PAY-1", **plan_extra) -> None:
         """From 'verified' to 'solution-approved' as a Simple Intent."""
         self.run("intent", "set", iid, "--complexity", "simple")
-        self.write("impact.md", "impact", iid)
+        self.write("impact.md", self.impact(), iid)
         self.run("intent", "advance", iid, "analysed")
         self.write("solution.md", "solution", iid)
         self.plan(iid, **plan_extra)
         self.run("intent", "advance", iid, "solution-proposed")
         self.review("pass", iid)
         self.run("intent", "advance", iid, "solution-approved", "--by", "dev")
+
+    def impact(self) -> str:
+        """An impact.md that records the commit each App repo was read at."""
+        rows = "".join(f"| {name} | {git(self.ws / name, 'rev-parse', 'HEAD').strip()} |\n" for name in self.remotes)
+        return "# Impact\n\n## Read at\n\n| Repo | Commit |\n|---|---|\n" + rows
 
     def to_building(self, iid: str = "PAY-1", **plan_extra) -> None:  # plan_extra: paths=, dependency_changes=, ...
         self.to_verified(iid)
@@ -233,7 +248,8 @@ class ConfigTests(TempCase):
         result = w.run("workspace", "init")
         self.assertEqual(result["created"], [])
         self.assertEqual(before, (w.ws / ".software-factory" / "factory.toml").read_text())
-        self.assertIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())
+        self.assertIn(".software-factory/cache/", (w.ws / ".gitignore").read_text())
+        self.assertNotIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())  # committed (ADR-0006)
         with contextlib.chdir(w.ws / "stories"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["workspace", "init"]), 0)
         self.assertFalse((w.ws / "stories" / ".software-factory").exists())
@@ -613,7 +629,7 @@ class LifecycleTests(TempCase):
         w.write("readiness.md", READY.replace("| 11 | UX reference | N/A", "| 11 | UX reference | GAP-CLARIFY"))
         w.write("questions.md", "## BA\n1. Which screen?")
         w.run("intent", "advance", "PAY-1", "needs-enrichment")
-        w.write("intent.md", "i")
+        w.write("intent.md", intent_md())
         w.run("intent", "advance", "PAY-1", "verified", ok=False)
         w.write("readiness.md", READY)
         w.run("intent", "advance", "PAY-1", "verified")
@@ -702,10 +718,10 @@ class LifecycleTests(TempCase):
         w.write("design/api/pay-deploy/openapi.yaml", "openapi: 3.0.0\n")
         w.plan(dependency_changes=[{"repo": "pay-api", "file": "src/app.py", "reason": "x"}],
                read_overrides=[{"repo": "pay-deploy", "reason": "x", "approved_by_dev": True}],
-               tasks=[{"id": "DT-1", "title": "early"}])
+               tasks=[{"id": "DT-1", "title": "vague"}])
         error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
         for part in ("must be named openapi.yaml", "must include its api_spec", "design/api/pay-deploy/",
-                     "read_overrides names 'pay-deploy'", "not a dependency manifest", "'tasks' must be empty"):
+                     "read_overrides names 'pay-deploy'", "not a dependency manifest", "Development Task DT-1 needs files"):
             self.assertIn(part, error)
         (w.trail() / "design/api/pay-api/spec.yaml").rename(w.trail() / "design/api/pay-api/openapi.yaml")
         (w.trail() / "design/api/pay-deploy/openapi.yaml").unlink()
@@ -739,7 +755,8 @@ class LifecycleTests(TempCase):
         w.write("plan.json", json.dumps({"repos": [{"name": "pay-deploy", "paths": ["k8s/**"]}]}))
         self.assertIn("read repo", w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"])
         w.write("plan.json", json.dumps({"repos": [{"name": "pay-deploy", "paths": ["k8s/**"]}],
-                                         "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]}))
+                                         "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}],
+                                         "tasks": [task(1, repos=("pay-deploy",))]}))
         w.run("intent", "advance", "PAY-1", "solution-proposed")
 
     def test_complexity_records_the_rule_that_fired(self):
@@ -807,7 +824,7 @@ class LifecycleTests(TempCase):
         w2.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w2.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
         self.assertIn("builds after PAY-1.1", w2.run("status", "PAY-1.2")["waiting_on"])
-        w2.write("intent.md", "---\nid: PAY-1.2\nparent: PAY-1\n---\n\n## Goal\n", "PAY-1.2")
+        w2.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
         w2.write("readiness.md", READY, "PAY-1.2")
         w2.run("intent", "advance", "PAY-1.2", "verified")
         w2.run("intent", "set", "PAY-1.2", "--complexity", "complicated", "--rule", "new-integration", ok=False)
@@ -839,7 +856,7 @@ class LifecycleTests(TempCase):
         w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
         for iid in ("PAY-1.1", "PAY-1.2"):
-            w.write("intent.md", f"---\nid: {iid}\nparent: PAY-1\n---\n## Goal\n", iid)
+            w.write("intent.md", intent_md(iid, parent="PAY-1"), iid)
             w.write("readiness.md", READY, iid)
             w.run("intent", "advance", iid, "verified")
         w.to_approved("PAY-1.2")
@@ -847,6 +864,158 @@ class LifecycleTests(TempCase):
         self.assertEqual(w.run("status", "PAY-1.2")["waiting_on"], "PAY-1.1 (verified) to merge")
         w.to_approved("PAY-1.1")
         w.run("branch", "create", "PAY-1.1")  # no dependency: builds at once
+
+
+class EdgeCaseMatrixTests(TempCase):
+    def verify(self, w: Workspace, text: str, ok: bool = True) -> dict:
+        w.write("intent.md", text)
+        return w.run("intent", "advance", "PAY-1", "verified", ok=ok)
+
+    def start(self) -> Workspace:
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story")
+        w.write("readiness.md", READY)
+        return w
+
+    def test_every_acceptance_criterion_needs_a_row(self):
+        w = self.start()
+        rows = "| EC-1 | a payment | it is retried | it succeeds | AC-1 | source |\n"
+        error = self.verify(w, intent_md(acs=("AC-1", "AC-2"), rows=rows), ok=False)["error"]
+        self.assertIn("AC-2 is not refined by any Edge-Case Matrix row", error)
+
+    def test_a_row_must_refine_an_existing_criterion(self):
+        w = self.start()
+        rows = ("| EC-1 | a payment | it is retried | it succeeds | AC-1 | source |\n"
+                "| EC-2 | a refund | it arrives | it is ignored | AC-9 | assumed |\n"
+                "| EC-3 | a refund | it arrives twice | it is ignored | – | assumed |\n")
+        error = self.verify(w, intent_md(rows=rows), ok=False)["error"]
+        self.assertIn("EC-2 refines AC-9, which is not an acceptance criterion", error)
+        self.assertIn("EC-3 refines no acceptance criterion", error)
+
+    def test_rows_need_given_when_then_and_their_own_id(self):
+        w = self.start()
+        rows = ("| EC-1 | a payment | it is retried |  | AC-1 | source |\n"
+                "| EC-1 | a refund | | it is ignored | AC-1 | assumed |\n"
+                "| E2 | a refund | it arrives | it is ignored | AC-1 | assumed |\n"
+                "| EC-4 | a refund | it arrives | it is ignored | AC-1 | guessed |\n")
+        error = self.verify(w, intent_md(rows=rows), ok=False)["error"]
+        for part in ("EC-1 has an empty Then", "EC-1 has an empty When", "duplicate row EC-1",
+                     "'E2' is not a row id (EC-1, EC-2, …)", "EC-4 Origin 'guessed'"):
+            self.assertIn(part, error)
+
+    def test_a_matrix_it_cannot_read_is_refused(self):
+        w = self.start()
+        no_matrix = intent_md().replace("## Edge-Case Matrix", "## Edge cases")
+        self.assertIn("intent.md has no '## Edge-Case Matrix' table", self.verify(w, no_matrix, ok=False)["error"])
+        no_column = intent_md().replace("| Origin |", "|").replace("| source |", "|")
+        self.assertIn("Edge-Case Matrix is missing columns: ['origin']", self.verify(w, no_column, ok=False)["error"])
+        no_acs = intent_md().replace("- **AC-1** ac-1 holds\n", "")
+        self.assertIn("intent.md has no AC-n under '## Acceptance criteria'", self.verify(w, no_acs, ok=False)["error"])
+
+    def test_a_child_is_checked_against_its_own_criteria(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        w.write("readiness.md", READY, "PAY-1.2")
+        w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1", rows="| EC-1 | a | b | c | AC-3 | source |\n"), "PAY-1.2")
+        error = w.run("intent", "advance", "PAY-1.2", "verified", ok=False)["error"]
+        self.assertIn("EC-1 refines AC-3, which is not an acceptance criterion", error)
+        w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
+        w.run("intent", "advance", "PAY-1.2", "verified")
+
+
+def task(n: int = 1, serves: tuple[str, ...] = ("AC-1",), repos: tuple[str, ...] = ("pay-api",), **extra) -> dict:
+    return {"id": f"DT-{n}", "title": f"task {n}", "repos": list(repos), "files": ["src/app.py"],
+            "action": "add the retry", "rationale": "AC needs it", "serves": list(serves), "status": "todo", **extra}
+
+
+class DevelopmentTaskTests(TempCase):
+    def to_analysed(self) -> Workspace:
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        return w
+
+    def test_a_solution_needs_development_tasks(self):
+        w = self.to_analysed()
+        w.plan(tasks=[])
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("plan.json needs the Development Tasks", error)
+
+    def test_tasks_name_their_work_and_serve_every_criterion(self):
+        w = self.to_analysed()
+        w.write("intent.md", intent_md(acs=("AC-1", "AC-2")))
+        w.plan(tasks=[task(1, repos=("pay-deploy",)), task(1), task(2, serves=("AC-9",)),
+                      task(3, files=[], action=""), task(4, status="started"), {"id": "T4", "title": "x"}])
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        for part in ("Development Task DT-1 names repos outside the plan: ['pay-deploy']", "duplicate Development Task id DT-1",
+                     "Development Task DT-2 serves AC-9, which is not an acceptance criterion", "Development Task DT-3 needs files",
+                     "Development Task DT-3 needs an action", "Development Task DT-4 status 'started' must be todo or done",
+                     "Development Task id 'T4' must be DT-<n>", "AC-2 is not served by any Development Task"):
+            self.assertIn(part, error)
+        w.plan(tasks=[task(1), task(2, serves=("AC-1", "AC-2"))])
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_approval_fixes_the_tasks_but_not_their_progress(self):
+        w = Workspace(self.tmp)
+        w.to_building(tasks=[task(1), task(2)])
+        w.change("src/app.py", "x = 2\n")
+        w.plan(tasks=[task(1, status="done"), task(2, status="done")])
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+        w2 = Workspace(self.tmp / "second")
+        w2.to_building(tasks=[task(1), task(2)])
+        w2.change("src/app.py", "x = 2\n")
+        w2.plan(tasks=[task(1, action="also rewrite the client"), task(2)])  # the AI re-plans after approval
+        result = w2.run("gate", "run", "PAY-1")
+        self.assertFalse(result["checks"]["scope"]["passed"])
+
+
+DIAGRAMS = "## Diagrams\n\n| File | Type | Required because | Covers |\n|---|---|---|---|\n"
+
+
+class DiagramTests(TempCase):
+    def test_listed_diagrams_and_design_files_match(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.plan()
+        w.write("design/sequence-retry.mmd", "sequenceDiagram\n")
+        w.write("design/state-payment.mmd", "stateDiagram-v2\n")
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS +
+                "| `design/sequence-retry.mmd` | sequence | crosses the bank | AC-1, EC-1 |\n"
+                "| design/activity-refund.mmd | activity | three branches | AC-1 |\n")
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/activity-refund.mmd is listed under Diagrams but missing", error)
+        self.assertIn("design/state-payment.mmd is not listed under '## Diagrams' in solution.md", error)
+
+    def test_each_diagram_is_named_for_its_type(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.plan()
+        for name in ("flow-retry.mmd", "component-PAY.mmd", "data-PAY.mmd", "state-payment.mmd"):
+            w.write(f"design/{name}", "flowchart LR\n")
+        rows = ("| flow-retry.mmd | sequence | x | AC-1 |\n| component-PAY.mmd | C4 | x | AC-1 |\n"
+                "| data-PAY.mmd | data model | x | AC-1 |\n| state-payment.mmd | State | x | AC-1 |\n")
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS + rows)
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/flow-retry.mmd is a sequence diagram, so its file name starts with 'sequence-'", error)
+        self.assertIn("design/component-PAY.mmd has type 'c4'", error)
+        self.assertNotIn("data-PAY", error)
+        self.assertNotIn("state-payment", error)
+        (w.trail() / "design" / "flow-retry.mmd").rename(w.trail() / "design" / "sequence-retry.mmd")
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS + rows.replace("flow-retry", "sequence-retry").replace("C4", "component"))
+        w.run("plan", "check", "PAY-1")
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
 
 
 class GateTests(TempCase):
@@ -918,16 +1087,6 @@ class GateTests(TempCase):
         self.assertFalse(result["checks"]["scope"]["passed"])
         self.assertIn("changed since the DEV approved", json.dumps(result["checks"]["scope"]))
 
-    def test_task_progress_does_not_break_the_fingerprint(self):
-        w = Workspace(self.tmp)
-        w.to_building()
-        w.change("src/app.py", "x = 2\n")
-        plan = json.loads((w.trail() / "plan.json").read_text())
-        plan["tasks"] = [{"id": "DT-1", "title": "retry", "repos": ["pay-api"], "status": "done"},
-                         {"id": "DT-2", "title": "tests", "repos": ["pay-api"], "status": "done"}]
-        (w.trail() / "plan.json").write_text(json.dumps(plan))
-        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
-
     def test_missing_command_fails_gate(self):
         w = Workspace(self.tmp, test_cmd=["definitely-not-a-command-xyz"])
         w.to_building()
@@ -992,6 +1151,198 @@ class AcceptAndPublishTests(TempCase):
         self.assertEqual(w.run("publish", "mark", "PAY-1", "jira:PAY-1", "ok")["state"], "published")
 
 
+class AppPageDiagramTests(TempCase):
+    def publish(self, w: Workspace, iid: str, design: dict[str, str]) -> str:
+        w.run("intent", "new", iid, "--kind", "story", "--title", f"Change {iid}", "--source", str(w.source))
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        state_file = w.trail(iid) / "state.json"
+        state = json.loads(state_file.read_text())  # as if the Intent had run the whole loop
+        state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main", "base_sha": sha}})
+        state_file.write_text(json.dumps(state))
+        w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
+        for name, text in design.items():
+            w.write(f"design/{name}", text, iid)
+        w.run("publish", "local", iid)
+        return (w.ws / "published" / "PAY.md").read_text()
+
+    def test_flows_accumulate_and_structure_is_replaced(self):
+        w = Workspace(self.tmp)
+        self.publish(w, "PAY-1", {"sequence-retry.mmd": "sequenceDiagram\n  A->>B: v1\n",
+                                  "state-payment.mmd": "stateDiagram-v2\n  new --> paid\n",
+                                  "component-PAY.mmd": "flowchart LR\n  api --> bank\n",
+                                  "data-PAY.mmd": "erDiagram\n  PAYMENT {}\n"})
+        page = self.publish(w, "PAY-2", {"sequence-refund.mmd": "sequenceDiagram\n  A->>B: refund\n",
+                                         "activity-refund.mmd": "flowchart TD\n  a --> b\n",
+                                         "state-payment.mmd": "stateDiagram-v2\n  paid --> refunded\n",
+                                         "component-PAY.mmd": "flowchart LR\n  api --> ledger\n"})
+        for heading in ("## Sequence diagrams", "## State diagrams", "## Activity diagrams",
+                        "## Component diagrams", "## Data model"):
+            self.assertEqual(page.count(heading), 1, heading)
+        self.assertIn("**PAY-1/sequence-retry.mmd**", page)
+        self.assertIn("**PAY-2/sequence-refund.mmd**", page)
+        self.assertIn("**PAY-2/activity-refund.mmd**", page)
+        self.assertIn("paid --> refunded", page)
+        self.assertNotIn("new --> paid", page)  # the state diagram of Payment is replaced
+        self.assertIn("api --> ledger", page)
+        self.assertNotIn("api --> bank", page)  # one current component diagram per App
+        self.assertIn("PAYMENT {}", page)  # PAY-2 didn't change the data model, so PAY-1's stays
+        self.assertEqual(page.count("<!-- factory:item payment -->"), 1)
+
+
+class CommittedTrailTests(TempCase):
+    def log(self, w: Workspace, *paths: str) -> list[str]:
+        return git(w.ws, "log", "--format=%s", "--", *paths).splitlines()
+
+    def test_each_transition_commits_only_that_intent(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story")
+        w.write("intent.md", intent_md())
+        w.write("readiness.md", READY)
+        (w.ws / "notes.md").write_text("the DEV's own work\n")
+        git(w.ws, "add", "notes.md")
+        w.run("intent", "advance", "PAY-1", "verified")
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[:2], ["PAY-1: gathered → verified", "PAY-1: created (gathered)"])
+        files = git(w.ws, "show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(sorted(files), sorted(f".software-factory/intents/PAY-1/{n}" for n in
+                                               ("intent.md", "readiness.md", "source.md", "state.json")))
+        self.assertIn("A  notes.md", git(w.ws, "status", "--porcelain"))  # still staged, not committed
+        self.assertEqual(git(w.ws, "status", "--porcelain", "--", ".software-factory"), "")
+
+    def test_a_secret_in_the_trail_blocks_the_commit_but_not_the_transition(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story\n-----BEGIN RSA PRIVATE KEY-----\nabc\n")  # pasted into the Jira issue
+        w.write("intent.md", intent_md())
+        w.write("readiness.md", READY)
+        result = w.run("intent", "advance", "PAY-1", "verified")
+        self.assertEqual(result["state"], "verified")
+        warning = " ".join(result["warnings"])
+        self.assertIn(".software-factory/intents/PAY-1/source.md matches secret pattern #1", warning)
+        self.assertNotIn("BEGIN RSA", warning)
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1"), ["PAY-1: created (gathered)"])
+        w.write("source.md", "story\n[key removed]\n")
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[0], "PAY-1: verified → analysed")
+
+    def test_gate_output_is_scrubbed_before_it_is_recorded(self):
+        leak = [PY, "-c", "import sys; print('connecting with token = \\'s3cr3t-value-123\\''); sys.exit(3)"]
+        w = Workspace(self.tmp, test_cmd=leak)
+        w.to_building()
+        w.change("src/app.py", "x = 2\n")
+        w.run("gate", "run", "PAY-1")
+        output = json.loads((w.trail() / "gates" / "round-01.json").read_text())["commands"][0]["output"]
+        self.assertEqual(output, "connecting with [redacted: pattern 6]\n")
+        w.run("gate", "run", "PAY-1")
+        w.run("gate", "run", "PAY-1")  # the third failed round escalates, which commits the trail
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[0], "PAY-1: building → escalated")
+
+    def test_init_stops_ignoring_trails_in_an_older_workspace(self):
+        w = Workspace(self.tmp)
+        old = ("node_modules/\n\n# Software Factory: Intent Trails and KB caches are "
+               "local working state\n.software-factory/intents/\n.software-factory/cache/\n")
+        (w.ws / ".gitignore").write_text(old)
+        self.assertEqual(by_id(w.run("preflight", ok=False))["gitignore"]["status"], "fail")
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        self.assertIn("is gitignored by an older factory block", " ".join(
+            w.run("intent", "new", "PAY-2", "--kind", "story", "--title", "x", "--source", str(w.source))["warnings"]))
+        self.assertEqual(w.run("workspace", "init")["created"], [".gitignore (Intent Trails are now committed)"])
+        text = (w.ws / ".gitignore").read_text()
+        self.assertNotIn(".software-factory/intents/", text)
+        self.assertIn("node_modules/", text)
+        self.assertIn(".software-factory/cache/", text)
+        self.assertEqual(by_id(w.run("preflight"))["gitignore"]["status"], "ok")
+
+    def test_status_reminds_the_dev_to_push_trail_commits(self):
+        w = Workspace(self.tmp)
+        remote = self.tmp / "remotes" / "pay-workspace.git"
+        subprocess.run(["git", "clone", "--quiet", "--bare", str(w.ws), str(remote)], check=True, capture_output=True)
+        git(w.ws, "remote", "add", "origin", str(remote))
+        git(w.ws, "fetch", "--quiet", "origin")
+        git(w.ws, "branch", "--quiet", "--set-upstream-to", "origin/main")
+        self.assertEqual(w.run("status")["trail_unpushed"], 0)
+        w.to_verified()
+        result = w.run("status")
+        self.assertEqual(result["trail_unpushed"], 2)
+        self.assertIn("2 Intent Trail commits are not pushed", result["message"])
+        git(w.ws, "push", "--quiet", "origin", "main")
+        self.assertNotIn("not pushed", w.run("status", "PAY-1")["message"])
+
+    def test_a_conflicted_state_file_is_refused(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        state = (w.trail() / "state.json").read_text()
+        w.write("state.json", "<<<<<<< HEAD\n" + state + "=======\n" + state + ">>>>>>> origin/main\n")
+        for args in (("status", "PAY-1"), ("status",), ("intent", "set", "PAY-1", "--complexity", "simple")):
+            error = w.run(*args, ok=False)["error"]
+            self.assertIn(".software-factory/intents/PAY-1/state.json has git conflict markers", error)
+
+
+class DriftTests(TempCase):
+    def design_at_head(self, w: Workspace) -> None:
+        """PAY-1 approved, with impact.md recording the pay-api commit design read."""
+        w.to_verified()
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "# Impact\n\n## Read at\n\n| Repo | Commit |\n|---|---|\n"
+                f"| pay-api | {sha} |\n\n## Existing behaviour\n\n- `pay-api/src/app.py:1` run() returns 1\n")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+
+    def test_cited_files_that_moved_since_design_are_reported(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        other = other_clone(self.tmp, w.remotes["pay-api"])
+        (other / "src" / "app.py").write_text("def run():\n    return 3\n")
+        (other / "NEW.md").write_text("unrelated\n")
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "someone else's change")
+        git(other, "push", "--quiet", "origin", "main")
+        error = w.run("branch", "create", "PAY-1", ok=False)["error"]
+        self.assertIn("pay-api/src/app.py changed after design read it", error)
+        self.assertEqual(w.run("status", "PAY-1")["state"], "solution-approved")
+        self.assertEqual(git(w.ws / "pay-api", "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
+        w.run("branch", "create", "PAY-1", "--accept-drift", "--note", "fine", ok=False)  # the DEV decides
+        w.run("branch", "create", "PAY-1", "--accept-drift", "--by", "dev", ok=False)  # with a note
+        state = w.run("branch", "create", "PAY-1", "--accept-drift", "--by", "dev", "--note", "only a comment changed")
+        self.assertEqual(w.run("status", "PAY-1")["state"], "building")
+        self.assertEqual(state["drift_accepted"]["files"], {"pay-api": ["src/app.py"]})
+        result = w.run("drift", "PAY-1", ok=False)  # still reported, for the record
+        self.assertEqual((result["exit"], result["drift"]), (1, {"pay-api": ["src/app.py"]}))
+
+    def test_only_files_cited_in_that_repo_count(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        other = other_clone(self.tmp, w.remotes["pay-api"])
+        (other / "app.py").write_text("a different file with the same name\n")  # src/app.py is cited, app.py isn't
+        (other / "README.md").write_text("readme\n")  # cited below for pay-deploy only
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "unrelated change")
+        git(other, "push", "--quiet", "origin", "main")
+        w.write("solution.md", "Update `pay-deploy/README.md`.\n")  # as if written before approval
+        w.run("branch", "create", "PAY-1")
+        self.assertEqual(w.run("drift", "PAY-1")["drift"], {})
+
+    def test_a_plan_repo_with_no_recorded_commit_is_refused(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        w.write("impact.md", (w.trail() / "impact.md").read_text().replace("| pay-api |", "| pay-deploy |"))
+        self.assertIn("impact.md '## Read at' has no commit for pay-api", w.run("branch", "create", "PAY-1", ok=False)["error"])
+
+    def test_no_drift_when_the_base_has_not_moved(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        w.run("branch", "create", "PAY-1")
+        result = w.run("drift", "PAY-1")
+        self.assertEqual(result["drift"], {})
+
+
 class DemoTests(TempCase):
     def test_setup_seeds_a_solution_approved_intent(self):
         target = self.tmp / "demo"
@@ -1005,6 +1356,11 @@ class DemoTests(TempCase):
         tests = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
                                cwd=target / "demo-workspace" / "pay-api", capture_output=True, text=True)
         self.assertEqual(tests.returncode, 0, tests.stderr)
+        ws = target / "demo-workspace"
+        self.assertIn("PAY-1: solution-proposed → solution-approved", git(ws, "log", "--format=%s"))
+        for args in (["branch", "create", "PAY-1"], ["drift", "PAY-1"]):
+            run = subprocess.run([str(ctl), *args, "--json"], cwd=ws, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         again = subprocess.run([str(ROOT / "examples" / "demo" / "setup.sh"), str(target)], capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)  # refuses a non-empty folder
 

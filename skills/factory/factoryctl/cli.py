@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import gates, gitutil, preflight, prs, publish, workspace
+from . import commits, gates, gitutil, preflight, prs, publish, workspace
 from .trail import COMPLEXITY_RULES, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
@@ -103,12 +103,14 @@ def cmd_status(a: argparse.Namespace) -> Any:
         state = t.load()
         state["waiting_on"] = _waiting_on(cfg, state)
         state["changed_since_review"] = t.changed_since_review(state)
-        return {"message": _status_line(state), **state}
+        ahead = commits.unpushed(cfg)
+        return {"message": _status_line(state) + commits.unpushed_note(ahead), **state, "trail_unpushed": ahead}
     items = all_intents(cfg)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)
-    msg = "\n".join(_status_line(s) for s in items) or "no Intents yet"
-    return {"message": msg, "intents": items}
+    ahead = commits.unpushed(cfg)
+    msg = ("\n".join(_status_line(s) for s in items) or "no Intents yet") + commits.unpushed_note(ahead)
+    return {"message": msg, "intents": items, "trail_unpushed": ahead}
 
 
 def cmd_intent(a: argparse.Namespace) -> Any:
@@ -138,6 +140,12 @@ def cmd_plan(a: argparse.Namespace) -> Any:
     return {"message": f"{a.id} plan.json OK", "plan": t.plan()}
 
 
+def cmd_drift(a: argparse.Namespace) -> Any:
+    found = gates.drift(Trail(_cfg(), a.id))
+    message = "\n".join(gates.drift_lines(found)) or f"{a.id}: no drift; the cited files are as design read them"
+    return {"message": message, "drift": found, "_exit": 1 if found else 0}
+
+
 def cmd_review(a: argparse.Namespace) -> Any:
     t = Trail(_cfg(), a.id)
     state = t.tech_review(a.result, a.note or "")
@@ -148,7 +156,7 @@ def cmd_review(a: argparse.Namespace) -> Any:
 
 
 def cmd_branch(a: argparse.Namespace) -> Any:
-    result = gates.create_branches(Trail(_cfg(), a.id))
+    result = gates.create_branches(Trail(_cfg(), a.id), a.accept_drift, a.by, a.note)
     return {"message": f"{a.id}: {result['branch']} in {', '.join(result['repos'])} → building", **result}
 
 
@@ -261,6 +269,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("id")
     pl.set_defaults(func=cmd_plan)
 
+    dr = sub.add_parser("drift", help="cited files that changed between design and the build's base commit")
+    dr.add_argument("id")
+    dr.set_defaults(func=cmd_drift)
+
     r = sub.add_parser("tech-review", help="record a Technical Review round")
     r.add_argument("id")
     r.add_argument("result", choices=["pass", "fail", "question"])
@@ -270,6 +282,10 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("branch", help="create the Intent branch in every plan repo")
     b.add_argument("action", choices=["create"])
     b.add_argument("id")
+    b.add_argument("--accept-drift", action="store_true",
+                   help="the DEV continues although cited files changed since design (needs --by dev and --note)")
+    b.add_argument("--by", choices=["ai", "dev"], default="ai")
+    b.add_argument("--note", default="")
     b.set_defaults(func=cmd_branch)
 
     g = sub.add_parser("gate", help="run the Quality Gate")
@@ -324,15 +340,20 @@ def main(argv: list[str] | None = None) -> int:
     argv = [x for x in argv if x != "--json"]
     args = build_parser().parse_args(argv)
     args.json = as_json
+    commits.WARNINGS.clear()
     try:
         result = args.func(args)
     except FactoryError as exc:
+        error = str(exc) + "".join(f"\n! {w}" for w in commits.WARNINGS)
         if args.json:
-            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            print(json.dumps({"ok": False, "error": error}, ensure_ascii=False))
         else:
-            print(f"factoryctl: {exc}", file=sys.stderr)
+            print(f"factoryctl: {error}", file=sys.stderr)
         return exc.exit_code
     code = result.pop("_exit", 0)
+    if commits.WARNINGS:
+        result["warnings"] = list(commits.WARNINGS)
+        result["message"] = result.get("message", "ok") + "".join(f"\n! {w}" for w in commits.WARNINGS)
     if args.json:
         print(json.dumps({"ok": code == 0, **result}, indent=2, ensure_ascii=False))
     else:

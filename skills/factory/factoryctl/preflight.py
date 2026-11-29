@@ -113,9 +113,11 @@ def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
     gitignore = here / ".gitignore"
     lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.is_file() else []
     missing = [ln for ln in GITIGNORE_LINES if ln not in lines]
-    r.add("workspace", "gitignore", not missing,
-          ".gitignore keeps Intent Trails and caches out of git" if not missing else f".gitignore lacks {missing}",
-          "run /factory init (factoryctl workspace init)")
+    ignored = gitutil.is_repo(here) and gitutil.ok(here, "check-ignore", "-q", f"{cfgmod.FACTORY_DIR}/intents/x/state.json")
+    detail = (f".gitignore lacks {missing}" if missing else
+              ".gitignore still ignores Intent Trails, which are now committed (ADR-0006)" if ignored else
+              ".gitignore keeps KB caches out of git; Intent Trails are committed")
+    r.add("workspace", "gitignore", not missing and not ignored, detail, "run /factory init (factoryctl workspace init)")
 
 
 def _config(r: Report, root: Path) -> cfgmod.Config | None:
