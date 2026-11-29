@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import frontmatter
+from . import commits, frontmatter
 from .config import Config
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, write_json
 
@@ -60,7 +60,7 @@ class Trail:
         return self.state_path.exists()
 
     def load(self) -> dict[str, Any]:
-        state = read_json(self.state_path)
+        state = read_state(self.cfg, self.state_path)
         if state is None:
             raise FactoryError(f"Intent {self.id} not found (no {self.state_path})")
         return state
@@ -86,6 +86,7 @@ class Trail:
         source_type, source_ref = self._classify_source(source or self.id)
         state = self._new_state(kind, title.strip(), source_ref, source_type, None, [], "created")
         self.save(state)
+        commits.commit_trails(self.cfg, [self.id], f"{self.id}: created (gathered)")
         return state
 
     def _new_state(self, kind: str, title: str, source: str, source_type: str, parent: str | None,
@@ -158,6 +159,8 @@ class Trail:
         state["state"] = to
         state["history"].append({"from": frm, "to": to, "by": by, "at": now(), "note": note})
         self.save(state)
+        commits.commit_trails(self.cfg, [self.id, *(state["children"] if to == "broken-down" else [])],
+                              f"{self.id}: {frm} → {to}")
         if to == "published" and state.get("parent"):
             Trail(self.cfg, state["parent"]).rollup()
         return state
@@ -456,6 +459,18 @@ def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
     if tasks:
         problems += [f"{a} is not served by any Development Task" for a in acs if a not in served]
     return problems
+
+
+CONFLICT_RE = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
+
+
+def read_state(cfg: Config, path: Path) -> dict[str, Any] | None:
+    """state.json, refused when a git merge left conflict markers in it (two clones advanced one Intent)."""
+    if path.exists() and CONFLICT_RE.search(path.read_text(encoding="utf-8")):
+        rel = path.relative_to(cfg.root).as_posix()
+        raise FactoryError(f"{rel} has git conflict markers: two clones advanced this Intent. Resolve the "
+                           "conflict in git (keep the history of the clone that should go on), then run again")
+    return read_json(path)
 
 
 # --- guards ---------------------------------------------------------------
@@ -815,7 +830,7 @@ def all_intents(cfg: Config) -> list[dict[str, Any]]:
     base = cfg.factory_dir / "intents"
     out = []
     for path in sorted(base.iterdir()) if base.is_dir() else []:
-        state = read_json(path / "state.json")
+        state = read_state(cfg, path / "state.json")
         if state:
             out.append(state)
     return out

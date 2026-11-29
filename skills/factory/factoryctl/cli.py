@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import gates, gitutil, preflight, prs, publish, workspace
+from . import commits, gates, gitutil, preflight, prs, publish, workspace
 from .trail import COMPLEXITY_RULES, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
@@ -103,12 +103,14 @@ def cmd_status(a: argparse.Namespace) -> Any:
         state = t.load()
         state["waiting_on"] = _waiting_on(cfg, state)
         state["changed_since_review"] = t.changed_since_review(state)
-        return {"message": _status_line(state), **state}
+        ahead = commits.unpushed(cfg)
+        return {"message": _status_line(state) + commits.unpushed_note(ahead), **state, "trail_unpushed": ahead}
     items = all_intents(cfg)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)
-    msg = "\n".join(_status_line(s) for s in items) or "no Intents yet"
-    return {"message": msg, "intents": items}
+    ahead = commits.unpushed(cfg)
+    msg = ("\n".join(_status_line(s) for s in items) or "no Intents yet") + commits.unpushed_note(ahead)
+    return {"message": msg, "intents": items, "trail_unpushed": ahead}
 
 
 def cmd_intent(a: argparse.Namespace) -> Any:
@@ -324,15 +326,20 @@ def main(argv: list[str] | None = None) -> int:
     argv = [x for x in argv if x != "--json"]
     args = build_parser().parse_args(argv)
     args.json = as_json
+    commits.WARNINGS.clear()
     try:
         result = args.func(args)
     except FactoryError as exc:
+        error = str(exc) + "".join(f"\n! {w}" for w in commits.WARNINGS)
         if args.json:
-            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            print(json.dumps({"ok": False, "error": error}, ensure_ascii=False))
         else:
-            print(f"factoryctl: {exc}", file=sys.stderr)
+            print(f"factoryctl: {error}", file=sys.stderr)
         return exc.exit_code
     code = result.pop("_exit", 0)
+    if commits.WARNINGS:
+        result["warnings"] = list(commits.WARNINGS)
+        result["message"] = result.get("message", "ok") + "".join(f"\n! {w}" for w in commits.WARNINGS)
     if args.json:
         print(json.dumps({"ok": code == 0, **result}, indent=2, ensure_ascii=False))
     else:

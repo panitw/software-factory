@@ -18,7 +18,9 @@ from . import gitutil
 from .util import ConfigError, FactoryError, write_text
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
-GITIGNORE_LINES = [".software-factory/intents/", ".software-factory/cache/"]
+GITIGNORE_LINES = [".software-factory/cache/"]
+# Intent Trails are committed (ADR-0006); older workspaces ignored them, and init removes that line.
+OLD_GITIGNORE_LINES = [".software-factory/intents/"]
 GITMODULES = ".gitmodules"
 REMOTE_URL = re.compile(r"^(?:[a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.IGNORECASE)
 
@@ -67,13 +69,38 @@ def init(root: Path) -> list[str]:
         created.append(str(target.relative_to(root)))
     gitignore = root / ".gitignore"
     existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
+    migrated = _drop_old_gitignore_lines(existing)
+    if migrated != existing:
+        write_text(gitignore, migrated)
+        created.append(".gitignore (Intent Trails are now committed)")
+        existing = migrated
     missing = [ln for ln in GITIGNORE_LINES if ln not in existing.splitlines()]
     if missing:
         block = ("" if not existing or existing.endswith("\n") else "\n")
-        block += "\n# Software Factory: Intent Trails and KB caches are local working state\n" + "\n".join(missing) + "\n"
+        block += f"\n{GITIGNORE_COMMENT}\n" + "\n".join(missing) + "\n"
         write_text(gitignore, existing + block)
         created.append(".gitignore (factory block)")
     return created
+
+
+GITIGNORE_COMMENT = "# Software Factory: KB caches are local working state (Intent Trails are committed)"
+
+
+def _drop_old_gitignore_lines(text: str) -> str:
+    """Remove the lines an older factory block used to ignore Intent Trails; nothing outside the block."""
+    out, in_block = [], False
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("# Software Factory:"):
+            in_block = True
+            if "Intent Trails and KB caches are local working state" in stripped:
+                line = GITIGNORE_COMMENT + "\n"
+        elif not stripped:
+            in_block = False
+        elif in_block and stripped in OLD_GITIGNORE_LINES:
+            continue
+        out.append(line)
+    return "".join(out)
 
 
 def is_local(url: str) -> bool:

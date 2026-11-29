@@ -36,7 +36,7 @@ The demo workspace is already configured. Check it with:
 
 In a real team repo the first `/factory init` also asks for the settings and adds the Apps as submodules. After that, everyone clones the workspace and runs `/factory init`.
 
-Each Intent's trail is in `.software-factory/intents/<ID>/`. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
+Each Intent's trail is in `.software-factory/intents/<ID>/`, and the helper commits it to the workspace repo on every transition: `git log --oneline -- .software-factory/intents/PAY-1` shows one commit per step (`PAY-1: verified → analysed`, …). Nothing is pushed. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
 
 **Shortcut to build:** `examples/demo/setup.sh --seed-solution /tmp/factory-build` creates PAY-1 already at `solution-approved`, as if sections 2 and 3 had run. Start at section 4 with `/factory PAY-1`.
 

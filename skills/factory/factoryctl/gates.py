@@ -147,6 +147,7 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         for gate in repo_cfg["gates"]:
             timeout = min(gate.get("timeout_seconds", rules["gate_timeout_seconds"]), rules["gate_timeout_seconds"])
             result = _run_command(cfg.repo_path(name), gate["run"], timeout)
+            result["output"] = scrub(result["output"], patterns)  # the record is committed with the trail
             result.update({"repo": name, "kind": gate["kind"]})
             gate_runs.append(result)
             if not result["passed"]:
@@ -179,6 +180,13 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         trail.advance("escalated", "ai", f"{state['repair_rounds']} failed Repair Rounds", internal=True)
     record["state"] = trail.load()["state"]
     return record
+
+
+def scrub(text: str, patterns: list[re.Pattern[str]]) -> str:
+    """Replace every secret-pattern match, so gate output can be committed with the Intent Trail."""
+    for idx, pattern in enumerate(patterns):
+        text = pattern.sub(f"[redacted: pattern {idx + 1}]", text)
+    return text
 
 
 def base_commit(repo: Path, base_branch: str) -> str:

@@ -243,7 +243,8 @@ class ConfigTests(TempCase):
         result = w.run("workspace", "init")
         self.assertEqual(result["created"], [])
         self.assertEqual(before, (w.ws / ".software-factory" / "factory.toml").read_text())
-        self.assertIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())
+        self.assertIn(".software-factory/cache/", (w.ws / ".gitignore").read_text())
+        self.assertNotIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())  # committed (ADR-0006)
         with contextlib.chdir(w.ws / "stories"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["workspace", "init"]), 0)
         self.assertFalse((w.ws / "stories" / ".software-factory").exists())
@@ -1181,6 +1182,97 @@ class AppPageDiagramTests(TempCase):
         self.assertNotIn("api --> bank", page)  # one current component diagram per App
         self.assertIn("PAYMENT {}", page)  # PAY-2 didn't change the data model, so PAY-1's stays
         self.assertEqual(page.count("<!-- factory:item payment -->"), 1)
+
+
+class CommittedTrailTests(TempCase):
+    def log(self, w: Workspace, *paths: str) -> list[str]:
+        return git(w.ws, "log", "--format=%s", "--", *paths).splitlines()
+
+    def test_each_transition_commits_only_that_intent(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story")
+        w.write("intent.md", intent_md())
+        w.write("readiness.md", READY)
+        (w.ws / "notes.md").write_text("the DEV's own work\n")
+        git(w.ws, "add", "notes.md")
+        w.run("intent", "advance", "PAY-1", "verified")
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[:2], ["PAY-1: gathered → verified", "PAY-1: created (gathered)"])
+        files = git(w.ws, "show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(sorted(files), sorted(f".software-factory/intents/PAY-1/{n}" for n in
+                                               ("intent.md", "readiness.md", "source.md", "state.json")))
+        self.assertIn("A  notes.md", git(w.ws, "status", "--porcelain"))  # still staged, not committed
+        self.assertEqual(git(w.ws, "status", "--porcelain", "--", ".software-factory"), "")
+
+    def test_a_secret_in_the_trail_blocks_the_commit_but_not_the_transition(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story\n-----BEGIN RSA PRIVATE KEY-----\nabc\n")  # pasted into the Jira issue
+        w.write("intent.md", intent_md())
+        w.write("readiness.md", READY)
+        result = w.run("intent", "advance", "PAY-1", "verified")
+        self.assertEqual(result["state"], "verified")
+        warning = " ".join(result["warnings"])
+        self.assertIn(".software-factory/intents/PAY-1/source.md matches secret pattern #1", warning)
+        self.assertNotIn("BEGIN RSA", warning)
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1"), ["PAY-1: created (gathered)"])
+        w.write("source.md", "story\n[key removed]\n")
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[0], "PAY-1: verified → analysed")
+
+    def test_gate_output_is_scrubbed_before_it_is_recorded(self):
+        leak = [PY, "-c", "import sys; print('connecting with token = \\'s3cr3t-value-123\\''); sys.exit(3)"]
+        w = Workspace(self.tmp, test_cmd=leak)
+        w.to_building()
+        w.change("src/app.py", "x = 2\n")
+        w.run("gate", "run", "PAY-1")
+        output = json.loads((w.trail() / "gates" / "round-01.json").read_text())["commands"][0]["output"]
+        self.assertEqual(output, "connecting with [redacted: pattern 6]\n")
+        w.run("gate", "run", "PAY-1")
+        w.run("gate", "run", "PAY-1")  # the third failed round escalates, which commits the trail
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[0], "PAY-1: building → escalated")
+
+    def test_init_stops_ignoring_trails_in_an_older_workspace(self):
+        w = Workspace(self.tmp)
+        old = ("node_modules/\n\n# Software Factory: Intent Trails and KB caches are "
+               "local working state\n.software-factory/intents/\n.software-factory/cache/\n")
+        (w.ws / ".gitignore").write_text(old)
+        self.assertEqual(by_id(w.run("preflight", ok=False))["gitignore"]["status"], "fail")
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        self.assertIn("is gitignored by an older factory block", " ".join(
+            w.run("intent", "new", "PAY-2", "--kind", "story", "--title", "x", "--source", str(w.source))["warnings"]))
+        self.assertEqual(w.run("workspace", "init")["created"], [".gitignore (Intent Trails are now committed)"])
+        text = (w.ws / ".gitignore").read_text()
+        self.assertNotIn(".software-factory/intents/", text)
+        self.assertIn("node_modules/", text)
+        self.assertIn(".software-factory/cache/", text)
+        self.assertEqual(by_id(w.run("preflight"))["gitignore"]["status"], "ok")
+
+    def test_status_reminds_the_dev_to_push_trail_commits(self):
+        w = Workspace(self.tmp)
+        remote = self.tmp / "remotes" / "pay-workspace.git"
+        subprocess.run(["git", "clone", "--quiet", "--bare", str(w.ws), str(remote)], check=True, capture_output=True)
+        git(w.ws, "remote", "add", "origin", str(remote))
+        git(w.ws, "fetch", "--quiet", "origin")
+        git(w.ws, "branch", "--quiet", "--set-upstream-to", "origin/main")
+        self.assertEqual(w.run("status")["trail_unpushed"], 0)
+        w.to_verified()
+        result = w.run("status")
+        self.assertEqual(result["trail_unpushed"], 2)
+        self.assertIn("2 Intent Trail commits are not pushed", result["message"])
+        git(w.ws, "push", "--quiet", "origin", "main")
+        self.assertNotIn("not pushed", w.run("status", "PAY-1")["message"])
+
+    def test_a_conflicted_state_file_is_refused(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        state = (w.trail() / "state.json").read_text()
+        w.write("state.json", "<<<<<<< HEAD\n" + state + "=======\n" + state + ">>>>>>> origin/main\n")
+        for args in (("status", "PAY-1"), ("status",), ("intent", "set", "PAY-1", "--complexity", "simple")):
+            error = w.run(*args, ok=False)["error"]
+            self.assertIn(".software-factory/intents/PAY-1/state.json has git conflict markers", error)
 
 
 class DemoTests(TempCase):

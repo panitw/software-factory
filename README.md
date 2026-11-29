@@ -117,7 +117,7 @@ pay-workspace/
   pay-api/  pay-config/           App repos, as submodules
   .software-factory/
     factory.toml                  committed configuration: Apps, repos and write mode, gate commands, KBs, publish
-    intents/<ID>/                 Intent Trails: the factory's working state (gitignored)
+    intents/<ID>/                 Intent Trails: working and audit record, committed by the helper (ADR-0006)
     cache/                        KB clones (gitignored)
   .agents/skills/  .claude/skills/  skills-lock.json    the committed skill install
 ```
