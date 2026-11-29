@@ -144,8 +144,10 @@ def cmd_plan(a: argparse.Namespace) -> Any:
 
 def cmd_diff(a: argparse.Namespace) -> Any:
     result = review.write_diff(Trail(_cfg(), a.id), a.since_review)
-    lines = [f"{r['patch']}: {r['changed_lines']} changed lines, {r['test_lines']} in tests"
-             for r in result["repos"].values()]
+    def plural(n: int, word: str) -> str:
+        return f"{n} {word}" + ("" if n == 1 else "s")
+    lines = [f"{r['patch']}: {plural(r['code_files'], 'file')}, {r['changed_lines']} changed lines; "
+             f"tests: {plural(r['test_files'], 'file')}, {r['test_lines']} lines" for r in result["repos"].values()]
     return {"message": "\n".join(lines), **result}
 
 

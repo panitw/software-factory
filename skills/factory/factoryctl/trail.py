@@ -160,8 +160,8 @@ class Trail:
             state["review_rounds"] = 0
             state["last_review"] = None
         if redesign:
-            for key in ("plan_fingerprint", "content_fingerprint", "drift_found"):
-                state.pop(key, None)  # the approval is withdrawn: review and approve again
+            for key in ("plan_fingerprint", "content_fingerprint"):
+                state.pop(key, None)  # the approval is withdrawn: review and approve again (drift_found stays for design)
         if settles:
             self._settle_escalation(state, to, note.strip())
         state.update(record or {})
@@ -350,7 +350,7 @@ class Trail:
         items = self.findings()
         for f in items:
             if f["id"] in escalation["findings"] and f["status"] == "open":
-                f.update(status="resolved", resolved_at=now(), resolution=f"DEV: {note}")
+                f.update(status="resolved", resolved_at=now(), resolution=f"DEV: {note} (asked: {escalation['ask']})")
         write_json(self.file("findings.json"), items)
         state.setdefault("escalations", []).append({**escalation, "resolution": note, "resumed_to": to, "resolved_at": now()})
 

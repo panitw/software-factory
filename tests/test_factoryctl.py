@@ -1317,6 +1317,8 @@ class DriftTests(TempCase):
         status = w.run("status", "PAY-1")
         self.assertEqual(status["state"], "solution-approved")
         self.assertEqual(status["drift_found"]["files"], {"pay-api": ["src/app.py"]})
+        self.assertEqual(git(w.ws, "log", "-1", "--format=%s", "--", ".software-factory/intents/PAY-1"),
+                         "PAY-1: drift found at branch create\n")  # teammates see it too
         self.assertIn("DEV: continue past drift (branch create --accept-drift) or have the design redone", status["waiting_on"])
         self.assertEqual(git(w.ws / "pay-api", "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
         w.run("branch", "create", "PAY-1", "--accept-drift", "--note", "fine", ok=False)  # the DEV decides
@@ -1350,17 +1352,28 @@ class DriftTests(TempCase):
     def test_the_dev_can_have_the_design_redone_after_drift(self):
         w = Workspace(self.tmp)
         self.design_at_head(w)
+        other = other_clone(self.tmp, w.remotes["pay-api"])
+        (other / "src" / "app.py").write_text("def run():\n    return 3\n")
+        git(other, "commit", "--quiet", "-am", "someone else's change")
+        git(other, "push", "--quiet", "origin", "main")
         w.run("intent", "advance", "PAY-1", "solution-proposed", "--note", "redo it", ok=False)  # the DEV decides
         w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", ok=False)  # with a note
+        w.run("branch", "create", "PAY-1", ok=False)  # finds the drift
         state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "src/app.py moved")
         self.assertEqual(state["state"], "solution-proposed")
+        self.assertEqual(state["drift_found"]["files"], {"pay-api": ["src/app.py"]})  # design reads it from here
         self.assertNotIn("plan_fingerprint", state)
         self.assertNotIn("content_fingerprint", state)
         error = w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev", ok=False)["error"]
         self.assertIn("the last Technical Review must be 'pass'", error)  # reviewed and approved again
+        git(w.ws / "pay-api", "fetch", "--quiet", "origin")
+        w.write("impact.md", (w.trail() / "impact.md").read_text().replace(
+            git(w.ws / "pay-api", "rev-parse", "HEAD").strip(), git(w.ws / "pay-api", "rev-parse", "origin/main").strip()))
+        w.write("solution.md", "solution, revised for the moved src/app.py")
         w.review("pass")
         w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
         w.run("branch", "create", "PAY-1")
+        self.assertNotIn("drift_found", w.run("status", "PAY-1"))
         self.assertIn("not an allowed transition", w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev",
                                                          "--note", "again", ok=False)["error"])  # only from solution-approved
         other = Workspace(self.tmp / "other")
@@ -1410,6 +1423,8 @@ class DiffTests(TempCase):
         self.assertNotIn("noise", patch)
         self.assertTrue((w.trail() / "review" / "diff-pay-deploy.patch").exists())
         self.assertEqual(result["changed_lines"], 6)
+        self.assertEqual((result["repos"]["pay-api"]["code_files"], result["repos"]["pay-api"]["test_files"]), (2, 1))
+        self.assertIn("2 files, 4 changed lines; tests: 1 file, 3 lines", result["message"])
 
     def test_unusual_file_names_are_still_matched_as_tests(self):
         w = Workspace(self.tmp)
@@ -1743,7 +1758,7 @@ class TriageTests(TempCase):
         self.assertNotIn("escalation", state)
         self.assertEqual(state["escalations"][-1]["resolution"], "PO: 409")
         f = next(f for f in w.run("finding", "list", "PAY-1")["findings"] if f["id"] == gap)
-        self.assertEqual((f["status"], f["resolution"]), ("resolved", "DEV: PO: 409"))
+        self.assertEqual((f["status"], f["resolution"]), ("resolved", "DEV: PO: 409 (asked: 409, or a no-op?)"))
         w.change("src/app.py", "def run():\n    return 409\n")
         self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])  # the answered gap no longer blocks
 

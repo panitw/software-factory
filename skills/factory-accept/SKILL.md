@@ -31,13 +31,14 @@ The pack is organised by audience. Fill every part from the trail, and **never c
   - **Deferred Work:** one candidate Story per `defer` group (`factoryctl finding list <ID> --json`: `route` is `defer`; one Finding of each group has the `story`, with the title, App, suggested acceptance criterion and the `repo/path:line` evidence). Give each its title, why (every Finding of the group, with its id), evidence, App and suggested acceptance criterion, for the PO to discuss at Output Review. Write "None" when there are none. The factory never creates tickets: the PO decides, and a Story they create comes back through intake as an ordinary Source Issue.
 - **For QA:**
   - **Edge-Case Matrix and its tests:** every row of the matrix in `intent.md`, verbatim, with its tests taken from `coverage.json` (`<repo>/<file>::<test>`) and its Origin. Name the passing gate round (`gates/round-NN.json`). It records each repo's test command and exit code, not individual tests, so say that the round ran the suite, never that it ran a named test.
+  - **Tests outside the matrix:** tests the change added that map to no row (a boundary test a reject asked for, say), from the patch files, each with what it checks.
   - **Assumed rows to confirm:** each row with Origin `assumed`, and the outcome assumed.
   - **Other assumptions:** the rest of `## Assumptions` in `intent.md`.
 - **For DEV / BA:**
   - **Approved diagrams:** every file listed under `## Diagrams` in `solution.md`, inline as Mermaid, as approved (the files in `design/`, which are locked).
   - **Boundaries:** from `solution.md`.
-  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and from `findings.json` how many Findings were raised and how Triage settled them (false, patched, deferred, escalated).
-  - **Advisory Findings:** from `findings.json`, each with the lens that raised it, other than the deferred ones (they're under For PO).
+  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and from `findings.json` how many Findings the lenses and the reject raised and how Triage settled them (false, patched, deferred, escalated). Gate Findings are reported under Quality Gate, not here.
+  - **Advisory Findings:** from `findings.json`, each with the lens that raised it. Leave out the deferred ones (they're under For PO) and the ones Triage found `false`.
   - **Quality Gate:** the latest round number, the failed gate rounds (count the `gates/round-NN.json` files with `passed: false`; `repair_rounds` in `state.json` restarts after a reject) and the Output Review rejections (`rejections` in `state.json`).
   - **What changed:** per repo, the files and the line counts from `factoryctl diff <ID>` (tests excluded), with a one-line summary.
   - **Try it locally:** the branch per repo and the commands to run.

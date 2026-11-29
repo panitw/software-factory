@@ -102,12 +102,13 @@ Lenses over-report by design. Triage decides what each Finding is, and the helpe
    | Route | When | What happens |
    |---|---|---|
    | `patch` | the fix is plain, and stays inside the approved plan and content | Blocking; fixed in a Repair Round (step 5) |
-   | `defer` | worth doing, but outside this Intent | Advisory; offered to the PO as Deferred Work, one candidate Story per group. The first Finding of the group carries the Story: add `--title "<candidate Story>" --app <APP> --ac "<a suggested acceptance criterion>" --evidence <repo>/<path>:<line>`. Record the rest of the group with just `--route defer --group <name>` |
-   | `intent-gap` | the Intent is ambiguous or silent on it: two defensible readings, or an edge case with no Edge-Case Matrix row | escalated to the DEV with a question with options |
+   | `defer` | worth doing, but outside this Intent: behaviour the change doesn't touch, or an improvement no `AC-n` asks for | Advisory; offered to the PO as Deferred Work, one candidate Story per group. The first Finding of the group carries the Story: add `--title "<candidate Story>" --app <APP> --ac "<a suggested acceptance criterion>" --evidence <repo>/<path>:<line>`. Record the rest of the group with just `--route defer --group <name>` |
+   | `intent-gap` | the Intent is ambiguous or silent on something **this change's code handles**: two defensible readings that behave differently, or an input the changed code receives that no Edge-Case Matrix row covers | escalated to the DEV with a question with options |
    | `bad-plan` | the Technical Solution is wrong: a Development Task, a Boundary or a diagram doesn't work for the code | escalated to the DEV, proposing the design be redone |
 
    - **When unsure between `bad-plan` and `patch`, choose `bad-plan`.** A patch that quietly works around the design is the failure Triage exists to prevent.
    - **Two readings are an `intent-gap` only when they behave differently in a way the PO or QA would notice:** a different result, error, state or message for some input. When both readings produce the same behaviour, the Finding isn't real: record it `false`, with a note saying both readings behave the same, and why.
+   - **A Finding that re-raises something already settled** (an answer in `## Answers` of `intent.md`, or an earlier escalation's resolution) is `false`: cite the answer in the note.
    - **A reject reason is never `false`.** It is the DEV's decision after agreeing it with PO, BA and QA; the helper refuses to mark it false. If one looks met already, route it `intent-gap` and ask the DEV what they meant.
    - **A fix that would change approved content** (an `AC-n`, a matrix row, a Boundary, a diagram, the Goal or Out of scope) is `intent-gap` or `bad-plan`, never `patch`: build can't change locked content.
 4. **Escalate each `intent-gap` and `bad-plan` group at once**, before fixing anything: `factoryctl finding escalate <ID> --group <name> --ask "<…>"`. For an intent gap, `--ask` is the question with its options and their consequences; for a bad plan, what in the Technical Solution doesn't work and what should be redone. The helper stores it in the trail, and `status` shows it as what the Intent waits on, so another session can pick it up. The Intent goes to `escalated` without spending a Repair Round. Then go to step 6.
@@ -143,7 +144,7 @@ Re-check Findings from a reject Verdict (`output-review`) and from the gate the 
    Never change a row's expected outcome to make a test pass: fix the code, or stop and tell the DEV. The Quality Gate's `coverage` check fails a row with no entry, an entry outside the plan repos, a file the repo doesn't have, or a test name that isn't in its file. Whether the test really exercises the row is what the Verification Gap lens checks.
 4. Run `factoryctl gate run <ID>`.
    - **Passed:** the Intent is now `gate-passed`. Go to step 6.
-   - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. The helper counts Repair Rounds.
+   - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. When the fix changed no code (for example only `coverage.json`), `diff --since-review` is empty: skip the lens and say so. The helper counts Repair Rounds.
    - **State became `escalated`:** stop and go to step 6.
 
 ### 6. Hand back
@@ -153,7 +154,10 @@ Re-check Findings from a reject Verdict (`output-review`) and from the gate the 
   - **From Triage** (`escalation` in `state.json`): an `intent-gap` comes with its question and options; a `bad-plan` with what in the solution doesn't work and why. List the group's Findings.
   - **From the repair cap:** the open Findings and what was tried.
 
-  The DEV either answers or fixes it without changing approved content and runs `factoryctl intent advance <ID> building --by dev --note "<answer>"`, or has the design redone (`… solution-proposed --by dev --note "<why>"`). After a Triage escalation the note is required: the helper resolves the group's Findings with it, so they no longer block the gate. Record an answer to an intent gap in `## Answers` of `intent.md` too, and build the answer as a `patch` if code has to change.
+  The DEV's answer decides where the Intent goes, and the note is required: the helper resolves the escalated group's Findings with it, so they no longer block the gate.
+  - **The answer needs no new behaviour** (it says the current code or an existing row is right, or picks a reading the matrix already covers): `factoryctl intent advance <ID> building --by dev --note "<answer>"`. Record the answer in `## Answers` of `intent.md`. If the code still has to change to match the answer, record a new Finding quoting it (`--source code-review`), triage it `patch`, and have it fixed (step 5).
+  - **The answer adds or changes behaviour** (a new `AC-n` or Edge-Case Matrix row, a different outcome for a row): that changes approved content, so it can't be built in `building`. Resume to design instead: `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`. Design adds the row and its tasks, and a new approval locks them.
+  - **A bad plan:** `… solution-proposed --by dev --note "<what to redo>"`.
 
 ## Resuming
 

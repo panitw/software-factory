@@ -45,14 +45,11 @@ None.
 
 ## Diagrams
 
-| File | Type | Required because | Covers |
-|---|---|---|---|
-| `design/sequence-reference.mmd` | sequence | the finance officer's call crosses to `pay-api` | AC-3, EC-5 |
+None: no trigger fires. The reference is computed inside the one endpoint that returns it, so no flow crosses components, no status or schema changes, and no rule has three or more branches.
 
 ## Design Artifacts
 
 - `design/api/pay-api/openapi.yaml`: the full updated spec, committed at build
-- `design/sequence-reference.mmd`: the `GET /payments/{id}` flow with the reference
 - `design/decisions.md`: why the reference is computed, not stored
 
 ## Alternatives considered

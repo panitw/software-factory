@@ -39,6 +39,10 @@ Generated from `coverage.json` and the passing gate round `gates/round-{{NN}}.js
 |---|---|---|---|---|---|
 | EC-1 | … | … | … | `<repo>/<file>::<test>` | source |
 
+### Tests outside the matrix
+
+- `<repo>/<file>::<test>`: {{what it checks}} (or "None")
+
 ### Assumed rows to confirm
 
 - EC-n: {{the outcome that was assumed}} (confirm, or reject with the outcome you expect)
@@ -71,7 +75,7 @@ Depth: {{quick | thorough}} ({{the reason from state.json review_depth}}) · Len
 
 ### Quality Gate
 
-Gate round {{n}} passed · failed gate rounds since the last Review Pack (or since the start): {{repair_rounds}} · Output Review rejections so far: {{rejections}}.
+Gate round {{n}} passed · failed gate rounds: {{count of gates/round-NN.json with passed: false}} · Output Review rejections so far: {{rejections}}.
 Checks: repo-gates, scope, secrets, dependencies, coverage, findings.
 
 ### What changed
