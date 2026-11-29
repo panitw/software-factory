@@ -103,8 +103,10 @@ def cmd_status(a: argparse.Namespace) -> Any:
         state = t.load()
         state["waiting_on"] = _waiting_on(cfg, state)
         state["changed_since_review"] = t.changed_since_review(state)
+        state["locked_changes"] = t.locked_changes(state)
         ahead = commits.unpushed(cfg)
-        return {"message": _status_line(state) + commits.unpushed_note(ahead), **state, "trail_unpushed": ahead}
+        locked = "".join(f"\n! {part} changed after the DEV approved it" for part in state["locked_changes"])
+        return {"message": _status_line(state) + locked + commits.unpushed_note(ahead), **state, "trail_unpushed": ahead}
     items = all_intents(cfg)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)

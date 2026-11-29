@@ -1468,6 +1468,69 @@ class CoverageTests(TempCase):
         self.assertIn("coverage", eff["required_checks"])
 
 
+class LockedContentTests(TempCase):
+    SOLUTION = "# Solution\n\n## Boundaries\n\n- **Never:** change the /v1 response\n\n## Approach\n\nretry\n"
+
+    def approved(self) -> Workspace:
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", self.SOLUTION)
+        w.write("design/sequence-retry.mmd", "sequenceDiagram\n  A->>B: charge\n")
+        w.write("solution.md", self.SOLUTION + DIAGRAMS + "| design/sequence-retry.mmd | sequence | x | AC-1 |\n")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+        w.run("branch", "create", "PAY-1")
+        w.write("coverage.json", json.dumps({"EC-1": [{"repo": "pay-api", "file": "tests/test_app.py", "test": "test_run"}]}))
+        w.change("src/app.py", "def run():\n    return 2\n")
+        return w
+
+    def scope(self, w: Workspace) -> str:
+        return " ".join(w.run("gate", "run", "PAY-1")["checks"]["scope"]["problems"])
+
+    def test_approved_content_cannot_change_in_build(self):
+        edits = {
+            "intent.md Acceptance criteria": ("intent.md", "- **AC-1** ac-1 holds", "- **AC-1** ac-1 holds twice"),
+            "intent.md Edge-Case Matrix": ("intent.md", "| it is retried |", "| it is retried twice |"),
+            "solution.md Boundaries": ("solution.md", "change the /v1 response", "change nothing"),
+            "design/sequence-retry.mmd": ("design/sequence-retry.mmd", "charge", "refund"),
+        }
+        for part, (name, old, new) in edits.items():
+            with self.subTest(part):
+                self.tmp = Path(self._tmp.name) / part.replace(" ", "-").replace("/", "-")
+                w = self.approved()
+                w.write(name, (w.trail() / name).read_text().replace(old, new))
+                self.assertIn(f"{part} changed after the DEV approved it", self.scope(w))
+                self.assertIn(part, w.run("status", "PAY-1")["locked_changes"])
+
+    def test_assumptions_and_answers_stay_editable(self):
+        w = self.approved()
+        text = (w.trail() / "intent.md").read_text().replace("## Out of scope",
+               "## Assumptions\n\n- EC-1 assumed\n\n## Answers\n\n| Q | Role |\n|---|---|\n| 1 | PO |\n\n## Out of scope")
+        w.write("intent.md", text.replace("\n", "\r\n"))  # line endings don't count either
+        self.assertEqual(w.run("status", "PAY-1")["locked_changes"], [])
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+
+    def test_re_approval_locks_the_new_content(self):
+        w = self.approved()
+        w.write("intent.md", (w.trail() / "intent.md").read_text().replace("ac-1 holds", "ac-1 holds after review"))
+        for _ in range(3):
+            w.run("gate", "run", "PAY-1")
+        self.assertEqual(w.run("status", "PAY-1")["state"], "escalated")
+        w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "the PO changed AC-1")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+        w.run("branch", "create", "PAY-1")
+        for finding in w.run("finding", "list", "PAY-1")["findings"]:
+            if finding["status"] == "open" and finding["source"] != "gate":
+                w.run("finding", "resolve", "PAY-1", finding["id"])
+        self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
+
+
 class DemoTests(TempCase):
     def test_setup_seeds_a_solution_approved_intent(self):
         target = self.tmp / "demo"

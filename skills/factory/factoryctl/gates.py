@@ -100,6 +100,9 @@ def run_gate(trail: Trail) -> dict[str, Any]:
     if state.get("plan_fingerprint") != trail.plan_fingerprint():
         fail("scope", "plan.json changed since the DEV approved it (repos, paths, dependencies or overrides); "
                       "re-approval is needed: DEV moves the Intent from escalated to solution-proposed")
+    for part in trail.locked_changes(state):
+        fail("scope", f"{part} changed after the DEV approved it; approved content changes only through a new "
+                      "Technical Review and approval: DEV moves the Intent from escalated to solution-proposed")
 
     changes: dict[str, list[str]] = {}
     for name, info in state["repos"].items():

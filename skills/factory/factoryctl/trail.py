@@ -150,6 +150,7 @@ class Trail:
             state["last_review"] = None
         if to == "solution-approved":
             state["plan_fingerprint"] = self.plan_fingerprint()
+            state["content_fingerprint"] = self.content_fingerprint()
         if to == "broken-down":
             if not note.strip():
                 raise FactoryError(f"{self.id}: record the DEV's decision with --note (approved as proposed, or what changed)")
@@ -322,6 +323,32 @@ class Trail:
             plan["tasks"] = [{k: v for k, v in t.items() if k != "status"} if isinstance(t, dict) else t
                              for t in plan["tasks"]]
         return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+
+    def content_fingerprint(self) -> dict[str, str]:
+        """A hash per part of the content the DEV approves with the Technical Solution, so build can't
+        change what was approved: intent.md's Goal, acceptance criteria, Edge-Case Matrix and Out of scope,
+        solution.md's Boundaries, and every file in design/. Line endings and surrounding blank lines don't count."""
+        def digest(text: str | None) -> str:
+            norm = "" if text is None else text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+            return hashlib.sha256(norm.encode()).hexdigest()
+        parts: dict[str, str] = {}
+        for name, headings in LOCKED_SECTIONS.items():
+            path = self.file(name)
+            text = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
+            for heading in headings:
+                parts[f"{name} {heading}"] = digest(_section(text, heading))
+        design = self.file("design")
+        for path in sorted(p for p in design.rglob("*") if p.is_file()) if design.is_dir() else []:
+            parts[path.relative_to(self.dir).as_posix()] = digest(path.read_bytes().decode("utf-8", "replace"))
+        return parts
+
+    def locked_changes(self, state: dict[str, Any]) -> list[str]:
+        """The approved parts that changed since approval (none before approval, or for older Intents)."""
+        approved = state.get("content_fingerprint")
+        if not approved:
+            return []
+        now_parts = self.content_fingerprint()
+        return sorted(p for p in set(approved) | set(now_parts) if approved.get(p) != now_parts.get(p))
 
     def plan_problems(self) -> list[str]:
         try:
@@ -503,6 +530,9 @@ def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
     return problems
 
 
+# What the DEV approves with the Technical Solution, besides plan.json and design/ (see content_fingerprint).
+LOCKED_SECTIONS = {"intent.md": ("Goal", "Acceptance criteria", "Edge-Case Matrix", "Out of scope"),
+                   "solution.md": ("Boundaries",)}
 CONFLICT_RE = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
 
 

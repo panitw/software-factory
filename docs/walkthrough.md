@@ -110,6 +110,7 @@ Things to check:
   ```
 
   The reason becomes a Blocking Finding, and the Intent goes back to `building`. `/factory` fixes it, passes the gate again and writes a new Review Pack, with a "Changes since the last review" section.
+- **A reject that changes an acceptance criterion:** `/factory PAY-1 reject: AC-1 must also cover refunds` asks for more than a fix. AC-1 was locked when you approved the solution, so build can't edit it: the gate's `scope` check fails with "intent.md Acceptance criteria changed after the DEV approved it" if it tries, and `factoryctl status PAY-1` lists the part under `locked_changes`. After the repair rounds run out, PAY-1 is `escalated`. Move it back to design with `factoryctl intent advance PAY-1 solution-proposed --by dev --note "AC-1 covers refunds"`: design changes AC-1, its matrix rows and tasks, the review runs again, and your new approval locks the new content. (From v1.0, Triage sends it back to design straight away.)
 - **Then accept:**
 
   ```
