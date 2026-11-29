@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import gitutil
-from .trail import Trail, cites, read_at, unmet_dependencies
+from .trail import LOCKED_CHANGE, Trail, cites, coverage_problems, read_at, unmet_dependencies
 from .util import FactoryError, now, path_matches, write_json
 from .workspace import manifest_branch
 
@@ -100,6 +100,9 @@ def run_gate(trail: Trail) -> dict[str, Any]:
     if state.get("plan_fingerprint") != trail.plan_fingerprint():
         fail("scope", "plan.json changed since the DEV approved it (repos, paths, dependencies or overrides); "
                       "re-approval is needed: DEV moves the Intent from escalated to solution-proposed")
+    for part in trail.locked_changes(state):
+        fail("scope", LOCKED_CHANGE.format(part=part) + "; approved content changes only through a new "
+                      "Technical Review and approval: DEV moves the Intent from escalated to solution-proposed")
 
     changes: dict[str, list[str]] = {}
     for name, info in state["repos"].items():
@@ -162,6 +165,11 @@ def run_gate(trail: Trail) -> dict[str, Any]:
             gate_runs.append(result)
             if not result["passed"]:
                 fail("repo-gates", f"{name} {gate['kind']} gate failed ({result['reason']})")
+
+    # coverage: every Edge-Case Matrix row names a test that exists (whether it ran is for the Verification Gap lens)
+    if "coverage" in checks:
+        for problem in coverage_problems(trail, changes):
+            fail("coverage", problem)
 
     # findings
     for finding in trail.open_blocking():

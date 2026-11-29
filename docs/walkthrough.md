@@ -89,11 +89,11 @@ PAY-1 is `solution-approved`, and `plan.json` is fingerprinted, Development Task
 
 What to expect:
 
-1. Build implements the approved Development Tasks as written. `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
+1. Build dispatches one implementer that starts with no prior context: it gets only the trail path and the files to read, and implements the approved Development Tasks as written. `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
 2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3 and their matrix rows, and only its `status` changes in `plan.json`. The updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
-3. Code Review records Findings (`factoryctl finding list PAY-1`).
-4. `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`.
-5. The Review Pack, `review.md`, is written. `/factory` stops and asks you to share it with the PO, BA and QA. In the demo, you play all of them.
+3. Build runs `factoryctl review depth PAY-1`, which writes `review/diff-pay-api.patch` and picks the depth. PAY-1 is small, so it's `quick`: one lens reviews the patch file, not the implementer's report. The lenses' Findings are recorded (`factoryctl finding list PAY-1`). To see the thorough depth chosen by size, give PAY-1 a bigger change before the review: in `pay-api`, add a module of more than 300 lines outside `tests/` (for example a table of bank codes in `src/pay/bank_codes.py`), commit it, and run `factoryctl review depth PAY-1`. It now says `thorough (301 changed lines (more than 300))` and four lenses run: Blind Hunter, Edge Case Hunter, Verification Gap and Intent Alignment. (Delete the module again afterwards: it isn't in the plan's Development Tasks.) A Repair-Round fix is then re-reviewed by the quick lens on `review/fix-pay-api.patch` only, written by `factoryctl diff PAY-1 --since-review`. After a reject in section 5, the first review is `thorough` whatever the size.
+4. Build writes `coverage.json`, mapping each Edge-Case Matrix row to its test, then `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`. Try deleting the entry for one row from `coverage.json` and running the gate: the `coverage` check fails and names that `EC-n`.
+5. The Review Pack, `review.md`, is written in three sections: **For PO** (AC-1 to AC-3 with the matrix rows that evidence them), **For QA** (the Edge-Case Matrix with each row's test; check it matches `coverage.json` row for row, and that the assumed padding row is listed to confirm) and **For DEV / BA** (the approved sequence diagram inline, the Boundaries, the review depth and lenses, the gate result). `/factory` stops and asks you to send each role its section. In the demo, you play all of them.
 
 Things to check:
 - `git -C pay-api log --oneline main..` shows one commit per Development Task.
@@ -110,6 +110,7 @@ Things to check:
   ```
 
   The reason becomes a Blocking Finding, and the Intent goes back to `building`. `/factory` fixes it, passes the gate again and writes a new Review Pack, with a "Changes since the last review" section.
+- **A reject that changes an acceptance criterion:** `/factory PAY-1 reject: AC-1 must also cover refunds` asks for more than a fix. AC-1 was locked when you approved the solution, so build can't edit it: the gate's `scope` check fails with "intent.md Acceptance criteria changed after the DEV approved it" if it tries, and `factoryctl status PAY-1` lists the part under `locked_changes`. After the repair rounds run out, PAY-1 is `escalated`. Move it back to design with `factoryctl intent advance PAY-1 solution-proposed --by dev --note "AC-1 covers refunds"`: design changes AC-1, its matrix rows and tasks, the review runs again, and your new approval locks the new content. (From v1.0, Triage sends it back to design straight away.)
 - **Then accept:**
 
   ```

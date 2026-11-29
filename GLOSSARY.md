@@ -116,7 +116,7 @@ One pass of code review, issue fixing and **Quality Gate** without a human; afte
 The human acceptance of an **Intent**, given by the developer running the factory after they have agreed the outcome with PO, BA and QA outside the factory.
 
 **Review Pack**:
-What the developer shares with PO, BA and QA for **Output Review**: how each acceptance criterion is evidenced, the **Quality Gate** results, **Advisory Findings**, **Assumptions**, and a summary of what changed.
+What the developer shares for **Output Review**, in a section per audience: for the PO, each acceptance criterion and the evidence for it; for QA, the **Edge-Case Matrix** with the test behind each row and the **Assumptions** to confirm; for the DEV and BA, the approved diagrams and **Boundaries**, how the code was reviewed, the **Advisory Findings**, the **Quality Gate** results and a summary of what changed.
 
 **Verdict**:
 The accept or reject that ends **Output Review**; a reject carries the reasons, which become **Blocking Findings**.

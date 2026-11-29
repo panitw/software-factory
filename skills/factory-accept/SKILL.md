@@ -23,16 +23,28 @@ Start with `factoryctl status <ID> --json`.
 ### `gate-passed`: write the Review Pack
 
 Fill `../factory/templates/review.md` into `.software-factory/intents/<ID>/review.md`. If a `review.md` exists from an earlier round, replace it, and fill **Changes since the last review**: each rejection reason (`output-review` Findings) and how it was fixed.
-- **Acceptance criteria table:** a row per `AC-n` from `intent.md`, with the evidence and the commit that delivered it. Evidence is the test that covers the AC, named from the test code, plus the passing gate round that ran it (`gates/round-NN.json`; it records commands and exit codes, not individual test names). Never claim evidence you have not seen.
-- **Quality Gate:** the latest round number, the Repair Rounds (`repair_rounds`) and the Output Review rejections (`rejections`), all from `state.json`.
-- **Advisory Findings:** from `findings.json`.
-- **Assumptions:** from `intent.md`. These are for the reviewers to confirm.
-- **What changed:** per repo (`git -C <repo> diff --stat <base_sha>`).
-- **How to try it locally:** the branch per repo and the commands to run.
+
+The pack is organised by audience. Fill every part from the trail, and **never claim evidence you haven't seen**: if a file says nothing about something, write that, rather than filling the gap.
+
+- **For PO:**
+  - **Acceptance criteria:** a row per `AC-n` from `intent.md`, verbatim, with its status and the `EC-n` rows that evidence it (the rows whose Refines names it). An `AC-n` is met only when every one of its rows has a test in `coverage.json` and the gate passed.
+  - **Deferred Work:** leave the placeholder; Triage fills it from v1.0.
+- **For QA:**
+  - **Edge-Case Matrix and its tests:** every row of the matrix in `intent.md`, verbatim, with its tests taken from `coverage.json` (`<repo>/<file>::<test>`) and its Origin. Name the passing gate round (`gates/round-NN.json`). It records each repo's test command and exit code, not individual tests, so say that the round ran the suite, never that it ran a named test.
+  - **Assumed rows to confirm:** each row with Origin `assumed`, and the outcome assumed.
+  - **Other assumptions:** the rest of `## Assumptions` in `intent.md`.
+- **For DEV / BA:**
+  - **Approved diagrams:** every file listed under `## Diagrams` in `solution.md`, inline as Mermaid, as approved (the files in `design/`, which are locked).
+  - **Boundaries:** from `solution.md`.
+  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and the Findings by severity from `findings.json`.
+  - **Advisory Findings:** from `findings.json`, each with the lens that raised it.
+  - **Quality Gate:** the latest round number, the Repair Rounds (`repair_rounds`) and the Output Review rejections (`rejections`), all from `state.json`.
+  - **What changed:** per repo, the files and the line counts from `factoryctl diff <ID>` (tests excluded), with a one-line summary.
+  - **Try it locally:** the branch per repo and the commands to run.
 
 Then run `factoryctl intent advance <ID> in-review`. If the Source Issue is in Jira (`source_type` is `jira` in `state.json`), read its current status through the MCP. Tell the DEV:
 
-> Review Pack ready: `<path>`. Share it with PO / BA / QA. Jira status is "<status>". When they agree, tell me **accept** or **reject: <reason>**.
+> Review Pack ready: `<path>`. Send each role its section: **For PO** to the PO, **For QA** to QA, **For DEV / BA** to the BA (and keep it for yourself). Jira status is "<status>". When they agree, tell me **accept** or **reject: <reason>**.
 
 For a markdown Source Issue, leave out the Jira status sentence.
 

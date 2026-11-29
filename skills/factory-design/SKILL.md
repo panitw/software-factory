@@ -153,6 +153,8 @@ The Intent is waiting on the DEV, after a review question or after `max_review_r
 - **No answer yet:** show the open question, or the last round's "Must change" list, and stop.
 - **The DEV answers:** record the answer verbatim in `tech-review.md` under the round that asked, with who and the date. Then run `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`, which resets the round counter. Revise the solution to follow the answer, and review again from step 4.
 
+**Back from build.** An Intent escalated from `building` can also come back here, when the DEV moves it to `solution-proposed` because approved content has to change: a reject at Output Review that changes an acceptance criterion, or a fix that needs a new Boundary or diagram. Then edits to the locked content are expected. Make the change the DEV's note asks for, in `intent.md`, `solution.md` or `design/`, keep the Development Tasks already `done` as they are, add tasks for the new work, and review again from step 4. A new approval locks the new content.
+
 ## Report and stop
 
 ```

@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import commits, gates, gitutil, preflight, prs, publish, workspace
-from .trail import COMPLEXITY_RULES, STATES, Trail, all_intents, waiting_on
+from . import commits, gates, gitutil, preflight, prs, publish, review, workspace
+from .trail import COMPLEXITY_RULES, LOCKED_CHANGE, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
 
@@ -103,8 +103,10 @@ def cmd_status(a: argparse.Namespace) -> Any:
         state = t.load()
         state["waiting_on"] = _waiting_on(cfg, state)
         state["changed_since_review"] = t.changed_since_review(state)
+        state["locked_changes"] = t.locked_changes(state)
         ahead = commits.unpushed(cfg)
-        return {"message": _status_line(state) + commits.unpushed_note(ahead), **state, "trail_unpushed": ahead}
+        locked = "".join("\n! " + LOCKED_CHANGE.format(part=part) for part in state["locked_changes"])
+        return {"message": _status_line(state) + locked + commits.unpushed_note(ahead), **state, "trail_unpushed": ahead}
     items = all_intents(cfg)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)
@@ -138,6 +140,18 @@ def cmd_plan(a: argparse.Namespace) -> Any:
     if problems:
         raise FactoryError("plan.json is invalid:\n  - " + "\n  - ".join(problems))
     return {"message": f"{a.id} plan.json OK", "plan": t.plan()}
+
+
+def cmd_diff(a: argparse.Namespace) -> Any:
+    result = review.write_diff(Trail(_cfg(), a.id), a.since_review)
+    lines = [f"{r['patch']}: {r['changed_lines']} changed lines, {r['test_lines']} in tests"
+             for r in result["repos"].values()]
+    return {"message": "\n".join(lines), **result}
+
+
+def cmd_review_depth(a: argparse.Namespace) -> Any:
+    result = review.depth(Trail(_cfg(), a.id))
+    return {"message": f"{a.id}: {result['depth']} review ({result['reason']})", **result}
 
 
 def cmd_drift(a: argparse.Namespace) -> Any:
@@ -268,6 +282,17 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("action", choices=["check"])
     pl.add_argument("id")
     pl.set_defaults(func=cmd_plan)
+
+    df = sub.add_parser("diff", help="write the Intent diff of each plan repo as a patch file, and its size")
+    df.add_argument("id")
+    df.add_argument("--since-review", action="store_true",
+                    help="write review/fix-<repo>.patch: only what changed since the last review (a fix)")
+    df.set_defaults(func=cmd_diff)
+
+    rv = sub.add_parser("review", help="the Code Review depth for the Intent's diff")
+    rv.add_argument("action", choices=["depth"])
+    rv.add_argument("id")
+    rv.set_defaults(func=cmd_review_depth)
 
     dr = sub.add_parser("drift", help="cited files that changed between design and the build's base commit")
     dr.add_argument("id")

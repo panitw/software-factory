@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import commits, frontmatter
+from . import commits, frontmatter, gitutil
 from .config import Config
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, write_json
 
@@ -150,6 +150,7 @@ class Trail:
             state["last_review"] = None
         if to == "solution-approved":
             state["plan_fingerprint"] = self.plan_fingerprint()
+            state["content_fingerprint"] = self.content_fingerprint()
         if to == "broken-down":
             if not note.strip():
                 raise FactoryError(f"{self.id}: record the DEV's decision with --note (approved as proposed, or what changed)")
@@ -323,6 +324,40 @@ class Trail:
                              for t in plan["tasks"]]
         return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
+    def content_fingerprint(self) -> dict[str, str]:
+        """A hash per part of the content the DEV approves with the Technical Solution, so build can't
+        change what was approved: intent.md's Goal, acceptance criteria, Edge-Case Matrix and Out of scope,
+        solution.md's Boundaries, and every file in design/. Line endings and surrounding blank lines don't count."""
+        def digest(data: str | bytes | None) -> str:
+            raw = (data or "").encode() if not isinstance(data, bytes) else data
+            return hashlib.sha256(raw.replace(b"\r\n", b"\n").strip(b"\n")).hexdigest()
+        parts: dict[str, str] = {}
+        for name, headings in LOCKED_SECTIONS.items():
+            path = self.file(name)
+            text = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
+            for heading in headings:
+                parts[f"{name} {heading}"] = digest(_section(text, heading))
+        design = self.file("design")
+        for path in sorted(p for p in design.rglob("*") if p.is_file()) if design.is_dir() else []:
+            parts[path.relative_to(self.dir).as_posix()] = digest(path.read_bytes())  # byte for byte
+        return parts
+
+    def locked_changes(self, state: dict[str, Any]) -> list[str]:
+        """The approved parts that changed since approval. None while no approved content is locked: before the
+        first approval, for older Intents, and while the DEV has the design redone (back in solution-proposed)."""
+        approved = state.get("content_fingerprint")
+        if not approved or not self.content_locked(state):
+            return []
+        now_parts = self.content_fingerprint()
+        return sorted(p for p in set(approved) | set(now_parts) if approved.get(p) != now_parts.get(p))
+
+    @staticmethod
+    def content_locked(state: dict[str, Any]) -> bool:
+        if state["state"] == "escalated":
+            came_from = next((h["from"] for h in reversed(state["history"]) if h["to"] == "escalated"), None)
+            return came_from == "building"
+        return state["state"] in LOCKED_STATES
+
     def plan_problems(self) -> list[str]:
         try:
             plan = self.plan()
@@ -411,6 +446,46 @@ def diagram_problems(t: Trail) -> list[str]:
     return problems
 
 
+def coverage_problems(t: Trail, changes: dict[str, list[str]]) -> list[str]:
+    """coverage.json maps every EC-n to at least one test: in a plan repo, in a file the repo tracks or the
+    Intent adds, whose text contains the test's name. `changes` are the changed files per plan repo."""
+    rows, problems = _parse_matrix(t)
+    if problems:
+        return problems
+    cover = read_json(t.file("coverage.json"))
+    if cover is None:
+        return ["coverage.json is missing: build maps each Edge-Case Matrix row to the test that covers it"]
+    if not isinstance(cover, dict):
+        return ["coverage.json must map each EC-n to a list of {repo, file, test}"]
+    plan_repos = {r["name"] for r in t.plan()["repos"]}
+    for ec in [r["ec"] for r in rows]:
+        entries = cover.get(ec)
+        if not entries:
+            problems.append(f"{ec} has no test in coverage.json")
+            continue
+        for entry in entries if isinstance(entries, list) else [entries]:
+            problem = _coverage_entry_problem(t, entry, plan_repos, changes)
+            if problem:
+                problems.append(f"{ec}: {problem}")
+    return problems
+
+
+def _coverage_entry_problem(t: Trail, entry: Any, plan_repos: set[str], changes: dict[str, list[str]]) -> str:
+    """What's wrong with one {repo, file, test} entry of coverage.json, or "" when it names a real test."""
+    if not (isinstance(entry, dict) and all(entry.get(k) for k in ("repo", "file", "test"))):
+        return f"each entry needs repo, file and test: {entry!r}"
+    repo, rel, test = entry["repo"], entry["file"], entry["test"]
+    if repo not in plan_repos:
+        return f"{repo} is not a plan repo"
+    path = t.cfg.repo_path(repo) / rel
+    in_repo = rel in changes.get(repo, []) or gitutil.ok(t.cfg.repo_path(repo), "ls-files", "--error-unmatch", "--", rel)
+    if not (safe_relative(rel) and in_repo and path.is_file()):
+        return f"{repo}/{rel} is not in the repo"
+    if not re.search(r"(?<!\w)" + re.escape(test) + r"(?!\w)", path.read_text(encoding="utf-8", errors="replace")):
+        return f"{test!r} is not in {repo}/{rel}"  # a whole name: test_run isn't test_run_twice
+    return ""
+
+
 def read_at(t: Trail) -> dict[str, str]:
     """repo -> the commit design read it at, from the '## Read at' table of impact.md."""
     rows = section_table(t.file("impact.md"), "Read at", ("repo",))
@@ -472,6 +547,11 @@ def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
     return problems
 
 
+# What the DEV approves with the Technical Solution, besides plan.json and design/ (see content_fingerprint).
+LOCKED_SECTIONS = {"intent.md": ("Goal", "Acceptance criteria", "Edge-Case Matrix", "Out of scope"),
+                   "solution.md": ("Boundaries",)}
+LOCKED_STATES = ("solution-approved", "building", "gate-passed", "in-review", "accepted", "merged", "published")
+LOCKED_CHANGE = "{part} changed after the DEV approved it"
 CONFLICT_RE = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
 
 

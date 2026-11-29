@@ -29,6 +29,7 @@ checklist = "default"                    # or a path to your own definition-of-r
 confirm_solution = true                  # DEV approves the Technical Solution before build
 max_review_rounds = 2                    # AI Technical Review rounds before the DEV is pulled in
 # max_repair_rounds = 3                  # may only be lowered against the enterprise Gate Rules
+# code_review = "auto"                   # auto | quick | thorough: which Review Lenses run (auto: by diff size)
 
 [gates]
 # Tighten-only additions to the enterprise Gate Rules:
@@ -50,6 +51,7 @@ local_dir = "published"
 # app = "PAY"
 # mode = "write"                         # write | read (default read)
 # api_spec = "api/openapi.yaml"
+# tests = ["tests/**", "**/*_test.go"]   # what counts as test code when sizing a diff (default: common layouts)
 # gates = [
 #   { kind = "test", run = ["go", "test", "./..."] },
 #   { kind = "lint", run = ["golangci-lint", "run"] },

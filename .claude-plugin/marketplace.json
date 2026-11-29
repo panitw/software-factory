@@ -8,7 +8,7 @@
     {
       "name": "software-factory",
       "source": "./",
-      "description": "Software Factory v0.4: Development Loop skills (/factory) with a deterministic helper."
+      "description": "Software Factory v0.5: Development Loop skills (/factory) with a deterministic helper."
     }
   ]
 }

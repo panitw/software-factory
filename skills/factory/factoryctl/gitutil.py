@@ -1,7 +1,9 @@
 """Thin wrappers over the git CLI. Every argument is passed as argv; nothing goes through a shell."""
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .util import FactoryError
@@ -97,3 +99,36 @@ def is_merged(repo: Path, branch: str, into: str) -> bool:
 
 def user_name(repo: Path) -> str:
     return git(repo, "config", "user.name", check=False).strip() or "unknown"
+
+
+def untracked(repo: Path) -> list[str]:
+    """Untracked files that aren't ignored."""
+    return [p for p in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
+
+
+def snapshot(repo: Path) -> str:
+    """A tree object of the working tree as it is now: tracked and untracked files, ignored ones left out.
+    Built in a throwaway index, so the repo's own index and staging are untouched."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        for args in (["add", "-A", "--", "."], ["write-tree"]):
+            proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env)
+            if proc.returncode != 0:
+                raise FactoryError(f"git {args[0]} failed in {repo.name}: {proc.stderr.strip()[:300]}")
+    return proc.stdout.strip()
+
+
+def patch(repo: Path, start: str, end: str) -> str:
+    """A unified diff between two commits or trees (see snapshot)."""
+    return git(repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", start, end)
+
+
+def line_counts(repo: Path, start: str, end: str) -> dict[str, int]:
+    """Changed lines (added + deleted) per file between two commits or trees; binary files count 0."""
+    counts: dict[str, int] = {}
+    for entry in git(repo, "diff", "--numstat", "--no-renames", "-z", start, end).split("\0"):
+        if not entry:
+            continue  # -z: one "<added>\t<deleted>\t<path>" per entry, the path unquoted
+        added, deleted, rel = entry.split("\t", 2)
+        counts[rel] = (int(added) if added.isdigit() else 0) + (int(deleted) if deleted.isdigit() else 0)
+    return counts

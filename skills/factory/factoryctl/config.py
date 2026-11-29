@@ -14,7 +14,7 @@ CONFIG_NAME = "factory.toml"
 BUNDLED_GATE_RULES = Path(__file__).resolve().parent.parent / "references" / "gate-rules.default.toml"
 BUNDLED_CHECKLIST = Path(__file__).resolve().parent.parent / "references" / "definition-of-ready.md"
 
-KNOWN_CHECKS = {"repo-gates", "scope", "secrets", "dependencies", "findings"}
+KNOWN_CHECKS = {"repo-gates", "scope", "secrets", "dependencies", "coverage", "findings"}
 LIST_RULES = ("required_checks", "required_gate_kinds", "dependency_manifests", "secret_patterns")
 NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 
@@ -24,7 +24,7 @@ SECTIONS: dict[str, dict[str, type]] = {
     "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
-    "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int},
+    "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int, "code_review": str},
     "gates": {
         "required_checks": list,
         "required_gate_kinds": list,
@@ -41,6 +41,7 @@ CHOICES = {
     ("knowledge", "existing_apps"): {"confluence", "local"},
     ("publish", "target"): {"confluence", "local"},
     ("publish", "diagrams"): {"mermaid-macro", "image"},
+    ("loop", "code_review"): {"auto", "quick", "thorough"},
 }
 DEFAULTS: dict[str, dict[str, Any]] = {
     "workspace": {"git_host": "none", "git_org": "", "base_branch": "",
@@ -48,11 +49,14 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": ""},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},
-    "loop": {"confirm_solution": True, "max_review_rounds": 2},
+    "loop": {"confirm_solution": True, "max_review_rounds": 2, "code_review": "auto"},
     "gates": {},
     "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published"},
 }
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Paths counted as tests when sizing a diff; [repos.<name>] tests replaces them for one repo.
+DEFAULT_TEST_GLOBS = ["tests/**", "test/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*_test.go",
+                      "**/*.test.*", "**/*.spec.*", "**/__tests__/**", "src/test/**"]
 
 
 def _is(value: Any, kind: type) -> bool:
@@ -202,10 +206,13 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"repo name '{name}' is invalid")
             continue
         for key in repo:
-            if key not in ("app", "mode", "api_spec", "gates"):
+            if key not in ("app", "mode", "api_spec", "gates", "tests"):
                 errors.append(f"unknown key repos.{name}.{key}")
         repo.setdefault("mode", "read")
         repo.setdefault("gates", [])
+        tests = repo.setdefault("tests", list(DEFAULT_TEST_GLOBS))
+        if not (isinstance(tests, list) and all(isinstance(g, str) and safe_relative(g) for g in tests)):
+            errors.append(f"repos.{name}.tests must be a list of relative globs inside the repo")
         if repo.get("app") not in app_names:
             errors.append(f"repo '{name}' must name a configured app (got {repo.get('app')!r})")
         if repo["mode"] not in ("read", "write"):
@@ -318,6 +325,12 @@ def merge_rules(base: dict[str, Any], gates: dict[str, Any], loop: dict[str, Any
                 errors.append(f"gates.{key} must contain strings")
             elif item not in eff[key]:
                 eff[key].append(item)
+    listed = gates.get("required_checks")
+    if isinstance(listed, list):
+        dropped = [c for c in base["required_checks"] if c not in listed]
+        if dropped:
+            errors.append(f"gates.required_checks leaves out {dropped}, which the enterprise Gate Rules require; "
+                          "a workspace may add checks but never remove one (list them all, or leave the key out)")
     unknown = set(eff["required_checks"]) - KNOWN_CHECKS
     if unknown:
         errors.append(f"unknown required_checks {sorted(unknown)}")
