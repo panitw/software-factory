@@ -50,6 +50,7 @@ local_dir = "published"
 # app = "PAY"
 # mode = "write"                         # write | read (default read)
 # api_spec = "api/openapi.yaml"
+# tests = ["tests/**", "**/*_test.go"]   # what counts as test code when sizing a diff (default: common layouts)
 # gates = [
 #   { kind = "test", run = ["go", "test", "./..."] },
 #   { kind = "lint", run = ["golangci-lint", "run"] },

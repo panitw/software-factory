@@ -269,6 +269,11 @@ class ConfigTests(TempCase):
         msg = str(ctx.exception)
         for part in ("workspace.nme", "git_host", "[extra]", "must name a configured app", "argv"):
             self.assertIn(part, msg)
+        with self.assertRaises(ConfigError) as ctx:
+            cfgmod.validate({"apps": [{"name": "PAY"}], "loop": {"code_review": "deep"},
+                             "repos": {"pay-api": {"app": "PAY", "tests": ["../other/**"]}}})
+        for part in ("repos.pay-api.tests must be a list of relative globs", "loop.code_review"):
+            self.assertIn(part, str(ctx.exception))
 
     def test_custom_checklist_must_exist(self):
         w = Workspace(self.tmp, knowledge='[readiness]\nchecklist = "dor.md"')
@@ -1341,6 +1346,42 @@ class DriftTests(TempCase):
         w.run("branch", "create", "PAY-1")
         result = w.run("drift", "PAY-1")
         self.assertEqual(result["drift"], {})
+
+
+class DiffTests(TempCase):
+    def test_diff_writes_a_patch_per_repo_and_counts_lines_without_tests(self):
+        w = Workspace(self.tmp)
+        override = [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]
+        repos = [{"name": "pay-api", "paths": ["src/**", "tests/**"]}, {"name": "pay-deploy", "paths": ["k8s/**"]}]
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.write("plan.json", json.dumps({"repos": repos, "read_overrides": override,
+                                         "tasks": [task(1, repos=("pay-api", "pay-deploy"))]}))
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+        w.run("branch", "create", "PAY-1")
+        w.change("src/app.py", "def run():\n    return 2\n")  # committed: one line changed
+        w.change("src/extra.py", "a = 1\nb = 2\n", commit=False)  # untracked: two lines
+        w.change("tests/test_new.py", "x = 1\ny = 2\nz = 3\n", commit=False)  # a test: not counted
+        w.change("debug.log", "noise\n", commit=False)
+        exclude = Path(git(w.ws / "pay-api", "rev-parse", "--absolute-git-dir").strip()) / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("*.log\n")  # ignored: not in the diff
+        w.change("k8s/app.yaml", "replicas: 2\n", repo="pay-deploy")
+        result = w.run("diff", "PAY-1")
+        self.assertEqual(result["repos"]["pay-api"]["changed_lines"], 4)
+        self.assertEqual(result["repos"]["pay-api"]["test_lines"], 3)
+        self.assertEqual(result["repos"]["pay-deploy"]["changed_lines"], 2)
+        patch = (w.trail() / "review" / "diff-pay-api.patch").read_text()
+        for part in ("+    return 2", "+b = 2", "+z = 3"):
+            self.assertIn(part, patch)
+        self.assertNotIn("noise", patch)
+        self.assertTrue((w.trail() / "review" / "diff-pay-deploy.patch").exists())
+        self.assertEqual(result["changed_lines"], 6)
 
 
 class DemoTests(TempCase):

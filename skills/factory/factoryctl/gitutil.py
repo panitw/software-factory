@@ -97,3 +97,32 @@ def is_merged(repo: Path, branch: str, into: str) -> bool:
 
 def user_name(repo: Path) -> str:
     return git(repo, "config", "user.name", check=False).strip() or "unknown"
+
+
+def untracked(repo: Path) -> list[str]:
+    """Untracked files that aren't ignored."""
+    return [p for p in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
+
+
+def patch(repo: Path, base: str) -> str:
+    """A unified diff of the working tree against `base`, with every untracked (not ignored) file as new."""
+    out = git(repo, "diff", "--no-color", "--no-ext-diff", base)
+    for rel in untracked(repo):
+        proc = subprocess.run(["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", "--no-index", "--",
+                               "/dev/null", rel], capture_output=True, text=True)
+        out += proc.stdout  # exit 1 means "differs", which a new file always does
+    return out
+
+
+def line_counts(repo: Path, base: str) -> dict[str, int]:
+    """Changed lines (added + deleted) per file against `base`, untracked files included; binaries count 0."""
+    counts: dict[str, int] = {}
+    for line in git(repo, "diff", "--numstat", "--no-renames", base).splitlines():
+        added, deleted, rel = line.split("\t", 2)
+        counts[rel] = (int(added) if added.isdigit() else 0) + (int(deleted) if deleted.isdigit() else 0)
+    for rel in untracked(repo):
+        try:
+            counts[rel] = len((repo / rel).read_text(encoding="utf-8").splitlines())
+        except (UnicodeDecodeError, OSError):
+            counts[rel] = 0
+    return counts
