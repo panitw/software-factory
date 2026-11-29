@@ -1,4 +1,4 @@
-# Software Factory v0.4: the Development Loop as agent skills
+# Software Factory v0.5: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v0.4-development-loop.md](docs/spec/v0.4-development-loop.md).
+- **Design:** [docs/spec/v0.5-development-loop.md](docs/spec/v0.5-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **v0.3 replaces the v0.2 engine** (Codex in Docker) entirely ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -137,7 +137,7 @@ factoryctl status [ID]              # each Intent's state and what it waits on
 
 ## Principles
 
-- **The Quality Gate is deterministic.** It runs each repo's tests and lint, as argv from `factory.toml` and never through a shell, plus checks on scope, secrets, dependencies and Blocking Findings. The AI never decides whether the gate passes.
+- **The Quality Gate is deterministic.** It runs each repo's tests and lint, as argv from `factory.toml` and never through a shell, plus checks on scope (including content locked at approval), secrets, dependencies, test coverage of every Edge-Case Matrix row, and Blocking Findings. The AI never decides whether the gate passes.
 - **Gate Rules come from the organisation's Tech Gov KB.** A workspace can tighten them, never loosen them.
 - **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths, dependencies or Development Tasks in `plan.json` fails the Quality Gate.
 - **The DEV gives the Output Review Verdict** (accept or reject), after agreeing it with the PO, BA and QA outside the factory.
@@ -147,7 +147,7 @@ factoryctl status [ID]              # each Intent's state and what it waits on
 
 ## Coming from BMAD
 
-v0.4 adopts several concepts from BMAD-Method's build skill. They are re-expressed in the factory's own vocabulary ([GLOSSARY.md](GLOSSARY.md)), and nothing from BMAD is bundled or required. The table shows how names map; it is not a compatibility claim.
+Since v0.4 the factory adopts several concepts from BMAD-Method's build skill. They are re-expressed in the factory's own vocabulary ([GLOSSARY.md](GLOSSARY.md)), and nothing from BMAD is bundled or required. The table shows how names map; it is not a compatibility claim.
 
 | BMAD | Software Factory |
 |---|---|
@@ -163,7 +163,7 @@ v0.4 adopts several concepts from BMAD-Method's build skill. They are re-express
 | `deferred-work.md` | Deferred Work, offered to the PO as candidate Stories |
 | Matrix Test Audit | the `coverage` check of the Quality Gate |
 
-The Review Lenses, Triage, Deferred Work and the `coverage` check arrive in v0.5 and v1.0 (GitHub #21).
+Triage and Deferred Work arrive in v1.0 (GitHub #21).
 
 ## Repository layout
 
