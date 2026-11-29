@@ -18,7 +18,16 @@ Each section below is for one audience. Send each role its section; the whole pa
 
 ### Deferred Work
 
-(from v1.0: work the review found worth doing outside this Intent, as candidate Stories for you to decide on)
+Work the review found worth doing outside this Intent, as candidate Stories for you to decide on. The factory creates no tickets.
+
+#### {{candidate Story title}}
+
+- App: {{APP}}
+- Why: {{the Finding}} ({{F-00n}})
+- Evidence: `{{repo/path:line}}`
+- Suggested acceptance criterion: {{…}}
+
+(or "None")
 
 ## For QA
 
@@ -54,7 +63,7 @@ Generated from `coverage.json` and the passing gate round `gates/round-{{NN}}.js
 
 ### Review summary
 
-Depth: {{quick | thorough}} ({{the reason from state.json review_depth}}) · Lenses run: {{names}} · Findings: {{n}} blocking (all resolved), {{n}} advisory.
+Depth: {{quick | thorough}} ({{the reason from state.json review_depth}}) · Lenses run: {{names}} · Findings raised: {{n}} · Triage: {{n}} false, {{n}} patched, {{n}} deferred, {{n}} escalated.
 
 ### Advisory Findings
 

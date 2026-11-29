@@ -28,7 +28,7 @@ The pack is organised by audience. Fill every part from the trail, and **never c
 
 - **For PO:**
   - **Acceptance criteria:** a row per `AC-n` from `intent.md`, verbatim, with its status and the `EC-n` rows that evidence it (the rows whose Refines names it). An `AC-n` is met only when every one of its rows has a test in `coverage.json` and the gate passed.
-  - **Deferred Work:** leave the placeholder; Triage fills it from v1.0.
+  - **Deferred Work:** one candidate Story per Finding Triage routed `defer` (`factoryctl finding list <ID> --json`: `route` is `defer`, and `story` holds the title, App and suggested acceptance criterion). Give each its title, why (the Finding and its id), evidence (the `repo/path:line` it cites), App and suggested acceptance criterion, for the PO to discuss at Output Review. Write "None" when there are none. The factory never creates tickets: the PO decides, and a Story they create comes back through intake as an ordinary Source Issue.
 - **For QA:**
   - **Edge-Case Matrix and its tests:** every row of the matrix in `intent.md`, verbatim, with its tests taken from `coverage.json` (`<repo>/<file>::<test>`) and its Origin. Name the passing gate round (`gates/round-NN.json`). It records each repo's test command and exit code, not individual tests, so say that the round ran the suite, never that it ran a named test.
   - **Assumed rows to confirm:** each row with Origin `assumed`, and the outcome assumed.
@@ -36,8 +36,8 @@ The pack is organised by audience. Fill every part from the trail, and **never c
 - **For DEV / BA:**
   - **Approved diagrams:** every file listed under `## Diagrams` in `solution.md`, inline as Mermaid, as approved (the files in `design/`, which are locked).
   - **Boundaries:** from `solution.md`.
-  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and the Findings by severity from `findings.json`.
-  - **Advisory Findings:** from `findings.json`, each with the lens that raised it.
+  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and from `findings.json` how many Findings were raised and how Triage settled them (false, patched, deferred, escalated).
+  - **Advisory Findings:** from `findings.json`, each with the lens that raised it, other than the deferred ones (they're under For PO).
   - **Quality Gate:** the latest round number, the Repair Rounds (`repair_rounds`) and the Output Review rejections (`rejections`), all from `state.json`.
   - **What changed:** per repo, the files and the line counts from `factoryctl diff <ID>` (tests excluded), with a one-line summary.
   - **Try it locally:** the branch per repo and the commands to run.
@@ -64,7 +64,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
 ### `merged`: Publish (only after the DEV says yes)
 
 1. **Ask the DEV:** "All PRs for <ID> merged. Publish the Delivery Record and App pages now?" Continue only on yes. If the DEV's current message already asks to publish, or says yes to this offer, that is the yes. Don't ask again.
-2. **Write the Delivery Record.** Fill `../factory/templates/delivery.md` into `.software-factory/intents/<ID>/delivery.md`: the final Intent, Complexity and why (`complexity_rules` and `complexity_note` in `state.json`), a summary of the Technical Solution, Development Tasks, gate results, Verdict (`accepted by <name>, <date>` from `state.json`) and PR links. Take the PR links from `state.json` `repos.<repo>.pr`, which `pr status` updates when the PRs merge.
+2. **Write the Delivery Record.** Fill `../factory/templates/delivery.md` into `.software-factory/intents/<ID>/delivery.md`: the final Intent, Complexity and why (`complexity_rules` and `complexity_note` in `state.json`), a summary of the Technical Solution, Development Tasks, gate results, Verdict (`accepted by <name>, <date>` from `state.json`) and PR links. Take the PR links from `state.json` `repos.<repo>.pr`, which `pr status` updates when the PRs merge. Leave its Deferred Work section to the helper: `publish plan` writes it from the deferred Findings, so the record and the Jira comment carry the same candidate Stories.
 3. **Plan the targets.** Run `factoryctl publish plan <ID>` and `factoryctl publish local <ID>`. The second writes any `record:` and `local:` targets deterministically. Those files sit in the Factory Workspace or beside the Source Issue. Tell the DEV which files changed, so the team can commit them, and don't commit them yourself.
 4. **For each `jira:<KEY>` target:**
    - Add a comment to the issue with the content of `delivery.md`. If this is a Child Intent, the target is the parent's issue, so start the comment with "Child Intent <ID>".

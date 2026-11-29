@@ -44,13 +44,15 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`, which is a list. 
 
 ### 2. Create the branches (state `solution-approved`)
 
-The Development Tasks are already in `plan.json`: design wrote them, and the DEV approved them with the Technical Solution. Don't add, split, merge or reword them. If a Development Task can't be done as written, stop and tell the DEV, who can re-open the design (`escalated → solution-proposed`).
+The Development Tasks are already in `plan.json`: design wrote them, and the DEV approved them with the Technical Solution. Don't add, split, merge or reword them. If a Development Task can't be done as written, that's a `bad-plan`: record it as a Finding, triage and escalate it (step 4).
 
 Run `factoryctl plan check <ID>`, then `factoryctl branch create <ID>`. That switches each plan repo to the Intent branch, started from the latest Base Branch (fetched from `origin` when the repo has one), and moves the Intent to `building`. If it refuses because the fetch failed or the local Base Branch has unpushed commits, show the DEV its message and stop. Never push, reset or discard their commits yourself.
 
 **Drift.** `branch create` also refuses, creating no branch, when files cited in `impact.md` or `solution.md` changed on the Base Branch after design read them (the commits in `impact.md` `## Read at`). The approved solution may rest on code that has since moved. Show the DEV the list and stop:
 - **The DEV says continue:** run `factoryctl branch create <ID> --accept-drift --by dev --note "<their words>"`. The helper records the accepted drift.
-- **The DEV wants the design redone:** this version has no way back from `solution-approved` to design (it arrives in v1.0). Tell the DEV so; they decide how to proceed, for example by starting the Intent over.
+- **The DEV wants the design redone:** run `factoryctl intent advance <ID> solution-proposed --by dev --note "<the drift, in their words>"`. The approval is withdrawn, and `factory-design` revises the solution against the moved code; it goes through Technical Review and the DEV's approval again.
+
+Before you show the list, judge each moved file the way Triage judges a Finding (step 4): read what changed, and say whether the approved solution still holds (recommend continuing) or rests on code that is now different (a `bad-plan`: recommend having the design redone). The DEV decides.
 
 `factoryctl drift <ID>` shows the same list at any time after `branch create`.
 
@@ -87,7 +89,28 @@ Then run the **Review Lenses** for that depth. Each lens's full prompt is a file
 - **Lenses review by inspection only.** They never run builds, tests or code.
 - **The patch files are the evidence**, never the implementer's report.
 
-Record every finding a lens reports, as reported: `factoryctl finding add <ID> --severity blocking|advisory --source code-review --text "<lens>: <repo>/<path>:<line> <problem>"`. Advisory Findings go into the Review Pack and don't block. Until Triage arrives (v1.0), don't drop, merge or re-grade a lens's findings; if one is plainly wrong, record it anyway and resolve it with a note saying why.
+Record every finding a lens reports, as reported: `factoryctl finding add <ID> --severity blocking|advisory --source code-review --text "<lens>: <repo>/<path>:<line> <problem>"`. Then triage them.
+
+#### Triage
+
+Lenses over-report by design. Triage decides what each Finding is, and the helper records it; the lens's own severity doesn't count.
+
+1. **Check each Finding at the cited line**, in the code and the patch files, not from the lens's wording. Record a Finding that isn't real there: `factoryctl finding triage <ID> <F-id> --verdict false --note "<why, citing the code>"`. It's kept and marked, and it doesn't block the gate.
+2. **Group the real ones by root cause.** One cause behind several Findings is one group. The same location alone is not a shared root cause: two problems on one line can need two different fixes.
+3. **Route each group**, and record every Finding in it: `factoryctl finding triage <ID> <F-id> --verdict real --route <route> --group <name>`. The helper refuses two routes for one group.
+
+   | Route | When | What happens |
+   |---|---|---|
+   | `patch` | the fix is plain, and stays inside the approved plan and content | Blocking; fixed in a Repair Round (step 5) |
+   | `defer` | worth doing, but outside this Intent | Advisory; offered to the PO as Deferred Work. Add `--title "<candidate Story>" --app <APP> --ac "<a suggested acceptance criterion>"` |
+   | `intent-gap` | the Intent is ambiguous or silent on it: two defensible readings, or an edge case with no Edge-Case Matrix row | escalated to the DEV with a question with options |
+   | `bad-plan` | the Technical Solution is wrong: a Development Task, a Boundary or a diagram doesn't work for the code | escalated to the DEV, proposing the design be redone |
+
+   - **When unsure between `bad-plan` and `patch`, choose `bad-plan`.** A patch that quietly works around the design is the failure Triage exists to prevent.
+   - **A fix that would change approved content** (an `AC-n`, a matrix row, a Boundary, a diagram, the Goal or Out of scope) is `intent-gap` or `bad-plan`, never `patch`: build can't change locked content.
+4. **Escalate each `intent-gap` and `bad-plan` group at once**, before fixing anything: `factoryctl finding escalate <ID> --group <name>`. The Intent goes to `escalated` without spending a Repair Round. For an intent gap, write the question with options in your report. Then go to step 6.
+
+Re-check Findings from a reject Verdict (`output-review`) and from the gate the same way. A gate Finding about locked content is a `bad-plan` or an `intent-gap` group.
 
 **When the lenses run:**
 - **The first build pass:** at the depth `review depth` chose.
@@ -100,8 +123,10 @@ Record every finding a lens reports, as reported: `factoryctl finding add <ID> -
 
 1. **Have the open blocking Findings fixed** (source `code-review`, `output-review` or `gate`). You coordinate; the fixes are code, so dispatch them to an implementer with no prior context, as in step 3. Give it the trail path and the Finding ids, and nothing else. It reads the Findings with `factoryctl finding list <ID>`, fixes each one inside the approved plan, commits `<ID>: fix <F-id> <summary>`, and reports which it fixed. Then resolve each fixed Finding: `factoryctl finding resolve <ID> <F-id> --note "<what changed>"`. (Without sub-agents, do the fixes yourself after re-reading the trail and the Findings from disk.) Before dispatching, sort out the two cases below, which aren't fixes:
    - An `output-review` Finding is the DEV's decision after agreeing it with PO, BA and QA. It is fixed in the code when the approved content already allows the fix. Record it in `## Answers` (quoting the Finding, role DEV, the Finding id and the date) when it settles something there.
-   - **If the fix needs approved content to change** (an acceptance criterion, a matrix row, a Boundary, a diagram, the Goal or Out of scope), it can't be done in build. Don't edit the locked content. Tell the DEV: the change goes back through design, Technical Review and a new approval. In this version, the route there is through escalation: the gate's `scope` check fails while the change is pending, and after `max_repair_rounds` the Intent is `escalated`, from where the DEV moves it to `solution-proposed` (`factoryctl intent advance <ID> solution-proposed --by dev --note "<the change>"`). From v1.0, Triage routes it there at once.
-   - If a fix needs repos, paths or dependencies outside the approved plan, it isn't a fix either. Don't edit the plan: stop and tell the DEV, who has to re-approve it.
+   - **If the fix needs approved content to change** (an acceptance criterion, a matrix row, a Boundary, a diagram, the Goal or Out of scope), it can't be done in build. Don't edit the locked content: triage it as `intent-gap` or `bad-plan` and escalate it at once (step 4, Triage). The change then goes back through design, Technical Review and a new approval.
+   - If a fix needs repos, paths or dependencies outside the approved plan, it isn't a fix either. Triage it as `bad-plan` and escalate it.
+
+   Only Findings routed `patch` are fixed here.
 2. Re-review the fixes with the quick lens on the fix diff only (step 4, Repair Rounds), and record any new Finding.
 3. **Write `coverage.json`** in the trail, mapping every Edge-Case Matrix row to the test that covers it, read from the test code (never from memory or the implementer's report):
 
@@ -118,7 +143,11 @@ Record every finding a lens reports, as reported: `factoryctl finding add <ID> -
 ### 6. Hand back
 
 - **`gate-passed`:** tell the DEV the gate passed. Report the Development Tasks done, the commits per repo, and the number of advisory Findings. Then continue with `factory-accept` to prepare the Review Pack.
-- **`escalated`:** list the open Findings and what you tried, and stop. The DEV either fixes the problem and runs `factoryctl intent advance <ID> building --by dev`, or asks for a new Technical Solution (`… solution-proposed --by dev`).
+- **`escalated`:** say why, and stop.
+  - **From Triage** (`escalation` in `state.json`): an `intent-gap` comes with its question and options; a `bad-plan` with what in the solution doesn't work and why. List the group's Findings.
+  - **From the repair cap:** the open Findings and what was tried.
+
+  The DEV either answers or fixes it without changing approved content and runs `factoryctl intent advance <ID> building --by dev --note "<answer>"`, or has the design redone (`… solution-proposed --by dev --note "<why>"`). Record an answer to an intent gap in `## Answers` of `intent.md`.
 
 ## Resuming
 

@@ -1,4 +1,4 @@
-# Software Factory v0.5: the Development Loop as agent skills
+# Software Factory v1.0: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v0.5-development-loop.md](docs/spec/v0.5-development-loop.md).
+- **Design:** [docs/spec/v1.0-development-loop.md](docs/spec/v1.0-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **v0.3 replaces the v0.2 engine** (Codex in Docker) entirely ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -163,7 +163,6 @@ Since v0.4 the factory adopts several concepts from BMAD-Method's build skill. T
 | `deferred-work.md` | Deferred Work, offered to the PO as candidate Stories |
 | Matrix Test Audit | the `coverage` check of the Quality Gate |
 
-Triage and Deferred Work arrive in v1.0 (GitHub #21).
 
 ## Repository layout
 

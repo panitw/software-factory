@@ -192,8 +192,17 @@ def cmd_finding(a: argparse.Namespace) -> Any:
     if a.action == "resolve":
         f = t.resolve_finding(a.fid, a.note or "")
         return {"message": f"{a.id} {f['id']} resolved", **f}
+    if a.action == "escalate":
+        state = t.escalate_group(a.group)
+        return {"message": f"{a.id} → escalated ({state['escalation']['route']}, group {a.group})", **state}
+    if a.action == "triage":
+        story = {"title": a.title, "app": a.app, "ac": a.ac}
+        f = t.triage_finding(a.fid, a.verdict, a.route or "", a.group or "", a.note or "", story)
+        routed = f" → {f['route']} (group {f['group']})" if f.get("route") else ""
+        return {"message": f"{a.id} {f['id']} {f['verdict']}{routed}", **f}
     items = t.findings()
-    msg = "\n".join(f"{f['id']} {f['status']:<8} {f['severity']:<8} {f['source']:<13} {f['text']}" for f in items)
+    msg = "\n".join(f"{f['id']} {f['status']:<8} {f['severity']:<8} {f['source']:<13} "
+                    f"{(f.get('verdict') or '') + ('/' + f['route'] if f.get('route') else ''):<16} {f['text']}" for f in items)
     return {"message": msg or "no Findings", "findings": items}
 
 
@@ -331,6 +340,19 @@ def build_parser() -> argparse.ArgumentParser:
     fr.add_argument("--note")
     fl = fsub.add_parser("list")
     fl.add_argument("id")
+    fe = fsub.add_parser("escalate", help="take an intent-gap or bad-plan group to the DEV at once")
+    fe.add_argument("id")
+    fe.add_argument("--group", required=True)
+    ft = fsub.add_parser("triage", help="record whether a Finding is real, and its root-cause group and route")
+    ft.add_argument("id")
+    ft.add_argument("fid")
+    ft.add_argument("--verdict", required=True, choices=["real", "false"])
+    ft.add_argument("--route", choices=["patch", "defer", "intent-gap", "bad-plan"])
+    ft.add_argument("--group")
+    ft.add_argument("--note")
+    ft.add_argument("--title", help="defer: the candidate Story's title")
+    ft.add_argument("--app", help="defer: the App it belongs to")
+    ft.add_argument("--ac", help="defer: a suggested acceptance criterion")
     f.set_defaults(func=cmd_finding)
 
     v = sub.add_parser("verdict", help="the DEV's accept or reject at Output Review")
