@@ -371,7 +371,44 @@ class Trail:
                                     f"{Path(spec).name}, the file at api_spec = {spec!r}")
             if not path_matches(spec, paths_of.get(repo_dir.name, [])):
                 problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
-        return problems + task_problems(plan.get("tasks", []), names, parent_acs(self))
+        return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self)
+
+
+DIAGRAM_PREFIXES = {"sequence": "sequence-", "state": "state-", "activity": "activity-",
+                    "component": "component-", "data model": "data-"}
+
+
+def diagram_problems(t: Trail) -> list[str]:
+    """The diagrams listed under '## Diagrams' in solution.md are exactly the .mmd files in design/,
+    each named for its type. Whether a diagram was required is for Technical Review, not the helper."""
+    design = t.file("design")
+    files = {f"design/{p.name}" for p in design.glob("*.mmd")} if design.is_dir() else set()
+    path = t.file("solution.md")
+    body = _section(path.read_text(encoding="utf-8"), "Diagrams") if path.exists() else None
+    rows = _table(body or "")
+    header = next((r for r in rows if r and _plain(r[0]).lower() == "file"), None)
+    listed: dict[str, str] = {}
+    problems: list[str] = []
+    if header is not None:
+        cols = {_plain(name).lower(): i for i, name in enumerate(header)}
+        if "type" not in cols:
+            return ["the Diagrams table in solution.md needs a Type column"]
+        for r in rows[rows.index(header) + 1:]:
+            if not r or all(set(c) <= set("-: ") for c in r):
+                continue
+            name = _plain(r[0])
+            name = name if name.startswith("design/") else f"design/{name}"
+            listed[name] = _plain(r[cols["type"]]).lower() if cols["type"] < len(r) else ""
+    for name, kind in listed.items():
+        if name not in files:
+            problems.append(f"{name} is listed under Diagrams but missing from the trail")
+        prefix = DIAGRAM_PREFIXES.get(kind)
+        if prefix is None:
+            problems.append(f"{name} has type {kind!r}; the types are {', '.join(DIAGRAM_PREFIXES)}")
+        elif not Path(name).name.startswith(prefix):
+            problems.append(f"{name} is a {kind} diagram, so its file name starts with '{prefix}'")
+    problems += [f"{name} is not listed under '## Diagrams' in solution.md" for name in sorted(files - set(listed))]
+    return problems
 
 
 TASK_STATUSES = ("todo", "done")

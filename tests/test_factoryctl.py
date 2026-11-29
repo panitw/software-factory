@@ -969,6 +969,49 @@ class DevelopmentTaskTests(TempCase):
         self.assertFalse(result["checks"]["scope"]["passed"])
 
 
+DIAGRAMS = "## Diagrams\n\n| File | Type | Required because | Covers |\n|---|---|---|---|\n"
+
+
+class DiagramTests(TempCase):
+    def test_listed_diagrams_and_design_files_match(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.plan()
+        w.write("design/sequence-retry.mmd", "sequenceDiagram\n")
+        w.write("design/state-payment.mmd", "stateDiagram-v2\n")
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS +
+                "| `design/sequence-retry.mmd` | sequence | crosses the bank | AC-1, EC-1 |\n"
+                "| design/activity-refund.mmd | activity | three branches | AC-1 |\n")
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/activity-refund.mmd is listed under Diagrams but missing", error)
+        self.assertIn("design/state-payment.mmd is not listed under '## Diagrams' in solution.md", error)
+
+    def test_each_diagram_is_named_for_its_type(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.plan()
+        for name in ("flow-retry.mmd", "component-PAY.mmd", "data-PAY.mmd", "state-payment.mmd"):
+            w.write(f"design/{name}", "flowchart LR\n")
+        rows = ("| flow-retry.mmd | sequence | x | AC-1 |\n| component-PAY.mmd | C4 | x | AC-1 |\n"
+                "| data-PAY.mmd | data model | x | AC-1 |\n| state-payment.mmd | State | x | AC-1 |\n")
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS + rows)
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/flow-retry.mmd is a sequence diagram, so its file name starts with 'sequence-'", error)
+        self.assertIn("design/component-PAY.mmd has type 'c4'", error)
+        self.assertNotIn("data-PAY", error)
+        self.assertNotIn("state-payment", error)
+        (w.trail() / "design" / "flow-retry.mmd").rename(w.trail() / "design" / "sequence-retry.mmd")
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS + rows.replace("flow-retry", "sequence-retry").replace("C4", "component"))
+        w.run("plan", "check", "PAY-1")
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+
 class GateTests(TempCase):
     def test_gate_passes_and_records(self):
         w = Workspace(self.tmp)

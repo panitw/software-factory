@@ -61,7 +61,20 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
    - **Boundaries:** the Always and Never rules build must follow inside the planned paths, such as "Always reuse `RetryPolicy`" or "Never change the `/v1` response shape". Write only rules a reviewer can check in the diff. They come from the existing code, the Tech Gov KB and the Out of scope list. Build's implementer starts with no knowledge of this design, and the Boundaries are how it learns what it must not do.
 2. **Write the Design Artifacts** in `design/`:
    - **API spec** (only when an API changes, and the repo has an `api_spec`): the **whole** updated file at `design/api/<repo>/<file name of api_spec>`. Build copies it into the repo.
-   - **Sequence diagrams:** `design/sequence-<name>.mmd`, in Mermaid, one per changed flow that involves two or more of your components, or an external system. A client calling a single endpoint that answers on its own isn't worth a diagram.
+   - **Diagrams**, in Mermaid. Each one is evidence the DEV reviews before approving and that stays on record, so write every diagram whose trigger fires, and no others:
+
+     | Diagram | File | Required when |
+     |---|---|---|
+     | Sequence (`sequenceDiagram`) | `design/sequence-<name>.mmd` | a changed flow crosses two or more components, or an external system. A client calling one endpoint that answers on its own isn't enough |
+     | State (`stateDiagram-v2`) | `design/state-<entity>.mmd` | the change adds or changes a status, lifecycle or state field of an entity |
+     | Activity (`flowchart`) | `design/activity-<name>.mmd` | a business rule or AC has three or more decision branches, or is a multi-step process |
+     | Component (`flowchart`) | `design/component-<APP>.mmd` | the change adds, removes or rewires a component: a service, module, queue or external system, or a dependency between them. Draw the components as nodes and their dependencies as edges, and highlight what changes (`classDef changed`) |
+     | Data model (`erDiagram`) | `design/data-<APP>.mmd` | a schema changes: a new table, column or relation |
+
+     - Start each file with a comment naming the rows it covers: `%% covers: AC-1, EC-2, EC-3`.
+     - Draw what the code will do after the change, from the code you read. Don't draw an idealised design.
+     - List every diagram under `## Diagrams` in `solution.md`, with its type and the trigger that required it. `factoryctl plan check` refuses an unlisted `.mmd` file, a listed one that is missing, and a file named for another type. It can't tell whether a trigger fired: Technical Review checks that.
+   - **Edge-Case Matrix rows the code reveals.** Reading the code often shows cases the Source Issue never mentions: a timeout, a duplicate submission, a state the entity can already be in. Add each one to the matrix in `intent.md` with Origin `design`, and cite the code (`repo/path:line`) in the row's Then or in a note under the table. Never change a row whose outcome came from the source or an answer. If the code contradicts one, that's a question for the DEV (step 4).
    - **Decisions:** `design/decisions.md`. Each decision states its context, the choice, and the alternatives rejected. Write one only for a choice a future reader would ask about.
 
    App-level artifacts are published to the App's page and never committed. Only the API spec goes into a repo.
@@ -124,6 +137,7 @@ To ask the DEV, show:
   Development Tasks: <n>, DT-1 <title> … (in plan.json)
   Boundaries: <the Always and Never lines>
   Dependencies / read-repo changes: <none, or each with its reason>
+  Diagrams: <file (type)> …
   Design Artifacts: <list>
 Read .software-factory/intents/<ID>/solution.md. Approve, or tell me what to change.
 ```

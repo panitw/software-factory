@@ -62,7 +62,7 @@ Then it **drives PAY-1** without stopping:
 2. **Impact Analysis:** reads `published/PAY.md`, the stand-in for the App's Confluence page, and the `pay-api` code. It writes `impact.md`, with citations such as `src/pay/payments.py:5`.
 3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, with its **Boundaries** (Always / Never), then the Design Artifacts:
    - `design/api/pay-api/openapi.yaml`, the whole updated spec
-   - a `design/sequence-*.mmd` diagram
+   - a `design/sequence-*.mmd` diagram, listed under `## Diagrams` in `solution.md` with the rows it covers. Try adding an unlisted `design/state-payment.mmd` and running `factoryctl plan check PAY-1`: it's refused
    - `design/decisions.md`
 
    Last comes `plan.json`, limited to `pay-api` paths, with the **Development Tasks** (`DT-1`, `DT-2`, …), each naming its files, action and the `AC-n` it serves. Try emptying `tasks` and running `factoryctl intent advance PAY-1 solution-proposed`: it's refused.

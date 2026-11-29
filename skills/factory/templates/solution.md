@@ -39,10 +39,18 @@ Rules the implementation must follow inside the planned repos and paths. Code Re
 
 {{"None", or each one with its reason. Each also appears in plan.json and needs the DEV's approval.}}
 
+## Diagrams
+
+One row per `.mmd` file in `design/`, and no others; the helper checks both directions. Each file is named for its type (`sequence-`, `state-`, `activity-`, `component-`, `data-`). Write "None: no trigger fires" when none is required.
+
+| File | Type | Required because | Covers |
+|---|---|---|---|
+| `design/sequence-{{name}}.mmd` | sequence | {{the trigger that fired}} | {{AC-n, EC-n}} |
+
 ## Design Artifacts
 
 - `design/api/{{repo}}/{{file}}`: {{the full updated spec, committed at build}}
-- `design/sequence-{{name}}.mmd`: {{the flow it shows}}
+- the diagrams listed above
 - `design/decisions.md`: {{the decisions recorded}}
 
 ## Alternatives considered
