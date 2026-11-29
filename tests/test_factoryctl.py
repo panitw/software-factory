@@ -1385,6 +1385,13 @@ class DiffTests(TempCase):
         self.assertTrue((w.trail() / "review" / "diff-pay-deploy.patch").exists())
         self.assertEqual(result["changed_lines"], 6)
 
+    def test_unusual_file_names_are_still_matched_as_tests(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("tests/test_ชำระเงิน.py", "a = 1\nb = 2\n")  # git quotes such names without -z
+        result = w.run("diff", "PAY-1")
+        self.assertEqual((result["repos"]["pay-api"]["changed_lines"], result["repos"]["pay-api"]["test_lines"]), (0, 2))
+
 
 class ReviewDepthTests(TempCase):
     def test_auto_depth_follows_the_size_of_the_diff(self):
@@ -1432,6 +1439,41 @@ class ReviewDepthTests(TempCase):
         result = w.run("review", "depth", "PAY-1")
         self.assertEqual((result["depth"], result["setting"]), ("quick", "quick"))
 
+    def test_after_a_reject_the_full_set_runs(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        self.assertEqual(w.run("review", "depth", "PAY-1")["depth"], "quick")
+        w.run("gate", "run", "PAY-1")
+        w.write("review.md", "# Review Pack\n")
+        w.run("intent", "advance", "PAY-1", "in-review")
+        w.run("verdict", "PAY-1", "reject", "--reason", "wrong rounding")
+        result = w.run("review", "depth", "PAY-1")
+        self.assertEqual(result["depth"], "thorough")
+        self.assertIn("after a reject Verdict", result["reason"])
+
+    def test_a_fix_is_diffed_from_where_the_last_review_stopped(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        w.run("review", "depth", "PAY-1")
+        w.change("src/app.py", "def run():\n    return 3\n")  # the fix for a Finding
+        w.change("src/helper.py", "h = 1\n", commit=False)
+        result = w.run("diff", "PAY-1", "--since-review")
+        patch = (w.trail() / "review" / "fix-pay-api.patch").read_text()
+        self.assertIn("+    return 3", patch)
+        self.assertIn("-    return 2", patch)
+        self.assertNotIn("return 1", patch)
+        self.assertIn("+h = 1", patch)
+        self.assertEqual(result["repos"]["pay-api"]["patch"], ".software-factory/intents/PAY-1/review/fix-pay-api.patch")
+        git(w.ws / "pay-api", "add", "-A")
+        git(w.ws / "pay-api", "commit", "--quiet", "-m", "PAY-1: fix F-001")  # helper.py was reviewed untracked
+        w.change("src/app.py", "def run():\n    return 4\n")  # a second fix: only it is new
+        w.run("diff", "PAY-1", "--since-review")
+        patch = (w.trail() / "review" / "fix-pay-api.patch").read_text()
+        self.assertIn("+    return 4", patch)
+        self.assertNotIn("h = 1", patch)
+
 
 class CoverageTests(TempCase):
     def test_every_matrix_row_maps_to_a_test_that_exists(self):
@@ -1452,6 +1494,10 @@ class CoverageTests(TempCase):
                      "EC-1: pay-api/tests/test_gone.py is not in the repo", "EC-1: 'test_never_written' is not in pay-api/tests/test_app.py"):
             self.assertIn(part, problems)
         self.assertTrue(any("[coverage]" in f["text"] for f in w.run("finding", "list", "PAY-1")["findings"]))
+        w.write("coverage.json", json.dumps({"EC-1": [{"repo": "pay-api", "file": "tests/test_app.py", "test": "test_ru"}],
+                                             "EC-2": [{"repo": "pay-api", "file": "tests/test_new.py", "test": "test_two"}]}))
+        self.assertIn("'test_ru' is not in pay-api/tests/test_app.py",
+                      " ".join(w.run("gate", "run", "PAY-1")["checks"]["coverage"]["problems"]))  # a whole name only
         w.write("coverage.json", json.dumps({"EC-1": [{"repo": "pay-api", "file": "tests/test_app.py", "test": "test_run"}],
                                              "EC-2": [{"repo": "pay-api", "file": "tests/test_new.py", "test": "test_two"}]}))
         self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])
@@ -1464,14 +1510,17 @@ class CoverageTests(TempCase):
         result = w.run("gate", "run", "PAY-1")
         self.assertIn("coverage.json is missing", " ".join(result["checks"]["coverage"]["problems"]))
         base = cfgmod.load_rules(cfgmod.BUNDLED_GATE_RULES)
-        eff = cfgmod.merge_rules(base, {"required_checks": ["repo-gates", "scope"]}, {})  # a shorter list adds nothing
+        with self.assertRaises(ConfigError) as ctx:
+            cfgmod.merge_rules(base, {"required_checks": ["repo-gates", "scope", "secrets", "dependencies", "findings"]}, {})
+        self.assertIn("required_checks leaves out ['coverage']", str(ctx.exception))
+        eff = cfgmod.merge_rules(base, {"required_checks": base["required_checks"]}, {})
         self.assertIn("coverage", eff["required_checks"])
 
 
 class LockedContentTests(TempCase):
     SOLUTION = "# Solution\n\n## Boundaries\n\n- **Never:** change the /v1 response\n\n## Approach\n\nretry\n"
 
-    def approved(self) -> Workspace:
+    def approved(self, extra: dict[str, bytes] | None = None) -> Workspace:
         w = Workspace(self.tmp)
         w.to_verified()
         w.run("intent", "set", "PAY-1", "--complexity", "simple")
@@ -1479,6 +1528,8 @@ class LockedContentTests(TempCase):
         w.run("intent", "advance", "PAY-1", "analysed")
         w.write("solution.md", self.SOLUTION)
         w.write("design/sequence-retry.mmd", "sequenceDiagram\n  A->>B: charge\n")
+        for name, data in (extra or {}).items():
+            (w.trail() / name).write_bytes(data)
         w.write("solution.md", self.SOLUTION + DIAGRAMS + "| design/sequence-retry.mmd | sequence | x | AC-1 |\n")
         w.plan()
         w.run("intent", "advance", "PAY-1", "solution-proposed")
@@ -1506,6 +1557,21 @@ class LockedContentTests(TempCase):
                 w.write(name, (w.trail() / name).read_text().replace(old, new))
                 self.assertIn(f"{part} changed after the DEV approved it", self.scope(w))
                 self.assertIn(part, w.run("status", "PAY-1")["locked_changes"])
+
+    def test_a_binary_design_file_is_locked_byte_for_byte(self):
+        w = self.approved(extra={"design/logo.png": b"\x89PNG\xff\x00"})
+        (w.trail() / "design" / "logo.png").write_bytes(b"\x89PNG\xfe\x00")  # both bytes are invalid UTF-8
+        self.assertEqual(w.run("status", "PAY-1")["locked_changes"], ["design/logo.png"])
+
+    def test_no_lock_warning_while_the_design_is_being_redone(self):
+        w = self.approved()
+        w.write("intent.md", (w.trail() / "intent.md").read_text().replace("ac-1 holds", "ac-1 holds after review"))
+        for _ in range(3):
+            w.run("gate", "run", "PAY-1")
+        w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "the PO changed AC-1")
+        status = w.run("status", "PAY-1")
+        self.assertEqual(status["locked_changes"], [])
+        self.assertNotIn("changed after the DEV approved", status["message"])
 
     def test_assumptions_and_answers_stay_editable(self):
         w = self.approved()

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import gitutil
-from .trail import Trail, cites, coverage_problems, read_at, unmet_dependencies
+from .trail import LOCKED_CHANGE, Trail, cites, coverage_problems, read_at, unmet_dependencies
 from .util import FactoryError, now, path_matches, write_json
 from .workspace import manifest_branch
 
@@ -101,7 +101,7 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         fail("scope", "plan.json changed since the DEV approved it (repos, paths, dependencies or overrides); "
                       "re-approval is needed: DEV moves the Intent from escalated to solution-proposed")
     for part in trail.locked_changes(state):
-        fail("scope", f"{part} changed after the DEV approved it; approved content changes only through a new "
+        fail("scope", LOCKED_CHANGE.format(part=part) + "; approved content changes only through a new "
                       "Technical Review and approval: DEV moves the Intent from escalated to solution-proposed")
 
     changes: dict[str, list[str]] = {}

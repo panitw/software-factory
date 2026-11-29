@@ -7,6 +7,8 @@ Each file here is the full prompt for one **Review Lens**: an independent review
 | `quick` | `quick.md` |
 | `thorough` | `blind-hunter.md`, `edge-case-hunter.md`, `verification-gap.md`, `intent-alignment.md` |
 
+The lenses read `review/diff-<repo>.patch`, the whole Intent diff. When the quick lens re-reviews a Repair-Round fix, `factory-build` points it at `review/fix-<repo>.patch` instead, which holds only what changed since the last review; read those wherever a lens file says `diff-<repo>.patch`.
+
 `factoryctl review depth <ID>` picks the depth (`[loop] code_review`, or under `auto` the size of the diff).
 
 Rules for every lens:

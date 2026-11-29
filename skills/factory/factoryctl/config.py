@@ -325,6 +325,12 @@ def merge_rules(base: dict[str, Any], gates: dict[str, Any], loop: dict[str, Any
                 errors.append(f"gates.{key} must contain strings")
             elif item not in eff[key]:
                 eff[key].append(item)
+    listed = gates.get("required_checks")
+    if isinstance(listed, list):
+        dropped = [c for c in base["required_checks"] if c not in listed]
+        if dropped:
+            errors.append(f"gates.required_checks leaves out {dropped}, which the enterprise Gate Rules require; "
+                          "a workspace may add checks but never remove one (list them all, or leave the key out)")
     unknown = set(eff["required_checks"]) - KNOWN_CHECKS
     if unknown:
         errors.append(f"unknown required_checks {sorted(unknown)}")
