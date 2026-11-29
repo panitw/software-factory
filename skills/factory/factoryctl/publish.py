@@ -12,6 +12,10 @@ SECTIONS = [
     ("app-overview", "App overview (draft, generated from code)"),
     ("api-spec", "API spec"),
     ("sequence-diagrams", "Sequence diagrams"),
+    ("state-diagrams", "State diagrams"),
+    ("activity-diagrams", "Activity diagrams"),
+    ("component-diagrams", "Component diagrams"),
+    ("data-model", "Data model"),
     ("architecture-decisions", "Architecture decisions"),
     ("changelog", "Change log"),
 ]
@@ -114,9 +118,17 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
             if repo in cfg.repos and cfg.app_of(repo) == app:
                 lang = "yaml" if path.suffix in (".yaml", ".yml") else "json" if path.suffix == ".json" else ""
                 items["api-spec"][rel.as_posix()] = f"**{rel.as_posix()}**\n\n```{lang}\n{path.read_text(encoding='utf-8').rstrip()}\n```"
-    for path in sorted(design.glob("sequence-*.mmd")) if design.is_dir() else []:
-        key = f"{state['id']}/{path.name}"
-        items["sequence-diagrams"][key] = f"**{key}**\n\n```mermaid\n{path.read_text(encoding='utf-8').rstrip()}\n```"
+    for path in sorted(design.glob("*.mmd")) if design.is_dir() else []:
+        kind, _, subject = path.stem.partition("-")
+        diagram = f"```mermaid\n{path.read_text(encoding='utf-8').rstrip()}\n```"
+        if kind in ("sequence", "activity"):  # flows: one item per Intent, so they accumulate
+            key = f"{state['id']}/{path.name}"
+            items[f"{kind}-diagrams"][key] = f"**{key}**\n\n{diagram}"
+        elif kind == "state" and subject:  # one current diagram per entity
+            items["state-diagrams"][subject] = f"**{subject}** (as of {state['id']})\n\n{diagram}"
+        elif kind in ("component", "data") and subject == app:  # one current diagram per App
+            section = "component-diagrams" if kind == "component" else "data-model"
+            items[section][app] = f"**{app}** (as of {state['id']})\n\n{diagram}"
     decisions = design / "decisions.md"
     if decisions.is_file():
         items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{decisions.read_text(encoding='utf-8').rstrip()}"

@@ -1145,6 +1145,44 @@ class AcceptAndPublishTests(TempCase):
         self.assertEqual(w.run("publish", "mark", "PAY-1", "jira:PAY-1", "ok")["state"], "published")
 
 
+class AppPageDiagramTests(TempCase):
+    def publish(self, w: Workspace, iid: str, design: dict[str, str]) -> str:
+        w.run("intent", "new", iid, "--kind", "story", "--title", f"Change {iid}", "--source", str(w.source))
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        state_file = w.trail(iid) / "state.json"
+        state = json.loads(state_file.read_text())  # as if the Intent had run the whole loop
+        state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main", "base_sha": sha}})
+        state_file.write_text(json.dumps(state))
+        w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
+        for name, text in design.items():
+            w.write(f"design/{name}", text, iid)
+        w.run("publish", "local", iid)
+        return (w.ws / "published" / "PAY.md").read_text()
+
+    def test_flows_accumulate_and_structure_is_replaced(self):
+        w = Workspace(self.tmp)
+        self.publish(w, "PAY-1", {"sequence-retry.mmd": "sequenceDiagram\n  A->>B: v1\n",
+                                  "state-payment.mmd": "stateDiagram-v2\n  new --> paid\n",
+                                  "component-PAY.mmd": "flowchart LR\n  api --> bank\n",
+                                  "data-PAY.mmd": "erDiagram\n  PAYMENT {}\n"})
+        page = self.publish(w, "PAY-2", {"sequence-refund.mmd": "sequenceDiagram\n  A->>B: refund\n",
+                                         "activity-refund.mmd": "flowchart TD\n  a --> b\n",
+                                         "state-payment.mmd": "stateDiagram-v2\n  paid --> refunded\n",
+                                         "component-PAY.mmd": "flowchart LR\n  api --> ledger\n"})
+        for heading in ("## Sequence diagrams", "## State diagrams", "## Activity diagrams",
+                        "## Component diagrams", "## Data model"):
+            self.assertEqual(page.count(heading), 1, heading)
+        self.assertIn("**PAY-1/sequence-retry.mmd**", page)
+        self.assertIn("**PAY-2/sequence-refund.mmd**", page)
+        self.assertIn("**PAY-2/activity-refund.mmd**", page)
+        self.assertIn("paid --> refunded", page)
+        self.assertNotIn("new --> paid", page)  # the state diagram of Payment is replaced
+        self.assertIn("api --> ledger", page)
+        self.assertNotIn("api --> bank", page)  # one current component diagram per App
+        self.assertIn("PAYMENT {}", page)  # PAY-2 didn't change the data model, so PAY-1's stays
+        self.assertEqual(page.count("<!-- factory:item payment -->"), 1)
+
+
 class DemoTests(TempCase):
     def test_setup_seeds_a_solution_approved_intent(self):
         target = self.tmp / "demo"

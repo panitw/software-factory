@@ -61,8 +61,19 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
    - Then run `factoryctl publish mark <ID> jira:<KEY> ok`, or `failed --detail "<error>"`.
 5. **For each `confluence:<APP>` target** (page ID from `factory.toml` `[[apps]]`):
    - Read the page through the MCP.
-   - The page has factory-owned sections, each a level-2 heading: **API spec**, **Sequence diagrams**, **Architecture decisions** and **Change log**, plus **App overview (draft, generated from code)** when the trail has `design/app-<APP>.md`. Add a missing section at the end of the page only when this Intent has an item for it.
-   - Inside each section, an item starts with a bold key line: the App name for the overview, the API spec path, `<ID>/sequence-*.mmd` for a diagram, or the Intent ID for a decision. Replace the items with this Intent's keys and keep every other item.
+   - The page has factory-owned sections, each a level-2 heading: **API spec**, **Sequence diagrams**, **State diagrams**, **Activity diagrams**, **Component diagrams**, **Data model**, **Architecture decisions** and **Change log**, plus **App overview (draft, generated from code)** when the trail has `design/app-<APP>.md`. Add a missing section at the end of the page only when this Intent has an item for it.
+   - Inside each section, an item starts with a bold key line. Replace the items with this Intent's keys and keep every other item:
+
+     | Section | Key | So the section… |
+     |---|---|---|
+     | App overview | the App name | holds one draft |
+     | API spec | the API spec path | holds the current spec |
+     | Sequence diagrams, Activity diagrams | `<ID>/<file>` | accumulates, one item per Intent's flow |
+     | State diagrams | the entity, from `state-<entity>.mmd` | holds the current diagram of each entity |
+     | Component diagrams, Data model | the App name, from `component-<APP>.mmd` and `data-<APP>.mmd` | holds the App's one current diagram |
+     | Architecture decisions | the Intent ID | accumulates |
+
+     Only this App's `component-` and `data-` files go on its page. `publish local` applies the same keys, so the local target is the reference.
    - In Change log, append `<ID> · <date> · <title> · <PR links>`.
    - Diagrams go in as Mermaid when `publish.diagrams = "mermaid-macro"`. Otherwise use a rendered image, with the Mermaid source in a collapsed code block.
    - Never modify content outside these sections.
