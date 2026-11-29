@@ -89,6 +89,7 @@ For each child, write `.software-factory/intents/<child>/intent.md` from `../fac
 - **Acceptance criteria:** copy the parent's criteria from its row in `state.json` `breakdown`, verbatim. Renumber them from `AC-1`, and write the parent's number after each one, for example `(parent AC-3)`.
   - If a parent criterion is shared and only part of it belongs to this child, keep only that part and write `(part of parent AC-10)`. Never add behaviour.
   - Rewrite references to other criteria to this child's numbers, or to `parent AC-n` when the criterion is in another child.
+- **Edge-Case Matrix:** copy the parent's rows that refine this child's criteria, verbatim. Renumber them from `EC-1`, write the parent's number after each one (`(parent EC-4)`), and point Refines at this child's `AC-n`. A row that refines criteria in two children goes into both. Don't add rows here.
 - **Out of scope:** the parent's own exclusions, plus what each other child delivers (`PAY-3.2: emailing the receipt`).
 - **Assumptions** and **Answers:** copy the parent's rows that apply to this child, unchanged.
 

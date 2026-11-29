@@ -13,7 +13,15 @@ title: {{title}}
 
 ## Acceptance criteria
 
-- **AC-1** {{observable, testable; Given/When/Then where it helps}}
+- **AC-1** {{an observable, testable business statement, in the PO's words}}
+
+## Edge-Case Matrix
+
+For QA. Each row is one concrete input or state and its expected outcome, and refines at least one `AC-n`. Every `AC-n` needs at least one row. Origin is `source`, `answer <row>` (a row of Answers), `assumed` (also listed under Assumptions) or `design` (added by design, citing `repo/path:line`).
+
+| EC | Given | When | Then | Refines | Origin |
+|---|---|---|---|---|---|
+| EC-1 | {{input or state}} | {{action}} | {{expected outcome}} | AC-1 | source |
 
 ## Out of scope
 
@@ -21,7 +29,7 @@ title: {{title}}
 
 ## Assumptions
 
-- {{ASSUMED item: the assumption, and why it is safe. Confirmed at Output Review.}}
+- {{ASSUMED item or assumed EC-n row: the assumption, and why it is safe. Confirmed at Output Review.}}
 
 ## Answers
 

@@ -437,7 +437,7 @@ def _verified(t: Trail, state: dict, by: str) -> list[str]:
     missing = _needs("source.md", "intent.md", "readiness.md")(t, state, by)
     if missing:
         return missing
-    return _readiness(t)
+    return _readiness(t) + matrix_problems(t)
 
 
 def _needs_enrichment(t: Trail, state: dict, by: str) -> list[str]:
@@ -483,8 +483,80 @@ def parent_acs(t: Trail) -> list[str]:
     path = t.file("intent.md")
     if not path.exists():
         return []
-    m = re.search(r"^##\s+Acceptance criteria\s*$(.*?)(?=^##\s|\Z)", path.read_text(encoding="utf-8"), re.M | re.S)
-    return sorted({f"AC-{n}" for n in AC_RE.findall(m.group(1))} if m else set(), key=lambda a: int(a[3:]))
+    body = _section(path.read_text(encoding="utf-8"), "Acceptance criteria")
+    return sorted({f"AC-{n}" for n in AC_RE.findall(body)} if body else set(), key=lambda a: int(a[3:]))
+
+
+def _section(text: str, heading: str) -> str | None:
+    """The body of a '## <heading>' section, or None when there is no such section."""
+    m = re.search(r"^##\s+" + re.escape(heading) + r"\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return m.group(1) if m else None
+
+
+MATRIX_COLUMNS = ("given", "when", "then", "refines", "origin")
+MATRIX_ORIGINS = ("source", "answer", "assumed", "design")
+EC_RE = re.compile(r"EC-\d+")
+
+
+def _parse_matrix(t: Trail) -> tuple[list[dict[str, str]], list[str]]:
+    """The Edge-Case Matrix rows of intent.md, and what makes the table unreadable."""
+    path = t.file("intent.md")
+    body = _section(path.read_text(encoding="utf-8"), "Edge-Case Matrix") if path.exists() else None
+    rows = _table(body or "")
+    header = next((r for r in rows if r and _plain(r[0]).lower() in ("ec", "ec-n")), None)
+    if header is None:
+        return [], ["intent.md has no '## Edge-Case Matrix' table whose first column is 'EC'"]
+    cols = {_plain(name).lower(): i for i, name in enumerate(header)}
+    missing = [c for c in MATRIX_COLUMNS if c not in cols]
+    if missing:
+        return [], [f"Edge-Case Matrix is missing columns: {missing}"]
+    out = []
+    for r in rows[rows.index(header) + 1:]:
+        if not r or all(set(c) <= set("-: ") for c in r):
+            continue  # the |---| separator
+        out.append({name: _plain(r[cols[name]]) if cols[name] < len(r) else "" for name in MATRIX_COLUMNS}
+                   | {"ec": _plain(r[0])})
+    return out, []
+
+
+def matrix_rows(t: Trail) -> list[dict[str, str]]:
+    rows, problems = _parse_matrix(t)
+    if problems:
+        raise FactoryError("; ".join(problems))
+    return rows
+
+
+def matrix_problems(t: Trail) -> list[str]:
+    """Every AC-n is refined by at least one well-formed Edge-Case Matrix row, and every row by an AC-n."""
+    acs = parent_acs(t)
+    if not acs:
+        return ["intent.md has no AC-n under '## Acceptance criteria'"]
+    rows, problems = _parse_matrix(t)
+    if problems:
+        return problems
+    if not rows:
+        return ["the Edge-Case Matrix has no rows"]
+    seen: set[str] = set()
+    refined: set[str] = set()
+    for row in rows:
+        ec = row["ec"]
+        if not EC_RE.fullmatch(ec):
+            problems.append(f"{ec!r} is not a row id (EC-1, EC-2, …)")
+            continue
+        if ec in seen:
+            problems.append(f"duplicate row {ec}")
+        seen.add(ec)
+        problems += [f"{ec} has an empty {name.title()}" for name in ("given", "when", "then") if not row[name]]
+        if row["origin"].split(" ")[0].lower() not in MATRIX_ORIGINS:
+            problems.append(f"{ec} Origin {row['origin']!r} must be one of {', '.join(MATRIX_ORIGINS)}")
+        if RANGE_RE.search(row["refines"]):
+            problems.append(f"{ec}: list each acceptance criterion (AC-1, AC-2, …), not a range")
+        names = sorted({f"AC-{n}" for n in AC_RE.findall(row["refines"])}, key=lambda a: int(a[3:]))
+        if not names:
+            problems.append(f"{ec} refines no acceptance criterion")
+        problems += [f"{ec} refines {a}, which is not an acceptance criterion" for a in names if a not in acs]
+        refined |= set(names)
+    return problems + [f"{a} is not refined by any Edge-Case Matrix row" for a in acs if a not in refined]
 
 
 def _parse_breakdown(t: Trail) -> tuple[list[dict[str, Any]], list[str]]:

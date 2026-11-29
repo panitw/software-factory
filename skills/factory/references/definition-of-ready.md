@@ -21,13 +21,13 @@ An **Intent** passes Intent Verification only when every item below is `OK`, `AS
 | # | Item | Ready when… | Usually settled by | Severity if missing |
 |---|---|---|---|---|
 | 1 | Goal / user value | Who needs what, and why, fits in 1–2 sentences | Summary, description or Background, parent Epic | BLOCKER |
-| 2 | Acceptance criteria | Each criterion is observable and testable (could be written as Given/When/Then). No "works properly" | Acceptance criteria field or section, comments | BLOCKER |
+| 2 | Acceptance criteria | Each criterion is an observable, testable business statement the PO would recognise. No "works properly". The precise inputs and outcomes go in the Edge-Case Matrix | Acceptance criteria field or section, comments | BLOCKER |
 | 3 | Scope boundary | What's in and what's explicitly out is clear. No "etc." hiding work | Description, linked issues | CLARIFY (BLOCKER if an AC depends on it) |
 | 4 | Target system | It's known which Apps and repos change | Components and labels, the App pages, a code search | CLARIFY; the code usually settles it |
 | 5 | API contract | For API work: method, path, request and response fields with types, error codes, auth, or a pointer to an OpenAPI spec | Attachments, the repo's existing OpenAPI files | BLOCKER for new or changed public endpoints |
 | 6 | Data | The source and target of every field are known (table and column, or upstream system). Schema changes are identified | DB migration repo, existing models | BLOCKER if a schema change or data source is unknown |
 | 7 | Business rules & validation | Calculations, thresholds, statuses and validation rules are written down, with examples | Business logic section, description, BRS, comments | BLOCKER |
-| 8 | Error & edge cases | Behaviour for invalid input, not-found, duplicates, upstream failure and empty results is defined | Description, AC | CLARIFY; propose defaults that follow the existing code |
+| 8 | Error & edge cases | Behaviour for invalid input, not-found, duplicates, upstream failure and empty results is defined, as rows of the Edge-Case Matrix in `intent.md`. Cite the rows as evidence | Description, AC, the existing code | CLARIFY; propose defaults that follow the existing code |
 | 9 | Dependencies | Blocking issues are done (or the plan doesn't need them). Required access, secrets and environments exist | Issue links and their status | BLOCKER if a blocking link is open |
 | 10 | Non-functional | Only when relevant: performance target, permissions, audit logging, PII handling | Description, Tech Gov KB | CLARIFY; BLOCKER for permission or PII rules |
 | 11 | UX reference | For UI work: a mockup, HTML or screenshot exists and matches the AC | Attachments, links | BLOCKER for UI work |

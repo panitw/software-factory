@@ -46,6 +46,17 @@ READY = textwrap.dedent("""\
     """)
 
 
+def intent_md(iid: str = "PAY-1", acs: tuple[str, ...] = ("AC-1",), rows: str | None = None, parent: str = "") -> str:
+    """An intent.md with acceptance criteria and an Edge-Case Matrix that refines each of them."""
+    if rows is None:
+        rows = "".join(f"| EC-{n} | a payment | it is retried | {ac} holds | {ac} | source |\n"
+                       for n, ac in enumerate(acs, start=1))
+    return (f"---\nid: {iid}\nparent: {parent}\ncomplexity:\n---\n\n## Goal\n\nRetry once.\n\n"
+            "## Acceptance criteria\n\n" + "".join(f"- **{ac}** {ac.lower()} holds\n" for ac in acs) +
+            "\n## Edge-Case Matrix\n\n| EC | Given | When | Then | Refines | Origin |\n|---|---|---|---|---|---|\n" + rows +
+            "\n## Out of scope\n\n- refunds\n")
+
+
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
 
@@ -176,15 +187,14 @@ class Workspace:
     def to_verified(self, iid: str = "PAY-1") -> None:
         self.run("intent", "new", iid, "--kind", "story", "--title", "Retry payment", "--source", str(self.source))
         self.write("source.md", "story", iid)
-        self.write("intent.md", "---\nid: PAY-1\ncomplexity: \n---\n# Goal\n", iid)
+        self.write("intent.md", intent_md(iid), iid)
         self.write("readiness.md", READY, iid)
         self.run("intent", "advance", iid, "verified")
 
     def to_split(self) -> None:
         """PAY-1 verified with three acceptance criteria and set Complicated."""
         self.to_verified()
-        self.write("intent.md", "---\nid: PAY-1\n---\n## Goal\n\n## Acceptance criteria\n\n"
-                   "- **AC-1** a\n- **AC-2** b\n- **AC-3** c\n\n## Out of scope\n\nAC-7 elsewhere\n")
+        self.write("intent.md", intent_md(acs=("AC-1", "AC-2", "AC-3")).replace("- refunds", "AC-7 elsewhere"))
         self.run("intent", "set", "PAY-1", "--complexity", "complicated", "--rule", "multiple-outcomes")
 
     def breakdown(self, rows: list[tuple[str, str, str]]) -> None:
@@ -613,7 +623,7 @@ class LifecycleTests(TempCase):
         w.write("readiness.md", READY.replace("| 11 | UX reference | N/A", "| 11 | UX reference | GAP-CLARIFY"))
         w.write("questions.md", "## BA\n1. Which screen?")
         w.run("intent", "advance", "PAY-1", "needs-enrichment")
-        w.write("intent.md", "i")
+        w.write("intent.md", intent_md())
         w.run("intent", "advance", "PAY-1", "verified", ok=False)
         w.write("readiness.md", READY)
         w.run("intent", "advance", "PAY-1", "verified")
@@ -807,7 +817,7 @@ class LifecycleTests(TempCase):
         w2.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w2.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
         self.assertIn("builds after PAY-1.1", w2.run("status", "PAY-1.2")["waiting_on"])
-        w2.write("intent.md", "---\nid: PAY-1.2\nparent: PAY-1\n---\n\n## Goal\n", "PAY-1.2")
+        w2.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
         w2.write("readiness.md", READY, "PAY-1.2")
         w2.run("intent", "advance", "PAY-1.2", "verified")
         w2.run("intent", "set", "PAY-1.2", "--complexity", "complicated", "--rule", "new-integration", ok=False)
@@ -839,7 +849,7 @@ class LifecycleTests(TempCase):
         w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
         for iid in ("PAY-1.1", "PAY-1.2"):
-            w.write("intent.md", f"---\nid: {iid}\nparent: PAY-1\n---\n## Goal\n", iid)
+            w.write("intent.md", intent_md(iid, parent="PAY-1"), iid)
             w.write("readiness.md", READY, iid)
             w.run("intent", "advance", iid, "verified")
         w.to_approved("PAY-1.2")
@@ -847,6 +857,66 @@ class LifecycleTests(TempCase):
         self.assertEqual(w.run("status", "PAY-1.2")["waiting_on"], "PAY-1.1 (verified) to merge")
         w.to_approved("PAY-1.1")
         w.run("branch", "create", "PAY-1.1")  # no dependency: builds at once
+
+
+class EdgeCaseMatrixTests(TempCase):
+    def verify(self, w: Workspace, text: str, ok: bool = True) -> dict:
+        w.write("intent.md", text)
+        return w.run("intent", "advance", "PAY-1", "verified", ok=ok)
+
+    def start(self) -> Workspace:
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story")
+        w.write("readiness.md", READY)
+        return w
+
+    def test_every_acceptance_criterion_needs_a_row(self):
+        w = self.start()
+        rows = "| EC-1 | a payment | it is retried | it succeeds | AC-1 | source |\n"
+        error = self.verify(w, intent_md(acs=("AC-1", "AC-2"), rows=rows), ok=False)["error"]
+        self.assertIn("AC-2 is not refined by any Edge-Case Matrix row", error)
+
+    def test_a_row_must_refine_an_existing_criterion(self):
+        w = self.start()
+        rows = ("| EC-1 | a payment | it is retried | it succeeds | AC-1 | source |\n"
+                "| EC-2 | a refund | it arrives | it is ignored | AC-9 | assumed |\n"
+                "| EC-3 | a refund | it arrives twice | it is ignored | – | assumed |\n")
+        error = self.verify(w, intent_md(rows=rows), ok=False)["error"]
+        self.assertIn("EC-2 refines AC-9, which is not an acceptance criterion", error)
+        self.assertIn("EC-3 refines no acceptance criterion", error)
+
+    def test_rows_need_given_when_then_and_their_own_id(self):
+        w = self.start()
+        rows = ("| EC-1 | a payment | it is retried |  | AC-1 | source |\n"
+                "| EC-1 | a refund | | it is ignored | AC-1 | assumed |\n"
+                "| E2 | a refund | it arrives | it is ignored | AC-1 | assumed |\n"
+                "| EC-4 | a refund | it arrives | it is ignored | AC-1 | guessed |\n")
+        error = self.verify(w, intent_md(rows=rows), ok=False)["error"]
+        for part in ("EC-1 has an empty Then", "EC-1 has an empty When", "duplicate row EC-1",
+                     "'E2' is not a row id (EC-1, EC-2, …)", "EC-4 Origin 'guessed'"):
+            self.assertIn(part, error)
+
+    def test_a_matrix_it_cannot_read_is_refused(self):
+        w = self.start()
+        no_matrix = intent_md().replace("## Edge-Case Matrix", "## Edge cases")
+        self.assertIn("intent.md has no '## Edge-Case Matrix' table", self.verify(w, no_matrix, ok=False)["error"])
+        no_column = intent_md().replace("| Origin |", "|").replace("| source |", "|")
+        self.assertIn("Edge-Case Matrix is missing columns: ['origin']", self.verify(w, no_column, ok=False)["error"])
+        no_acs = intent_md().replace("- **AC-1** ac-1 holds\n", "")
+        self.assertIn("intent.md has no AC-n under '## Acceptance criteria'", self.verify(w, no_acs, ok=False)["error"])
+
+    def test_a_child_is_checked_against_its_own_criteria(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        w.write("readiness.md", READY, "PAY-1.2")
+        w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1", rows="| EC-1 | a | b | c | AC-3 | source |\n"), "PAY-1.2")
+        error = w.run("intent", "advance", "PAY-1.2", "verified", ok=False)["error"]
+        self.assertIn("EC-1 refines AC-3, which is not an acceptance criterion", error)
+        w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
+        w.run("intent", "advance", "PAY-1.2", "verified")
 
 
 class GateTests(TempCase):
