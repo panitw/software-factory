@@ -9,6 +9,7 @@ from typing import Any
 
 from . import commits, gitutil
 from .trail import LOCKED_CHANGE, Trail, cites, coverage_problems, read_at, unmet_dependencies
+from .config import missing_gate_kinds
 from .util import FactoryError, now, path_matches, write_json
 from .workspace import manifest_branch
 
@@ -53,6 +54,13 @@ def create_branches(trail: Trail, accept_drift: bool = False, by: str = "ai", no
     if accept_drift and (by != "dev" or not note.strip()):
         raise FactoryError(f"{root_id}: only the DEV accepts drift: --accept-drift --by dev --note '<why it is fine>'")
     moved = drift(trail, {name: info["base_sha"] for name, info in prepared.items()})
+    replaced = [f"{name}/{rel}" for name, files in moved.items() for rel in files
+                if rel == trail.cfg.repo(name).get("api_spec") and (trail.file("design") / "api" / name).is_dir()]
+    if accept_drift and replaced:
+        raise FactoryError(f"{root_id}: {', '.join(replaced)} is the api_spec this design replaces whole, and it changed "
+                           "on the Base Branch: copying the design's spec would drop what was merged there. Drift on it "
+                           "can't be accepted; have the design redone on the merged spec (intent advance "
+                           f"{root_id} solution-proposed --by dev --note …)")
     if moved and not accept_drift:
         found = trail.load()
         found["drift_found"] = {"files": moved, "at": now()}  # so status shows what the Intent waits on
@@ -158,10 +166,8 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         if not files:
             continue
         repo_cfg = cfg.repo(name)
-        kinds = {g["kind"] for g in repo_cfg["gates"]}
-        for kind in rules["required_gate_kinds"]:
-            if kind not in kinds:
-                fail("repo-gates", f"{name} has no gate of kind '{kind}'")
+        for kind in missing_gate_kinds(repo_cfg, rules):
+            fail("repo-gates", f"{name} has no gate of kind '{kind}'")
         for gate in repo_cfg["gates"]:
             timeout = min(gate.get("timeout_seconds", rules["gate_timeout_seconds"]), rules["gate_timeout_seconds"])
             result = _run_command(cfg.repo_path(name), gate["run"], timeout)
@@ -227,7 +233,9 @@ def drift(trail: Trail, bases: dict[str, str] | None = None) -> dict[str, list[s
             problems.append(f"{name}: design's commit {sha[:12]} isn't in this clone; fetch it, then try again")
         else:
             changed = [f for f in gitutil.git(repo, "diff", "--name-only", "-z", sha, base).split("\0") if f]
-            hits = [f for f in changed if cites(text, name, f)]
+            spec = trail.cfg.repo(name).get("api_spec")
+            replaced = spec if spec and (trail.file("design") / "api" / name).is_dir() else None  # always relied on
+            hits = [f for f in changed if f == replaced or cites(text, name, f)]
             if hits:
                 found[name] = hits
     if problems:

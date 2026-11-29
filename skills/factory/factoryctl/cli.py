@@ -139,7 +139,9 @@ def cmd_plan(a: argparse.Namespace) -> Any:
     problems = t.plan_problems()
     if problems:
         raise FactoryError("plan.json is invalid:\n  - " + "\n  - ".join(problems))
-    return {"message": f"{a.id} plan.json OK", "plan": t.plan()}
+    unchecked = t.unchecked_specs()
+    note = "".join(f"\n{name}: not JSON, so it is checked at the Quality Gate by the api-spec gate" for name in unchecked)
+    return {"message": f"{a.id} plan.json OK" + note, "plan": t.plan(), "specs_checked_at_gate": unchecked}
 
 
 def cmd_diff(a: argparse.Namespace) -> Any:
@@ -195,8 +197,8 @@ def cmd_finding(a: argparse.Namespace) -> Any:
         f = t.resolve_finding(a.fid, a.note or "")
         return {"message": f"{a.id} {f['id']} resolved", **f}
     if a.action == "escalate":
-        state = t.escalate_group(a.group, a.ask or "")
-        return {"message": f"{a.id} → escalated ({state['escalation']['route']}, group {a.group})", **state}
+        state = t.escalate_groups(a.group, a.ask or "")
+        return {"message": f"{a.id} → escalated ({state['escalation']['route']}, {', '.join(a.group)})", **state}
     if a.action == "triage":
         story = {"title": a.title, "app": a.app, "ac": a.ac, "evidence": a.evidence}
         f = t.triage_finding(a.fid, a.verdict, a.route or "", a.group or "", a.note or "", story)
@@ -344,7 +346,7 @@ def build_parser() -> argparse.ArgumentParser:
     fl.add_argument("id")
     fe = fsub.add_parser("escalate", help="take an intent-gap or bad-plan group to the DEV at once")
     fe.add_argument("id")
-    fe.add_argument("--group", required=True)
+    fe.add_argument("--group", action="append", required=True, help="a group to escalate; repeat for several")
     fe.add_argument("--ask", help="the question for the DEV (intent-gap, with options) or what to redo (bad-plan)")
     ft = fsub.add_parser("triage", help="record whether a Finding is real, and its root-cause group and route")
     ft.add_argument("id")

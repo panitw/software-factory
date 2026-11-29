@@ -133,10 +133,24 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
             items[kind["section"]][subject] = f"**{subject}** (as of {state['id']})\n\n{diagram}"
     decisions = design / "decisions.md"
     if decisions.is_file():
-        items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{decisions.read_text(encoding='utf-8').rstrip()}"
+        items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{nested(decisions.read_text(encoding='utf-8'))}"
     prs = ", ".join(info.get("pr", "") for info in state["repos"].values() if info.get("pr"))
     items["changelog"][f"{state['id']}"] = f"- {state['id']} · {today()} · {state['title']} · {prs}"
     return items
+
+
+def nested(text: str) -> str:
+    """A design file's text set inside a factory-owned section: its top '# ' heading dropped and every other heading
+    one level deeper, so the page's own level-2 headings stay the factory's sections."""
+    lines = text.strip("\n").splitlines()
+    if lines and lines[0].startswith("# "):
+        lines = lines[1:]
+    out, fenced = [], False
+    for ln in lines:
+        if ln.lstrip().startswith("```"):
+            fenced = not fenced
+        out.append("#" + ln if not fenced and re.match(r"#{2,5} ", ln) else ln)  # never inside a code block
+    return "\n".join(out).strip("\n")
 
 
 DEFERRED_BEGIN, DEFERRED_END = "<!-- factory:begin deferred-work -->", "<!-- factory:end deferred-work -->"

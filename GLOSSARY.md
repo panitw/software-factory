@@ -91,7 +91,7 @@ _Avoid_: Staleness, conflict
 The AI's review of a **Technical Solution** against the **Intent**, the code and the **Tech Gov KB**, in a limited number of rounds before the DEV is pulled in. It is separate from the Code Review of the written code.
 
 **Quality Gate**:
-The deterministic pass/fail check of an **Intent**'s code against its **Gate Rules**; no AI judgement decides it.
+The deterministic pass/fail check of an **Intent**'s code, in every repo it changes, against its **Gate Rules**; no AI judgement decides it.
 
 **Review Lens**:
 One independent reviewer of an **Intent**'s code that looks from a single angle, such as the bare diff, edge cases, gaps in the tests or fit with the **Intent**, without knowing how the code was written.

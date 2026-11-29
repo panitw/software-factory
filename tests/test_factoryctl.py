@@ -214,6 +214,13 @@ class Workspace:
         self.review("pass", iid)
         self.run("intent", "advance", iid, "solution-approved", "--by", "dev")
 
+    def gate_read_repo(self, name: str = "pay-deploy") -> None:
+        """Give a read repo test and lint gates, as /factory init does before the factory changes it."""
+        cfg = self.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace(f'[repos.{name}]\napp = "PAY"\nmode = "read"\n',
+                       f'[repos.{name}]\napp = "PAY"\nmode = "read"\ngates = [\n  {{ kind = "test", run = {toml_list(PASS)} }},\n'
+                       f'  {{ kind = "lint", run = {toml_list(PASS)} }},\n]\n'))
+
     def impact(self) -> str:
         """An impact.md that records the commit each App repo was read at."""
         rows = "".join(f"| {name} | {git(self.ws / name, 'rev-parse', 'HEAD').strip()} |\n" for name in self.remotes)
@@ -716,7 +723,8 @@ class LifecycleTests(TempCase):
     def test_plan_check_matches_design_and_config(self):
         w = Workspace(self.tmp)
         cfg = w.ws / ".software-factory" / "factory.toml"
-        cfg.write_text(cfg.read_text().replace('mode = "write"', 'mode = "write"\napi_spec = "api/openapi.yaml"', 1))
+        cfg.write_text(cfg.read_text().replace('mode = "write"', 'mode = "write"\napi_spec = "api/openapi.yaml"', 1)
+                       .replace('{ kind = "lint", run = ', f'{{ kind = "api-spec", run = {toml_list(PASS)} }},\n  {{ kind = "lint", run = ', 1))
         w.to_verified()
         w.run("intent", "set", "PAY-1", "--complexity", "simple")
         w.write("impact.md", "i")
@@ -765,7 +773,19 @@ class LifecycleTests(TempCase):
         w.write("plan.json", json.dumps({"repos": [{"name": "pay-deploy", "paths": ["k8s/**"]}],
                                          "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}],
                                          "tasks": [task(1, repos=("pay-deploy",))]}))
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("pay-deploy has no gate of kind ['test', 'lint']", error)  # it could never pass the gate
+        self.assertIn("/factory init", error)
+        self.assertEqual(by_id(w.run("preflight", ok=False))["gates-needed:pay-deploy"]["status"], "fail")
+        w.gate_read_repo()
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('[repos.pay-deploy]\napp = "PAY"\nmode = "read"\n',
+                                               '[repos.pay-deploy]\napp = "PAY"\nmode = "read"\napi_spec = "api/spec.yaml"\n'))
+        self.assertIn("pay-deploy has no gate of kind ['api-spec']", w.run("intent", "advance", "PAY-1", "solution-proposed",
+                                                                         ok=False)["error"])  # a changed spec must be validated
+        cfg.write_text(cfg.read_text().replace('api_spec = "api/spec.yaml"\n', ''))
         w.run("intent", "advance", "PAY-1", "solution-proposed")
+        self.assertEqual(by_id(w.run("preflight"))["gates-needed:pay-deploy"]["status"], "ok")
 
     def test_complexity_records_the_rule_that_fired(self):
         w = Workspace(self.tmp)
@@ -1200,6 +1220,9 @@ class AppPageDiagramTests(TempCase):
         self.assertNotIn("api --> bank", page)  # one current component diagram per App
         self.assertIn("PAYMENT {}", page)  # PAY-2 didn't change the data model, so PAY-1's stays
         self.assertEqual(page.count("<!-- factory:item payment -->"), 1)
+        page = self.publish(w, "PAY-3", {"decisions.md": "# Decisions: PAY-3\n\n## D-1 Compute, don't store\n\nWhy.\n"})
+        self.assertNotIn("# Decisions: PAY-3", page)  # the page's own headings stay the factory's sections
+        self.assertIn("### D-1 Compute, don't store", page)
 
 
 class CommittedTrailTests(TempCase):
@@ -1336,6 +1359,31 @@ class DriftTests(TempCase):
         result = w.run("drift", "PAY-1", ok=False)  # still reported, for the record
         self.assertEqual((result["exit"], result["drift"]), (1, {"pay-api": ["src/app.py"]}))
 
+    def test_drift_on_a_replaced_api_spec_cannot_be_accepted(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('mode = "write"', 'mode = "write"\napi_spec = "api/openapi.json"', 1)
+                       .replace('{ kind = "lint", run = ', f'{{ kind = "api-spec", run = {toml_list(PASS)} }},\n  {{ kind = "lint", run = ', 1))
+        w.to_verified()
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", f"# Impact\n\n## Read at\n\n| Repo | Commit |\n|---|---|\n| pay-api | {sha} |\n")  # the spec isn't cited
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3", "paths": {}}\n')
+        w.plan(paths=("src/**", "tests/**", "api/openapi.json"))
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+        other = other_clone(self.tmp, w.remotes["pay-api"])
+        (other / "api").mkdir()
+        (other / "api" / "openapi.json").write_text('{"openapi": "3.0.3", "paths": {"/merged": {}}}\n')  # another Intent's spec
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "PAY-9 merged")
+        git(other, "push", "--quiet", "origin", "main")
+        error = w.run("branch", "create", "PAY-1", "--accept-drift", "--by", "dev", "--note", "fine", ok=False)["error"]
+        self.assertIn("pay-api/api/openapi.json is the api_spec this design replaces whole", error)
+
     def test_only_files_cited_in_that_repo_count(self):
         w = Workspace(self.tmp)
         self.design_at_head(w)
@@ -1399,6 +1447,7 @@ class DiffTests(TempCase):
     def test_diff_writes_a_patch_per_repo_and_counts_lines_without_tests(self):
         w = Workspace(self.tmp)
         override = [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]
+        w.gate_read_repo()
         repos = [{"name": "pay-api", "paths": ["src/**", "tests/**"]}, {"name": "pay-deploy", "paths": ["k8s/**"]}]
         w.to_verified()
         w.run("intent", "set", "PAY-1", "--complexity", "simple")
@@ -1458,6 +1507,7 @@ class ReviewDepthTests(TempCase):
     def test_more_than_one_repo_is_thorough(self):
         w = Workspace(self.tmp)
         override = [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]
+        w.gate_read_repo()
         w.to_verified()
         w.run("intent", "set", "PAY-1", "--complexity", "simple")
         w.write("impact.md", w.impact())
@@ -1768,6 +1818,20 @@ class TriageTests(TempCase):
         w.change("src/app.py", "def run():\n    return 409\n")
         self.assertTrue(w.run("gate", "run", "PAY-1")["passed"])  # the answered gap no longer blocks
 
+    def test_several_groups_go_to_the_dev_together(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        one = self.finding(w, "src/app.py:2 a second refund: 409 or a no-op?")
+        two = self.finding(w, "src/app.py:3 refund of a pending payment?")
+        w.run("finding", "triage", "PAY-1", one, "--verdict", "real", "--route", "intent-gap", "--group", "second")
+        w.run("finding", "triage", "PAY-1", two, "--verdict", "real", "--route", "intent-gap", "--group", "pending")
+        state = w.run("finding", "escalate", "PAY-1", "--group", "second", "--group", "pending", "--group", "second",
+                      "--ask", "1. 409 or no-op? 2. refund a pending payment?")
+        self.assertEqual(state["escalation"]["groups"], ["second", "pending"])
+        self.assertEqual(len(state["escalation"]["findings"]), 2)
+        w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "1. 409 2. no")
+        self.assertEqual({f["status"] for f in w.run("finding", "list", "PAY-1")["findings"]}, {"resolved"})
+
     def test_a_bad_plan_goes_back_to_design(self):
         w = Workspace(self.tmp)
         w.to_building()
@@ -1792,6 +1856,58 @@ class TriageTests(TempCase):
         w.run("finding", "resolve", "PAY-1", plan)
         self.assertIn("no open real Finding", w.run("finding", "escalate", "PAY-1", "--group", "design", "--ask", "409, or a no-op?", ok=False)["error"])
         w.run("intent", "advance", "PAY-1", "escalated", ok=False)  # only through gate run or finding escalate
+
+
+class ApiSpecTests(TempCase):
+    def with_spec(self, w: Workspace, spec: str, gate: bool = True) -> None:
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        extra = f'api_spec = "{spec}"\n'
+        if gate:
+            extra += f'gates = [\n  {{ kind = "test", run = {toml_list(PASS)} }},\n  {{ kind = "lint", run = {toml_list(PASS)} }},\n' \
+                     f'  {{ kind = "api-spec", run = {toml_list(PASS)} }},\n]\n'
+        text = cfg.read_text()
+        start = text.index('mode = "write"\n') + len('mode = "write"\n')
+        end = text.index("]\n", start) + 2
+        cfg.write_text(text[:start] + extra + text[end:] if gate else text[:start] + extra + text[start:])
+
+    def test_a_repo_with_an_api_spec_needs_a_spec_gate(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w, "api/openapi.yaml", gate=False)
+        error = w.run("config", "check", ok=False)["error"]
+        self.assertIn("pay-api has api_spec = 'api/openapi.yaml' but no gate of kind 'api-spec'", error)
+        w2 = Workspace(self.tmp / "second")
+        self.with_spec(w2, "api/openapi.yaml")
+        w2.run("config", "check")
+
+    def test_a_json_spec_must_parse_at_design(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w, "api/openapi.json")
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.plan(paths=("src/**", "tests/**", "api/openapi.json"))
+        w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3",\n "paths": {"/x": {"get": {}},}}\n')
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/api/pay-api/openapi.json is not valid JSON (line 2", error)
+        (w.trail() / "design/api/pay-api/openapi.json").write_bytes(b'{"x": "\xff"}')
+        self.assertIn("openapi.json is not valid JSON (not UTF-8", w.run("plan", "check", "PAY-1", ok=False)["error"])
+        w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3", "paths": {}}\n')
+        self.assertEqual(w.run("plan", "check", "PAY-1")["specs_checked_at_gate"], [])
+
+    def test_a_yaml_spec_is_left_to_the_gate(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w, "api/openapi.yaml")
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.plan(paths=("src/**", "tests/**", "api/openapi.yaml"))
+        w.write("design/api/pay-api/openapi.yaml", "info: {description: up to 5,000,000 satang}\n")  # wrong, but YAML
+        result = w.run("plan", "check", "PAY-1")
+        self.assertIn("checked at the Quality Gate by the api-spec gate", result["message"])
 
 
 class DemoTests(TempCase):

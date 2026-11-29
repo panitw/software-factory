@@ -61,7 +61,7 @@ Then it **drives PAY-1** without stopping:
 1. **Scope:** no Complexity rule fires (it adds a field to an existing endpoint, with one outcome), so PAY-1 is Simple. Nobody is asked.
 2. **Impact Analysis:** reads `published/PAY.md`, the stand-in for the App's Confluence page, and the `pay-api` code. It writes `impact.md`, with citations such as `src/pay/payments.py:5`.
 3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, with its **Boundaries** (Always / Never), then the Design Artifacts:
-   - `design/api/pay-api/openapi.yaml`, the whole updated spec
+   - `design/api/pay-api/openapi.json`, the whole updated spec
    - no diagram: the reference is computed inside one endpoint that answers on its own, so no diagram trigger fires, and `## Diagrams` in `solution.md` says so (PAY-2 and PAY-3 below have diagrams). Try adding an unlisted `design/state-payment.mmd` and running `factoryctl plan check PAY-1`: it's refused
    - `design/decisions.md`
 
@@ -90,9 +90,9 @@ PAY-1 is `solution-approved`, and `plan.json` is fingerprinted, Development Task
 What to expect:
 
 1. Build dispatches one implementer that starts with no prior context: it gets only the trail path and the files to read, and implements the approved Development Tasks as written. `factoryctl branch create` puts `pay-api` on the Intent branch, `feature/PAY-1-<slug of the title>`. `factoryctl status PAY-1 --json` shows it under `repos`.
-2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3 and their matrix rows, and only its `status` changes in `plan.json`. The updated OpenAPI spec is copied into `pay-api/api/openapi.yaml`.
+2. Each task is one commit (`PAY-1: … [DT-n]`), with tests for AC-1 to AC-3 and their matrix rows, and only its `status` changes in `plan.json`. The updated OpenAPI spec is copied into `pay-api/api/openapi.json`.
 3. Build runs `factoryctl review depth PAY-1`, which writes `review/diff-pay-api.patch` and picks the depth. PAY-1 is small, so it's `quick`: one lens reviews the patch file, not the implementer's report. The lenses' Findings are recorded, then **triaged**: each is checked at its cited line, marked `false` if it isn't real there, and the real ones are grouped by root cause and routed `patch`, `defer`, `intent-gap` or `bad-plan` (`factoryctl finding list PAY-1` shows the verdict and route). A Repair-Round fix is re-reviewed by the quick lens on `review/fix-pay-api.patch` only, written by `factoryctl diff PAY-1 --since-review`. After a reject in section 5, the first review is `thorough` whatever the size.
-4. Build writes `coverage.json`, mapping each Edge-Case Matrix row to its test, then `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`. Try deleting the entry for one row from `coverage.json` and running the gate: the `coverage` check fails and names that `EC-n`. That failed round counts as a Repair Round (`FAILED (Repair Rounds 1/3)`), so put the entry back and keep going.
+4. Build writes `coverage.json`, mapping each Edge-Case Matrix row to its test, then `factoryctl gate run PAY-1` repeats until the gate passes. Results go to `gates/round-NN.json`. Try deleting the entry for one row from `coverage.json` and running the gate: the `coverage` check fails and names that `EC-n`. That failed round counts as a Repair Round (`FAILED (Repair Rounds 1/3)`), so put the entry back and keep going. The round also runs `pay-api`'s `api-spec` gate, `python3 -m json.tool api/openapi.json`, on the spec build copied in from `design/api/`. The demo's spec is JSON so the standard library can check it; `plan check` already parsed it at design. A real workspace with a YAML spec points that gate at its own validator. If the gate fails, the approved spec is wrong, and `design/` is locked: Triage routes it `bad-plan`, and it goes back to design.
 5. The Review Pack, `review.md`, is written in three sections: **For PO** (AC-1 to AC-3 with the matrix rows that evidence them, and the Deferred Work: any Finding Triage deferred, as a candidate Story), **For QA** (the Edge-Case Matrix with each row's test; check it matches `coverage.json` row for row, and that the assumed padding row is listed to confirm) and **For DEV / BA** (the Boundaries, the review depth and lenses, the gate result; PAY-1 has no diagrams to show). `/factory` stops and asks you to send each role its section. In the demo, you play all of them.
 
 Things to check:
@@ -111,6 +111,8 @@ Things to check:
 - **A deferred Finding:** if a lens reports something worth doing outside PAY-1 (say, logging the order number), Triage routes its group `defer` with one candidate Story, carried by the group's first Finding. It appears under For PO in the Review Pack, and after Publish in the Deferred Work section of `stories/PAY-1.delivery.md`, which the helper writes, one Story per group.
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
+- **Two Intents changing one API spec** (in a separate `--seed-solution` demo): design PAY-2 to approval as in section 7. Its design also changes `api/openapi.json`, and `impact.md` names PAY-1 under Risks. Build, accept, merge and publish PAY-1 first. Then `factoryctl branch create PAY-2` refuses on drift on `api/openapi.json`. `--accept-drift` is refused too: copying PAY-2's whole spec would drop PAY-1's `reference`. Have the design redone (`factoryctl intent advance PAY-2 solution-proposed --by dev --note "rebase on PAY-1's spec"`): design rebases the spec on the merged one, and after the new approval the merged `api/openapi.json` keeps both changes.
+- **`confirm_solution = false`** (in a fresh demo, set it under `[loop]` in `factory.toml` before starting): once the Technical Review passes, design approves PAY-1 itself, and `factoryctl status PAY-1` says `design, which approves it (confirm_solution = false)` instead of waiting on you. The DEV still approves any plan with a dependency change or a read-repo change, like PAY-3.2's.
 
 ## 5. Output Review
 
@@ -204,13 +206,13 @@ The helper creates PAY-3.1 and PAY-3.2 in `gathered`, each with a copy of the pa
 
 Things to watch:
 - **PAY-3.2 waits for PAY-3.1.** Once PAY-3.2 is `solution-approved`, `factoryctl branch create PAY-3.2` is refused until PAY-3.1 has merged. `/factory status` shows PAY-3.2 as waiting for PAY-3.1.
-- **A read-repo change:** PAY-3.2 needs `NOTIFY_URL` in `pay-config`, a `read` repo. Design stops before proposing and asks you to allow that change. The helper then requires your approval of the solution even if `confirm_solution` were `false`.
+- **A read-repo change:** PAY-3.2 needs `NOTIFY_URL` in `pay-config`, a `read` repo. Design stops before proposing and asks you to allow that change. `pay-config` has no test or lint gates, so `plan check` refuses the change until it has them, and `factoryctl preflight` names it (`gates-needed:pay-config`): run `/factory init`, which offers to set up test and lint for `pay-config`. The demo has no tooling there, so init adds a minimal setup on a local `factory/gates` branch for you to merge, then adds the gates. The helper also requires your approval of the solution even if `confirm_solution` were `false`.
 
 Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`. The helper marks PAY-3 `published` after the last child.
 
 **Two Intents on one App page.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, with the new dependency highlighted, as well as the sequence diagram of the email call. It starts from the component diagram already on `published/PAY.md`, if PAY-1 or PAY-2 left one, and redraws it whole. After PAY-3.1 and PAY-3.2 have both published, `published/PAY.md` shows:
 - **one** item under Component diagrams, `**PAY** (as of PAY-3.2)`, because component and data-model diagrams are replaced per App
-- one item per Intent under Sequence diagrams (`PAY-3.1/…`, `PAY-3.2/…`), because flows accumulate
+- one item per Intent under Sequence and Activity diagrams for the Intents that have them (`PAY-3.2/…`; PAY-3.1 is one endpoint answering on its own, so it has none), because flows accumulate
 - under State diagrams, one item per entity, replaced by the latest Intent that changed it
 
 Each Intent's own diagrams stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).

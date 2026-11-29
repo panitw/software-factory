@@ -16,7 +16,8 @@ from typing import Any
 from . import config as cfgmod
 from . import gitutil
 from .gates import _run_command
-from .util import ConfigError, FactoryError
+from .trail import DEPENDENCY_MET, Trail, all_intents
+from .util import ConfigError, FactoryError, read_json
 from .workspace import GITIGNORE_LINES, GITMODULES, checkout_status, intent_branches, read_manifest
 
 TIMEOUT = 30
@@ -168,6 +169,7 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
         r.add("repos", "gitmodules", False, str(exc), f"fix {GITMODULES}, or re-add the App with /factory add-app")
         return
     busy = intent_branches(cfg)
+    planned = read_repos_planned(cfg)
     for name in sorted(set(manifest) - set(cfg.repos)):
         r.add("repos", f"repo:{name}", False, f"a submodule, but not in factory.toml",
               f"add it to factory.toml with /factory add-app, or remove the submodule", required=False)
@@ -198,7 +200,13 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
                   f"on {where}, work starts from {entry.branch}" + (" (uncommitted changes)" if status == "dirty" else ""),
                   f"run /factory init: it puts {name} on {entry.branch} (factoryctl workspace checkout)" if status == "switch"
                   else f"commit or stash the changes in {name}, then run /factory init", required=False)
-        if repo["mode"] != "write":
+        if repo["mode"] != "write" and name in planned:
+            rules = rules or cfg.gate_rules()
+            lacking = cfgmod.missing_gate_kinds(repo, rules)
+            r.add("repos", f"gates-needed:{name}", not lacking,
+                  f"read repo that {', '.join(planned[name])} will change" + (f", with no gate of kind {lacking}" if lacking else ""),
+                  f"run /factory init: it offers to set up the gates {name} lacks, so its changes can pass the gate")
+        if repo["mode"] != "write" and name not in planned:
             continue
         missing = [g["run"][0] for g in repo["gates"] if not _executable(g["run"][0], path)]
         kinds = ", ".join(f"{g['kind']}: {g['run'][0]}" for g in repo["gates"])
@@ -209,6 +217,19 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
             _deep(r, cfg, name, repo, entry.branch, rules)
     if not deep and any(repo["mode"] == "write" for repo in cfg.repos.values()):
         r.notes.append("gate commands were looked up, not run: run /factory init --deep to run them once")
+
+
+def read_repos_planned(cfg: cfgmod.Config) -> dict[str, list[str]]:
+    """Read repos an unfinished Intent's plan.json will change (read_overrides), with those Intents."""
+    out: dict[str, list[str]] = {}
+    for state in all_intents(cfg):
+        if state["state"] in DEPENDENCY_MET:  # merged: its changes are in
+            continue
+        plan = read_json(Trail(cfg, state["id"]).file("plan.json"), {}) or {}
+        for o in plan.get("read_overrides", []) if isinstance(plan, dict) else []:
+            if isinstance(o, dict) and o.get("repo") in cfg.repos:
+                out.setdefault(o["repo"], []).append(state["id"])
+    return out
 
 
 def _executable(cmd: str, repo: Path) -> bool:
