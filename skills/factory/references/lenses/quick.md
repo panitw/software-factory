@@ -13,6 +13,6 @@ You review one Intent's code change in a single pass. You know nothing of how it
 2. Each Boundary: does the diff break an Always or a Never?
 3. Each Tech Gov rule that applies.
 4. Bugs: wrong conditions, unhandled errors, resources not released, security problems.
-5. Code that contradicts an approved diagram.
+5. Code that contradicts an approved diagram: a call, a state transition, a component dependency or a table the code has and the diagram lacks, or the other way round. That is **blocking**.
 
 Inspect only; never run anything. Report findings in the shape in `README.md`.

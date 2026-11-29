@@ -357,10 +357,12 @@ class Trail:
         write_json(self.file("findings.json"), items)
         state.setdefault("escalations", []).append({**escalation, "resolution": note, "resumed_to": to, "resolved_at": now()})
 
-    def escalate_group(self, group: str, ask: str) -> dict[str, Any]:
-        """Take a root-cause group Triage routed to the DEV (an intent gap or a flawed Technical Solution) to
-        'escalated' at once, without spending Repair Rounds on what no fix can solve."""
-        group, ask = group.strip(), ask.strip()
+    def escalate_groups(self, groups: list[str], ask: str) -> dict[str, Any]:
+        """Take the root-cause groups Triage routed to the DEV (intent gaps or a flawed Technical Solution) to
+        'escalated' together, without spending Repair Rounds on what no fix can solve."""
+        groups, ask = [g.strip() for g in groups if g.strip()], ask.strip()
+        if not groups:
+            raise FactoryError("finding escalate needs --group (repeat it to escalate several groups together)")
         if not ask:
             raise FactoryError("finding escalate needs --ask: the question for the DEV, with options (an intent gap), "
                                "or what in the Technical Solution doesn't work and what to redo (a bad plan)")
@@ -368,18 +370,26 @@ class Trail:
         if state["state"] != "building":
             raise FactoryError(f"{self.id}: Triage escalates from 'building'; the Intent is not in 'building' "
                                f"(it is '{state['state']}')")
-        members = [f for f in self.findings() if f.get("group") == group and f.get("verdict") == "real"]
-        if not members:
-            raise FactoryError(f"{self.id}: no group {group!r} of real Findings (finding triage … --group)")
-        route = members[0]["route"]
-        if route not in ESCALATING_ROUTES:
-            raise FactoryError(f"{self.id}: group {group!r} is routed {route}; only {' and '.join(ESCALATING_ROUTES)} "
-                               "go to the DEV (a patch is fixed in a Repair Round, a defer goes to the Review Pack)")
-        pending = [f for f in members if f["status"] == "open"]
-        if not pending:
-            raise FactoryError(f"{self.id}: group {group!r} has no open real Finding to escalate")
-        note = f"Triage {route}, group {group}: {ask}; " + "; ".join(f"{f['id']} {f['text'][:120]}" for f in pending)
-        escalation = {"group": group, "route": route, "ask": ask, "findings": [f["id"] for f in pending], "at": now()}
+        pending: list[dict[str, Any]] = []
+        routes: list[str] = []
+        for group in groups:
+            members = [f for f in self.findings() if f.get("group") == group and f.get("verdict") == "real"]
+            if not members:
+                raise FactoryError(f"{self.id}: no group {group!r} of real Findings (finding triage … --group)")
+            route = members[0]["route"]
+            if route not in ESCALATING_ROUTES:
+                raise FactoryError(f"{self.id}: group {group!r} is routed {route}; only {' and '.join(ESCALATING_ROUTES)} "
+                                   "go to the DEV (a patch is fixed in a Repair Round, a defer goes to the Review Pack)")
+            open_members = [f for f in members if f["status"] == "open"]
+            if not open_members:
+                raise FactoryError(f"{self.id}: group {group!r} has no open real Finding to escalate")
+            pending += open_members
+            routes.append(route)
+        route = "bad-plan" if "bad-plan" in routes else "intent-gap"  # a flawed solution outweighs a question
+        note = f"Triage {', '.join(f'{g} ({r})' for g, r in zip(groups, routes))}: {ask}; " + \
+            "; ".join(f"{f['id']} {f['text'][:120]}" for f in pending)
+        escalation = {"groups": groups, "group": groups[0], "route": route, "ask": ask,
+                      "findings": [f["id"] for f in pending], "at": now()}
         return self.advance("escalated", "ai", note, internal=True, record={"escalation": escalation})
 
     def open_blocking(self) -> list[dict[str, Any]]:
@@ -505,11 +515,16 @@ class Trail:
         for name in overrides:
             if name not in names or self.cfg.repo(name)["mode"] != "read":
                 problems.append(f"read_overrides names {name!r}, which is not a read repo in the plan")
+        required_kinds = self.cfg.gate_rules()["required_gate_kinds"]
         for name in names:
             if self.cfg.repo(name)["mode"] == "read":
                 o = overrides.get(name)
                 if not o or o.get("approved_by_dev") is not True or not o.get("reason"):
                     problems.append(f"'{name}' is a read repo: it needs a read_overrides entry with a reason and approved_by_dev = true")
+                lacking = [k for k in required_kinds if k not in {g["kind"] for g in self.cfg.repo(name)["gates"]}]
+                if lacking:
+                    problems.append(f"{name} has no gate of kind {lacking}, so a change to it could never pass the Quality "
+                                    "Gate: run /factory init, which offers to set up test and lint for it")
         manifests = set(self.cfg.gate_rules()["dependency_manifests"])
         for dep in plan.get("dependency_changes", []):
             if not (isinstance(dep, dict) and dep.get("repo") in names and dep.get("file") and dep.get("reason")):
@@ -944,6 +959,12 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     s = state["state"]
     if s == "escalated" and state.get("escalation"):
         return f"DEV: {state['escalation']['ask']}"
+    if s == "escalated":
+        came_from = next((h["from"] for h in reversed(state.get("history", [])) if h["to"] == "escalated"), None)
+        if came_from == "solution-proposed":
+            return "DEV: a Technical Review question or the round cap (see tech-review.md)"
+        if came_from == "building":
+            return "DEV: the repair cap (see the open Findings and gates/)"
     if s == "in-review" and (state.get("verdict") or {}).get("result") == "accept":
         return "pr open (accepted)"
     if s == "solution-approved" and state.get("drift_found"):
@@ -957,7 +978,10 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     trail = Trail(cfg, state["id"]) if cfg is not None and state.get("id") else None
     if trail and s == "solution-proposed":
         approval = state.get("last_review") == "pass" and not trail.changed_since_review(state)
-        text = "DEV approval of solution.md" if approval else "Technical Review"
+        plan = read_json(trail.file("plan.json"), {}) or {}
+        dev_needed = cfg.get("loop", "confirm_solution") or plan.get("read_overrides") or plan.get("dependency_changes")
+        text = ("DEV approval of solution.md" if dev_needed else "design, which approves it (confirm_solution = false)") \
+            if approval else "Technical Review"
     if trail and s == "needs-enrichment":
         counts = questions_per_role(trail.file("questions.md"))
         if counts:

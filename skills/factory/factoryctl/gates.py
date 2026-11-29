@@ -53,6 +53,13 @@ def create_branches(trail: Trail, accept_drift: bool = False, by: str = "ai", no
     if accept_drift and (by != "dev" or not note.strip()):
         raise FactoryError(f"{root_id}: only the DEV accepts drift: --accept-drift --by dev --note '<why it is fine>'")
     moved = drift(trail, {name: info["base_sha"] for name, info in prepared.items()})
+    replaced = [f"{name}/{rel}" for name, files in moved.items() for rel in files
+                if rel == trail.cfg.repo(name).get("api_spec") and (trail.file("design") / "api" / name).is_dir()]
+    if moved and accept_drift and replaced:
+        raise FactoryError(f"{root_id}: {', '.join(replaced)} is the api_spec this design replaces whole, and it changed "
+                           "on the Base Branch: copying the design's spec would drop what was merged there. Drift on it "
+                           "can't be accepted; have the design redone on the merged spec (intent advance "
+                           f"{root_id} solution-proposed --by dev --note …)")
     if moved and not accept_drift:
         found = trail.load()
         found["drift_found"] = {"files": moved, "at": now()}  # so status shows what the Intent waits on

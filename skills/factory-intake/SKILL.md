@@ -39,6 +39,7 @@ For each Source Issue the DEV names (Jira keys, or markdown paths like `stories/
    If the issue can't be read at all, stop and say so. Never work from the title or from memory.
 2. **Create the Intent.** Run `factoryctl intent new <ID> --kind story|jira-task --title "<summary>" --source <KEY or path>`.
    - The ID is the Jira key. For a markdown Story it's `jira_key` if set, otherwise `story_key`.
+   - The title is the Jira summary, or a markdown Story's `story_summary`, shortened to a few words if it's long: the branch name is made from it.
    - `--kind` is `jira-task` for a Jira issue of type Task and `story` otherwise.
    - If the Intent already exists, continue from its state:
      - `gathered`: steps 3–6, or for a Child Intent, see below

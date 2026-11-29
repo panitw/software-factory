@@ -204,13 +204,13 @@ The helper creates PAY-3.1 and PAY-3.2 in `gathered`, each with a copy of the pa
 
 Things to watch:
 - **PAY-3.2 waits for PAY-3.1.** Once PAY-3.2 is `solution-approved`, `factoryctl branch create PAY-3.2` is refused until PAY-3.1 has merged. `/factory status` shows PAY-3.2 as waiting for PAY-3.1.
-- **A read-repo change:** PAY-3.2 needs `NOTIFY_URL` in `pay-config`, a `read` repo. Design stops before proposing and asks you to allow that change. The helper then requires your approval of the solution even if `confirm_solution` were `false`.
+- **A read-repo change:** PAY-3.2 needs `NOTIFY_URL` in `pay-config`, a `read` repo. Design stops before proposing and asks you to allow that change. `pay-config` has no test or lint gates, so `plan check` refuses the change until it has them, and `factoryctl preflight` names it (`gates-needed:pay-config`): run `/factory init`, which offers to set up test and lint for `pay-config`. The demo has no tooling there, so init adds a minimal setup on a local `factory/gates` branch for you to merge, then adds the gates. The helper also requires your approval of the solution even if `confirm_solution` were `false`.
 
 Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`. The helper marks PAY-3 `published` after the last child.
 
 **Two Intents on one App page.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, with the new dependency highlighted, as well as the sequence diagram of the email call. It starts from the component diagram already on `published/PAY.md`, if PAY-1 or PAY-2 left one, and redraws it whole. After PAY-3.1 and PAY-3.2 have both published, `published/PAY.md` shows:
 - **one** item under Component diagrams, `**PAY** (as of PAY-3.2)`, because component and data-model diagrams are replaced per App
-- one item per Intent under Sequence diagrams (`PAY-3.1/…`, `PAY-3.2/…`), because flows accumulate
+- one item per Intent under Sequence and Activity diagrams for the Intents that have them (`PAY-3.2/…`; PAY-3.1 is one endpoint answering on its own, so it has none), because flows accumulate
 - under State diagrams, one item per entity, replaced by the latest Intent that changed it
 
 Each Intent's own diagrams stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).

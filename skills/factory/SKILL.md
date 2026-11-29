@@ -79,8 +79,12 @@ Put Child Intents under their parent. Then stop. `status` itself changes nothing
 2. **Set up what's missing.** Run `factoryctl workspace init`. It adds only missing files, and names what it created.
    - **It created `factory.toml`:** this is the workspace's first run. Do the first-run setup below.
    - **Then, every run:** run `factoryctl workspace checkout`. Don't ask first. It clones any App repo that's missing, and puts each clean repo on its Base Branch (the `branch` in `.gitmodules`), fast-forwarded to `origin`. It never touches a repo with uncommitted changes or on an Intent branch. Report what it cloned, switched and updated, and each repo it left, with the reason. A clone that fails is reported, and the rest carry on.
-3. **Check again.** Run `factoryctl preflight --json`, with `--deep` if the DEV wrote `init --deep`. Then run its `agent_checks` (below).
-4. **Report** (below).
+3. **Set up test and lint where the factory will write without them.** Every repo the factory changes must have gates of the required kinds (`test` and `lint` by default), or its changes can never pass the Quality Gate. Two places name a repo that lacks them: `config check` (a `write` repo with no gate of a required kind), and `preflight`'s `gates-needed:<repo>` check (a `read` repo an Intent's plan will change). For each one, ask the DEV: "**May I set up test and lint for `<repo>`?**", and do it only on a yes:
+   - **The repo already has tooling** (a test runner, a linter, a `Makefile`, `package.json` scripts, `go test`, …): add only the gates to that repo's table in `factory.toml`, as argv arrays that run its own commands. Run them once on the Base Branch to check they pass.
+   - **The repo has none:** add a minimal setup that fits its language (one smoke test and the standard linter's config, say) in the repo itself, on a local branch named `factory/gates`, committed, never pushed. Tell the DEV to have it reviewed and merged like any other change. Then add the gates to `factory.toml`; they pass once that branch is merged.
+   - A `read` repo stays `read`; it just gains gates. Then go on to step 4.
+4. **Check again.** Run `factoryctl preflight --json`, with `--deep` if the DEV wrote `init --deep`. Then run its `agent_checks` (below).
+5. **Report** (below).
 
 **First-run setup.** Go through `factory.toml` with the DEV one group at a time. Ask for each value, and write only what they confirm. Where the Atlassian MCP can list the options, show them and let the DEV choose. If it isn't connected yet, ask the DEV to type the value; step 3 then reports the sign-in.
 - **`[workspace]`:** `name`, `git_host`, `git_org` and `base_branch`: the Base Branch that work starts from and PRs merge into, such as `develop`. `add-app` gives it to every repo that has that branch; leave it out to use each repo's default branch.
