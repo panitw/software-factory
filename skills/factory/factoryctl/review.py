@@ -5,7 +5,7 @@ from typing import Any
 
 from . import gitutil
 from .trail import Trail
-from .util import FactoryError, path_matches, write_text
+from .util import FactoryError, now, path_matches, write_text
 
 
 def write_diff(trail: Trail) -> dict[str, Any]:
@@ -26,3 +26,29 @@ def write_diff(trail: Trail) -> dict[str, Any]:
                        "changed_lines": sum(counts.values()) - test_lines, "test_lines": test_lines}
     changed = [n for n, r in repos.items() if r["files"]]
     return {"repos": repos, "changed_lines": sum(r["changed_lines"] for r in repos.values()), "changed_repos": changed}
+
+
+# Above either of these, `code_review = "auto"` reviews with every lens rather than the quick one.
+THOROUGH_LINES = 300
+THOROUGH_REPOS = 1
+
+
+def depth(trail: Trail) -> dict[str, Any]:
+    """The Code Review depth for the Intent's diff: the setting, or under 'auto' a rule on its size."""
+    diff = write_diff(trail)
+    setting = trail.cfg.get("loop", "code_review")
+    lines, repos = diff["changed_lines"], len(diff["changed_repos"])
+    if setting != "auto":
+        chosen, reason = setting, f"[loop] code_review = {setting!r}"
+    elif lines > THOROUGH_LINES or repos > THOROUGH_REPOS:
+        chosen = "thorough"
+        reason = (f"{lines} changed lines (more than {THOROUGH_LINES})" if lines > THOROUGH_LINES
+                  else f"{repos} repos changed")
+    else:
+        chosen, reason = "quick", f"{lines} changed lines in {repos} repo(s), tests excluded"
+    record = {"depth": chosen, "setting": setting, "reason": reason, "changed_lines": lines,
+              "changed_repos": diff["changed_repos"], "at": now()}
+    state = trail.load()
+    state["review_depth"] = record
+    trail.save(state)
+    return {**record, "patches": {n: r["patch"] for n, r in diff["repos"].items()}}

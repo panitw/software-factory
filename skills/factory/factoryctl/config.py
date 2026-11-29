@@ -24,7 +24,7 @@ SECTIONS: dict[str, dict[str, type]] = {
     "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
-    "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int},
+    "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int, "code_review": str},
     "gates": {
         "required_checks": list,
         "required_gate_kinds": list,
@@ -41,6 +41,7 @@ CHOICES = {
     ("knowledge", "existing_apps"): {"confluence", "local"},
     ("publish", "target"): {"confluence", "local"},
     ("publish", "diagrams"): {"mermaid-macro", "image"},
+    ("loop", "code_review"): {"auto", "quick", "thorough"},
 }
 DEFAULTS: dict[str, dict[str, Any]] = {
     "workspace": {"git_host": "none", "git_org": "", "base_branch": "",
@@ -48,7 +49,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": ""},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},
-    "loop": {"confirm_solution": True, "max_review_rounds": 2},
+    "loop": {"confirm_solution": True, "max_review_rounds": 2, "code_review": "auto"},
     "gates": {},
     "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published"},
 }

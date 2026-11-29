@@ -71,18 +71,29 @@ Don't restate the goal, list files or add your own hints: anything the implement
 
 When the implementer reports back, don't take its word for what it did: the review that follows reads the diff.
 
-### 4. Code Review
+### 4. Code Review, through the Review Lenses
 
-Run `factoryctl diff <ID>`. It writes each plan repo's whole diff since `base_sha`, untracked files included, to `.software-factory/intents/<ID>/review/diff-<repo>.patch`, and prints the changed lines with tests excluded. Review those patch files, not the implementer's report, against:
-- each acceptance criterion: is it implemented and tested?
-- `solution.md` and the Design Artifacts
-- the Boundaries in `solution.md`
-- the Tech Gov KB
-- correctness, security and error handling
+Run `factoryctl review depth <ID>`. It writes each plan repo's whole diff since `base_sha`, untracked files included, to `.software-factory/intents/<ID>/review/diff-<repo>.patch` (the same files as `factoryctl diff`), and decides the depth deterministically: the `[loop] code_review` setting, or under `auto`, `thorough` when more than 300 lines changed (tests excluded) or more than one repo changed, else `quick`. It records the decision in `state.json`. Don't choose the depth yourself.
 
-Record each issue with `factoryctl finding add <ID> --severity blocking|advisory --source code-review --text "<file:line> <problem>"`.
-- **Blocking:** an acceptance criterion is not met or not tested, the solution is violated, a Boundary is broken, a Tech Gov rule is broken, or there is a bug or security issue.
-- **Advisory:** everything else. Advisory Findings go into the Review Pack and do not block.
+Then run the **Review Lenses** for that depth. Each lens's full prompt is a file in `../factory/references/lenses/` (read its `README.md` first):
+
+| Depth | Lenses |
+|---|---|
+| `quick` | `quick.md` |
+| `thorough` | `blind-hunter.md`, `edge-case-hunter.md`, `verification-gap.md`, `intent-alignment.md` |
+
+- **Each lens starts with no prior context.** If your agent can start sub-agents with a fresh context, start one per lens (in parallel where it can), and give it only its lens file, the Intent ID and the workspace path. Its inputs are named in its file. If it can't, run the lenses yourself one after another, and for each one re-read only the inputs its file names, from disk.
+- **Lenses review by inspection only.** They never run builds, tests or code.
+- **The patch files are the evidence**, never the implementer's report.
+
+Record every finding a lens reports, as reported: `factoryctl finding add <ID> --severity blocking|advisory --source code-review --text "<lens>: <repo>/<path>:<line> <problem>"`. Advisory Findings go into the Review Pack and don't block. Until Triage arrives (v1.0), don't drop, merge or re-grade a lens's findings; if one is plainly wrong, record it anyway and resolve it with a note saying why.
+
+**When the lenses run:**
+- **The first build pass:** at the depth `review depth` chose.
+- **After a reject Verdict:** in full again, at a freshly decided depth.
+- **Repair Rounds** (fixes for Findings or a failed gate): only `quick.md`, on the fix alone. Write the fix diff yourself, `git -C <repo> diff <commit before the fix>`, to `review/fix-<repo>.patch`, and point the lens at those files instead of `diff-<repo>.patch`.
+
+`max_repair_rounds` stays the only cap on how often this repeats.
 
 ### 5. Issue Fixing and the Quality Gate
 
@@ -90,10 +101,10 @@ Record each issue with `factoryctl finding add <ID> --severity blocking|advisory
    - An `output-review` Finding is the DEV's decision after agreeing it with PO, BA and QA, so it **overrides** details in `solution.md`. Record each such deviation under a `## Changes after Output Review` heading in `solution.md` (Finding id, what changed). Then Code Review will not flag it as "solution violated".
    - If the Finding changes what an acceptance criterion or an Assumption says, update `intent.md` to match. Add a row to `## Answers` quoting the Finding, with role DEV, the Finding id and the date. The Review Pack reads `intent.md`, so it must match the code.
    - If a fix needs repos, paths or dependencies outside the approved plan, do not edit the plan. Stop and tell the DEV, who has to re-approve it. Commit with `<ID>: fix <F-id> <summary>`, then `factoryctl finding resolve <ID> <F-id> --note "<what changed>"`.
-2. Re-review what you changed for these fixes (step 4, on that part of the diff only), and record any new Finding.
+2. Re-review the fixes with the quick lens on the fix diff only (step 4, Repair Rounds), and record any new Finding.
 3. Run `factoryctl gate run <ID>`.
    - **Passed:** the Intent is now `gate-passed`. Go to step 6.
-   - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, briefly re-review only what you changed (step 4), and run the gate again. The helper counts Repair Rounds.
+   - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. The helper counts Repair Rounds.
    - **State became `escalated`:** stop and go to step 6.
 
 ### 6. Hand back

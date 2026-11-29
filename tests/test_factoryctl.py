@@ -1384,6 +1384,53 @@ class DiffTests(TempCase):
         self.assertEqual(result["changed_lines"], 6)
 
 
+class ReviewDepthTests(TempCase):
+    def test_auto_depth_follows_the_size_of_the_diff(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/big.py", "x = 1\n" * 300)
+        w.change("tests/test_big.py", "y = 1\n" * 500)  # tests don't count
+        result = w.run("review", "depth", "PAY-1")
+        self.assertEqual((result["depth"], result["changed_lines"]), ("quick", 300))
+        w.change("src/big.py", "x = 1\n" * 301)
+        result = w.run("review", "depth", "PAY-1")
+        self.assertEqual(result["depth"], "thorough")
+        self.assertIn("301 changed lines", result["reason"])
+        recorded = w.run("status", "PAY-1")["review_depth"]
+        self.assertEqual((recorded["depth"], recorded["setting"]), ("thorough", "auto"))
+
+    def test_more_than_one_repo_is_thorough(self):
+        w = Workspace(self.tmp)
+        override = [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}]
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "solution")
+        w.write("plan.json", json.dumps({"repos": [{"name": "pay-api", "paths": ["src/**"]},
+                                                   {"name": "pay-deploy", "paths": ["k8s/**"]}],
+                                         "read_overrides": override, "tasks": [task(1, repos=("pay-api", "pay-deploy"))]}))
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+        w.run("branch", "create", "PAY-1")
+        w.change("src/app.py", "x = 2\n")
+        self.assertEqual(w.run("review", "depth", "PAY-1")["depth"], "quick")
+        w.change("k8s/app.yaml", "replicas: 2\n", repo="pay-deploy")
+        result = w.run("review", "depth", "PAY-1")
+        self.assertEqual(result["depth"], "thorough")
+        self.assertIn("2 repos changed", result["reason"])
+
+    def test_an_explicit_setting_wins(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace("max_review_rounds = 2", 'max_review_rounds = 2\ncode_review = "quick"'))
+        w.to_building()
+        w.change("src/big.py", "x = 1\n" * 1000)
+        result = w.run("review", "depth", "PAY-1")
+        self.assertEqual((result["depth"], result["setting"]), ("quick", "quick"))
+
+
 class DemoTests(TempCase):
     def test_setup_seeds_a_solution_approved_intent(self):
         target = self.tmp / "demo"

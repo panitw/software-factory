@@ -147,6 +147,11 @@ def cmd_diff(a: argparse.Namespace) -> Any:
     return {"message": "\n".join(lines), **result}
 
 
+def cmd_review_depth(a: argparse.Namespace) -> Any:
+    result = review.depth(Trail(_cfg(), a.id))
+    return {"message": f"{a.id}: {result['depth']} review ({result['reason']})", **result}
+
+
 def cmd_drift(a: argparse.Namespace) -> Any:
     found = gates.drift(Trail(_cfg(), a.id))
     message = "\n".join(gates.drift_lines(found)) or f"{a.id}: no drift; the cited files are as design read them"
@@ -279,6 +284,11 @@ def build_parser() -> argparse.ArgumentParser:
     df = sub.add_parser("diff", help="write the Intent diff of each plan repo as a patch file, and its size")
     df.add_argument("id")
     df.set_defaults(func=cmd_diff)
+
+    rv = sub.add_parser("review", help="the Code Review depth for the Intent's diff")
+    rv.add_argument("action", choices=["depth"])
+    rv.add_argument("id")
+    rv.set_defaults(func=cmd_review_depth)
 
     dr = sub.add_parser("drift", help="cited files that changed between design and the build's base commit")
     dr.add_argument("id")

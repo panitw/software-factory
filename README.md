@@ -176,7 +176,7 @@ skills/                       the shipped bundle (self-contained)
     templates/                factory.toml and the Intent Trail files (intent.md, readiness.md,
                               questions.md, breakdown.md, impact.md, solution.md, tech-review.md,
                               app-overview.md, review.md, delivery.md)
-    references/               definition-of-ready.md, gate-rules.default.toml
+    references/               definition-of-ready.md, gate-rules.default.toml, lenses/ (Review Lens prompts)
   factory-intake/  factory-scope/  factory-design/  factory-build/  factory-accept/
 .claude-plugin/               Claude Code plugin and marketplace manifests
 examples/demo/                offline demo: setup.sh, the workspace and App repo sources
