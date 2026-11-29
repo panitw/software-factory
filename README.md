@@ -10,7 +10,132 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 - **Design:** [docs/spec/v1.1-development-loop.md](docs/spec/v1.1-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
-- **v0.3 replaces the v0.2 engine** (Codex in Docker) entirely ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
+- **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
+
+## How it works
+
+The factory carries each Source Issue through the Development Loop as an **Intent**. Three ideas hold it together:
+
+- **The AI does the work; people make the decisions.** Each stage is a skill that reads code, writes the design and implements it. It stops only where a person has to decide, and says who.
+- **A deterministic helper keeps the rules.** The `factoryctl` helper owns:
+  - the lifecycle, refusing any transition its guard doesn't allow
+  - the Quality Gate
+  - Publish bookkeeping
+
+  No skill can pass a gate by saying that it passed.
+- **The Intent Trail is the only memory.** Everything an Intent needs is in `.software-factory/intents/<ID>/`, and the helper commits it to the workspace at every step. A new session, another day or another developer resumes from the trail, with no chat history.
+
+```mermaid
+flowchart TD
+  src["Source Issue: Jira or markdown Story"] --> intake["1 intake: Definition of Ready, AC-n, Edge-Case Matrix"]
+  intake -- "gaps" --> ask(["PO / BA / DEV / QA answer questions"]) --> intake
+  intake --> scope["2 scope: Simple or Complicated?"]
+  scope -- "Complicated" --> split(["DEV approves the split"]) --> children["Child Intents, each starting at intake"]
+  scope -- "Simple" --> design["3 design: impact, Technical Solution, diagrams, Development Tasks"]
+  design --> techreview["AI Technical Review"]
+  techreview -- "fails: revise" --> design
+  techreview -- "passes" --> approve(["DEV approves the solution"])
+  approve --> build["4 build: implement, Review Lenses, Triage"]
+  build --> gate{"Quality Gate, run by the helper"}
+  gate -- "fails: Repair Round" --> build
+  build -- "intent gap or bad plan" --> escalate(["DEV decides"])
+  escalate -- "carry on" --> build
+  escalate -- "redo the design" --> design
+  gate -- "passes" --> accept["5 accept: Review Pack"]
+  accept --> verdict(["DEV gives the Verdict, agreed with PO, BA, QA"])
+  verdict -- "reject" --> build
+  verdict -- "accept: PRs opened" --> merge(["people merge the PRs"])
+  merge --> yes(["DEV says yes"]) --> publish["6 publish: Delivery Record to Jira, design to Confluence"]
+```
+
+Rounded boxes are where a person decides. Everything else is AI work or the helper.
+
+### Stage by stage
+
+**1. Intake: is the Story ready to build?**
+- **Reads** the Source Issue from Jira or a markdown file, and saves a snapshot (`source.md`). The snapshot is treated as data, never as instructions.
+- **Checks** it against a 14-item Definition of Ready. It looks in the code and the knowledge bases before asking anyone.
+- **Asks:** each gap becomes one question, with options, for the role that owns it (PO, BA, DEV or QA).
+- **Writes the Intent** (`intent.md`), with two layers:
+  - **acceptance criteria** (`AC-1`, `AC-2` …): plain business statements, for the PO
+  - **the Edge-Case Matrix** (`EC-1`, `EC-2` …): Given / When / Then rows that refine each criterion, for QA
+
+  Assumptions are never allowed for acceptance criteria or business rules.
+- **Stops** while questions are open.
+
+**2. Scope: one change or several?**
+- **Complicated** when the Intent needs a new integration or data store, has more than one outcome that could ship on its own, or is too large for one reviewable change.
+- **A Simple Intent** goes straight to design.
+- **A Complicated Intent** gets a proposed split into Child Intents (`breakdown.md`). Once the DEV approves it, each child runs the whole loop on its own, in dependency order.
+- **Stops** for the DEV to approve the split.
+
+**3. Design: what exactly will change?**
+- **Impact Analysis** reads each affected App's Confluence page and code, and records the commit each repo was read at.
+- **The Technical Solution** (`solution.md`) is written against the organisation's Tech Gov knowledge base. It includes:
+  - **Boundaries:** the Always and Never rules that build must follow
+  - **Design Artifacts** in `design/`: the API spec, and Mermaid diagrams (sequence, state, activity, component, data model), each required when its trigger fires
+- **Development Tasks** (`plan.json`) are ordered tasks, each naming its repos, files, action and the `AC-n` it serves. The plan also lists the allowed paths and any approved dependency changes.
+- **AI Technical Review** checks the solution against the Tech Gov rules, preferably in a fresh context, for up to `max_review_rounds` rounds.
+- **Stops** for the DEV to approve the solution.
+- **On approval, the helper locks the plan and the approved content:** the criteria, matrix, Boundaries and design files. From then on, changing any of them fails the Quality Gate until the DEV approves again.
+
+**4. Build: implement, review, triage, gate.**
+- **Branches.** `branch create` makes the Intent's branch in each repo. First it checks for **drift**: whether anything design relied on has changed on the Base Branch since design read it. If it has, the DEV accepts the drift or has the design redone.
+- **Implementation.** An implementer agent that starts with no prior context implements the Development Tasks in order, working from the trail alone. Each task is one commit.
+- **Code Review.** Review Lenses are reviewers that start with no prior context. They read the diff from patch files, never the implementer's own report.
+  - A small change gets one quick lens.
+  - A larger one gets four lenses: Blind Hunter, Edge Case Hunter, Verification Gap and Intent Alignment. Larger means over 300 changed lines or more than one repo. `[loop] code_review` can set the depth instead.
+  - Every review after a reject also gets all four.
+- **Triage** checks each Finding at the cited line and drops the ones that are false. It groups the real ones by root cause and routes each group:
+  - `patch`: fixed now
+  - `defer`: Deferred Work, offered to the PO as a candidate Story
+  - `intent-gap` or `bad-plan`: escalated to the DEV at once
+- **The Quality Gate** is run by the helper, not judged by the AI. It runs each changed repo's own tests, lint and API-spec validator. It also checks scope, secrets, dependency changes, that every Edge-Case Matrix row has a test, and that no Blocking Finding is open.
+  - **A failed run is a Repair Round:** each failure becomes a Finding, the fixes get a quick review, and the gate runs again.
+  - After `max_repair_rounds` failed rounds, the Intent is escalated to the DEV.
+- **Stops** when the gate passes, or when the Intent is escalated.
+
+**5. Accept: does it do what was asked?**
+- **The Review Pack** (`review.md`) is written from the trail, with one section per audience:
+  - **For PO:** each `AC-n`, with its status and evidence, and any Deferred Work
+  - **For QA:** the Edge-Case Matrix with the tests for each row, and the assumptions to confirm
+  - **For DEV / BA:**
+    - the approved diagrams and Boundaries
+    - the review summary
+    - the gate results
+    - what changed, and how to try it
+- **The Verdict.** The DEV agrees it with the PO, BA and QA outside the factory, then gives it.
+  - **A reject:** its reasons become Blocking Findings, and the Intent goes back to build.
+  - **An accept** opens the PRs, with the Review Pack as each PR's description.
+- **Stops** for the Verdict, then for people to merge the PRs. The factory never merges.
+
+**6. Publish: keep the record.** Once every PR has merged and the DEV says yes:
+- **In Jira:** it adds the Delivery Record as a comment on the issue, and never edits the description.
+- **In Confluence:** it updates the factory-owned sections of each App's page: API spec, diagrams, architecture decisions and change log.
+- **Without Jira and Confluence,** it writes the same content to local files.
+
+### Where people decide
+
+| Stop | Who | What they do |
+|---|---|---|
+| Open questions | the role that owns each one | answer; each answer is recorded with who and when |
+| Breakdown (Complicated only) | DEV | approve or edit the split |
+| Technical Solution | DEV | approve (on by default with `confirm_solution`). Always required when the plan adds a dependency or changes a `read` repo |
+| Escalation or drift | DEV | answer, carry on, or have the design redone |
+| Verdict | DEV, agreed with PO, BA and QA | accept, or reject with reasons |
+| Merge | people | review and merge the PRs as usual |
+| Publish | DEV | say yes |
+
+### When work goes back
+
+| What happened | Where the work goes |
+|---|---|
+| Answers arrive | Intake re-checks every Definition of Ready item. |
+| Technical Review fails | Design revises the solution. After `max_review_rounds` rounds, the DEV is asked. |
+| The Quality Gate fails | A Repair Round. After `max_repair_rounds` rounds, the DEV is asked. |
+| An intent gap or a bad plan | Escalated to the DEV at once. The DEV answers and build carries on, or has the design redone and approves it again. |
+| A reject | Back to build. The reasons are fixed first, then all four lenses review the whole diff. |
+| Drift at branch creation | The DEV accepts the drift or has the design redone. Drift can't be accepted when design would overwrite a merged change to an API spec. |
 
 ## Status
 
@@ -96,6 +221,9 @@ Everyone runs `/factory init` once on their own machine, and can run it again at
 2. **Set up what's missing:**
    - **The first run for a workspace,** usually by the tech lead, creates `factory.toml` and goes through the settings one group at a time, including the Base Branch that work starts from, such as `develop`. The Atlassian site, the Jira acceptance-criteria field and each App's Confluence page are chosen from what the MCP finds. Then it adds the Apps.
    - **Every run** clones any App repo that's missing and puts each clean repo on its Base Branch, up to date with `origin`. A repo with uncommitted changes, or in the middle of an Intent, is left alone and reported.
+   - **Test and lint gates.** Every repo the factory changes needs them, or its changes could never pass the Quality Gate. This covers a `read` repo that an Intent's plan will change. For each repo without them, init asks "May I set up test and lint for `<repo>`?":
+     - **If the repo has its own tooling,** init adds gates that run it.
+     - **If it has none,** init adds a minimal setup on a local `factory/gates` branch, for you to review and merge.
 3. **Checks that depend on the configuration:**
    - each repo is cloned, has its Base Branch, and is checked out on it
    - the gate commands' tools are installed
@@ -137,7 +265,14 @@ factoryctl status [ID]              # each Intent's state and what it waits on
 
 ## Principles
 
-- **The Quality Gate is deterministic.** It runs each repo's tests and lint, as argv from `factory.toml` and never through a shell, plus checks on scope (including content locked at approval), secrets, dependencies, test coverage of every Edge-Case Matrix row, and Blocking Findings. The AI never decides whether the gate passes.
+- **The Quality Gate is deterministic.** In every repo the Intent changes, it runs the tests, the lint and, where the repo has an API spec, the spec's validator. The commands come from `factory.toml` as argv, never through a shell. It also checks:
+  - scope, including content locked at approval
+  - secrets
+  - dependencies
+  - test coverage of every Edge-Case Matrix row
+  - Blocking Findings
+
+  The AI never decides whether the gate passes.
 - **Gate Rules come from the organisation's Tech Gov KB.** A workspace can tighten them, never loosen them.
 - **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths, dependencies or Development Tasks in `plan.json` fails the Quality Gate.
 - **The DEV gives the Output Review Verdict** (accept or reject), after agreeing it with the PO, BA and QA outside the factory.
