@@ -145,7 +145,12 @@ def nested(text: str) -> str:
     lines = text.strip("\n").splitlines()
     if lines and lines[0].startswith("# "):
         lines = lines[1:]
-    return "\n".join(("#" + ln) if re.match(r"#{2,5} ", ln) else ln for ln in lines).strip("\n")
+    out, fenced = [], False
+    for ln in lines:
+        if ln.lstrip().startswith("```"):
+            fenced = not fenced
+        out.append("#" + ln if not fenced and re.match(r"#{2,5} ", ln) else ln)  # never inside a code block
+    return "\n".join(out).strip("\n")
 
 
 DEFERRED_BEGIN, DEFERRED_END = "<!-- factory:begin deferred-work -->", "<!-- factory:end deferred-work -->"

@@ -777,10 +777,13 @@ class LifecycleTests(TempCase):
         self.assertIn("pay-deploy has no gate of kind ['test', 'lint']", error)  # it could never pass the gate
         self.assertIn("/factory init", error)
         self.assertEqual(by_id(w.run("preflight", ok=False))["gates-needed:pay-deploy"]["status"], "fail")
+        w.gate_read_repo()
         cfg = w.ws / ".software-factory" / "factory.toml"
         cfg.write_text(cfg.read_text().replace('[repos.pay-deploy]\napp = "PAY"\nmode = "read"\n',
-                       f'[repos.pay-deploy]\napp = "PAY"\nmode = "read"\ngates = [\n  {{ kind = "test", run = {toml_list(PASS)} }},\n'
-                       f'  {{ kind = "lint", run = {toml_list(PASS)} }},\n]\n'))
+                                               '[repos.pay-deploy]\napp = "PAY"\nmode = "read"\napi_spec = "api/spec.yaml"\n'))
+        self.assertIn("pay-deploy has no gate of kind ['api-spec']", w.run("intent", "advance", "PAY-1", "solution-proposed",
+                                                                         ok=False)["error"])  # a changed spec must be validated
+        cfg.write_text(cfg.read_text().replace('api_spec = "api/spec.yaml"\n', ''))
         w.run("intent", "advance", "PAY-1", "solution-proposed")
         self.assertEqual(by_id(w.run("preflight"))["gates-needed:pay-deploy"]["status"], "ok")
 
@@ -1364,7 +1367,7 @@ class DriftTests(TempCase):
         w.to_verified()
         sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
         w.run("intent", "set", "PAY-1", "--complexity", "simple")
-        w.write("impact.md", f"# Impact\n\n## Read at\n\n| Repo | Commit |\n|---|---|\n| pay-api | {sha} |\n\nCites `pay-api/api/openapi.json`.\n")
+        w.write("impact.md", f"# Impact\n\n## Read at\n\n| Repo | Commit |\n|---|---|\n| pay-api | {sha} |\n")  # the spec isn't cited
         w.run("intent", "advance", "PAY-1", "analysed")
         w.write("solution.md", "solution")
         w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3", "paths": {}}\n')
@@ -1822,9 +1825,10 @@ class TriageTests(TempCase):
         two = self.finding(w, "src/app.py:3 refund of a pending payment?")
         w.run("finding", "triage", "PAY-1", one, "--verdict", "real", "--route", "intent-gap", "--group", "second")
         w.run("finding", "triage", "PAY-1", two, "--verdict", "real", "--route", "intent-gap", "--group", "pending")
-        state = w.run("finding", "escalate", "PAY-1", "--group", "second", "--group", "pending",
+        state = w.run("finding", "escalate", "PAY-1", "--group", "second", "--group", "pending", "--group", "second",
                       "--ask", "1. 409 or no-op? 2. refund a pending payment?")
         self.assertEqual(state["escalation"]["groups"], ["second", "pending"])
+        self.assertEqual(len(state["escalation"]["findings"]), 2)
         w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "1. 409 2. no")
         self.assertEqual({f["status"] for f in w.run("finding", "list", "PAY-1")["findings"]}, {"resolved"})
 
@@ -1887,8 +1891,10 @@ class ApiSpecTests(TempCase):
         w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3",\n "paths": {"/x": {"get": {}},}}\n')
         error = w.run("plan", "check", "PAY-1", ok=False)["error"]
         self.assertIn("design/api/pay-api/openapi.json is not valid JSON (line 2", error)
+        (w.trail() / "design/api/pay-api/openapi.json").write_bytes(b'{"x": "\xff"}')
+        self.assertIn("openapi.json is not valid JSON (not UTF-8", w.run("plan", "check", "PAY-1", ok=False)["error"])
         w.write("design/api/pay-api/openapi.json", '{"openapi": "3.0.3", "paths": {}}\n')
-        w.run("plan", "check", "PAY-1")
+        self.assertEqual(w.run("plan", "check", "PAY-1")["specs_checked_at_gate"], [])
 
     def test_a_yaml_spec_is_left_to_the_gate(self):
         w = Workspace(self.tmp)

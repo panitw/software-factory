@@ -353,16 +353,23 @@ def merge_rules(base: dict[str, Any], gates: dict[str, Any], loop: dict[str, Any
     return eff
 
 
+def missing_gate_kinds(repo: dict[str, Any], rules: dict[str, Any]) -> list[str]:
+    """The gate kinds a repo needs before the factory may change it, and lacks: the required kinds, plus
+    api-spec when it has an api_spec."""
+    kinds = {g["kind"] for g in repo["gates"]}
+    needed = list(rules["required_gate_kinds"]) + ([API_SPEC_GATE] if repo.get("api_spec") else [])
+    return [k for k in needed if k not in kinds]
+
+
 def check_repo_gate_kinds(cfg: Config, rules: dict[str, Any]) -> None:
     missing = []
     for name, repo in cfg.repos.items():
         if repo["mode"] != "write":
             continue
-        kinds = {g["kind"] for g in repo["gates"]}
-        lacking = [k for k in rules["required_gate_kinds"] if k not in kinds]
+        lacking = [k for k in missing_gate_kinds(repo, rules) if k != API_SPEC_GATE]
         if lacking:
             missing.append(f"write repo '{name}' has no gate of kind {lacking}")
-        if repo.get("api_spec") and API_SPEC_GATE not in kinds:
+        if repo.get("api_spec") and API_SPEC_GATE in missing_gate_kinds(repo, rules):
             missing.append(f"{name} has api_spec = {repo['api_spec']!r} but no gate of kind '{API_SPEC_GATE}': add one "
                            "that runs the repo's own spec validator on that file, so the Quality Gate checks the spec")
     if missing:

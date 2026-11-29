@@ -55,7 +55,6 @@ local_dir = "published"
 # gates = [
 #   { kind = "test", run = ["go", "test", "./..."] },
 #   { kind = "lint", run = ["golangci-lint", "run"] },
-#   # required for a repo with api_spec: the repo's own validator for that file, for example
-#   # ["npx", "--no-install", "@redocly/cli", "lint", "api/openapi.yaml"] or ["spectral", "lint", "api/openapi.yaml"]
+#   # required for a repo with api_spec: the repo's own validator for that file (or ["spectral", "lint", …])
 #   { kind = "api-spec", run = ["npx", "--no-install", "@redocly/cli", "lint", "api/openapi.yaml"] },
 # ]

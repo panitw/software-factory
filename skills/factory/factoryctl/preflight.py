@@ -16,7 +16,7 @@ from typing import Any
 from . import config as cfgmod
 from . import gitutil
 from .gates import _run_command
-from .trail import all_intents
+from .trail import DEPENDENCY_MET, Trail, all_intents
 from .util import ConfigError, FactoryError, read_json
 from .workspace import GITIGNORE_LINES, GITMODULES, checkout_status, intent_branches, read_manifest
 
@@ -202,10 +202,10 @@ def _repos(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
                   else f"commit or stash the changes in {name}, then run /factory init", required=False)
         if repo["mode"] != "write" and name in planned:
             rules = rules or cfg.gate_rules()
-            lacking = [k for k in rules["required_gate_kinds"] if k not in {g["kind"] for g in repo["gates"]}]
+            lacking = cfgmod.missing_gate_kinds(repo, rules)
             r.add("repos", f"gates-needed:{name}", not lacking,
                   f"read repo that {', '.join(planned[name])} will change" + (f", with no gate of kind {lacking}" if lacking else ""),
-                  f"run /factory init: it offers to set up test and lint for {name}, so its changes can pass the gate")
+                  f"run /factory init: it offers to set up the gates {name} lacks, so its changes can pass the gate")
         if repo["mode"] != "write" and name not in planned:
             continue
         missing = [g["run"][0] for g in repo["gates"] if not _executable(g["run"][0], path)]
@@ -223,9 +223,9 @@ def read_repos_planned(cfg: cfgmod.Config) -> dict[str, list[str]]:
     """Read repos an unfinished Intent's plan.json will change (read_overrides), with those Intents."""
     out: dict[str, list[str]] = {}
     for state in all_intents(cfg):
-        if state["state"] in ("merged", "published"):
+        if state["state"] in DEPENDENCY_MET:  # merged: its changes are in
             continue
-        plan = read_json(cfg.factory_dir / "intents" / state["id"] / "plan.json", {}) or {}
+        plan = read_json(Trail(cfg, state["id"]).file("plan.json"), {}) or {}
         for o in plan.get("read_overrides", []) if isinstance(plan, dict) else []:
             if isinstance(o, dict) and o.get("repo") in cfg.repos:
                 out.setdefault(o["repo"], []).append(state["id"])
