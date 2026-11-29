@@ -106,6 +106,7 @@ Lenses over-report by design. Triage decides what each Finding is, and the helpe
    | `intent-gap` | the Intent is ambiguous or silent on something **this change's code handles**: two defensible readings that behave differently, or an input the changed code receives that no Edge-Case Matrix row covers | escalated to the DEV with a question with options |
    | `bad-plan` | the Technical Solution is wrong: a Development Task, a Boundary or a diagram doesn't work for the code | escalated to the DEV, proposing the design be redone |
 
+   - **A problem only an input the contract rules out could trigger** (a type the signature forbids, a value the matrix or the API spec excludes) isn't real: record it `false`, citing the contract.
    - **When unsure between `bad-plan` and `patch`, choose `bad-plan`.** A patch that quietly works around the design is the failure Triage exists to prevent.
    - **Two readings are an `intent-gap` only when they behave differently in a way the PO or QA would notice:** a different result, error, state or message for some input. When both readings produce the same behaviour, the Finding isn't real: record it `false`, with a note saying both readings behave the same, and why.
    - **A Finding that re-raises something already settled** (an answer in `## Answers` of `intent.md`, or an earlier escalation's resolution) is `false`: cite the answer in the note.
@@ -144,7 +145,7 @@ Re-check Findings from a reject Verdict (`output-review`) and from the gate the 
    Never change a row's expected outcome to make a test pass: fix the code, or stop and tell the DEV. The Quality Gate's `coverage` check fails a row with no entry, an entry outside the plan repos, a file the repo doesn't have, or a test name that isn't in its file. Whether the test really exercises the row is what the Verification Gap lens checks.
 4. Run `factoryctl gate run <ID>`.
    - **Passed:** the Intent is now `gate-passed`. Go to step 6.
-   - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. When the fix changed no code (for example only `coverage.json`), `diff --since-review` is empty: skip the lens and say so. The helper counts Repair Rounds.
+   - **Failed:** read the newest `gates/round-NN.json`. Fix the causes, re-review only the fix with the quick lens (step 4), and run the gate again. When the fix changed no code (for example only `coverage.json`), `diff --since-review` is empty: skip the lens and say so. The helper counts a Repair Round for each failed gate run, not for each fix: fixing Findings before a gate that passes costs none.
    - **State became `escalated`:** stop and go to step 6.
 
 ### 6. Hand back
@@ -155,7 +156,8 @@ Re-check Findings from a reject Verdict (`output-review`) and from the gate the 
   - **From the repair cap:** the open Findings and what was tried.
 
   The DEV's answer decides where the Intent goes, and the note is required: the helper resolves the escalated group's Findings with it, so they no longer block the gate.
-  - **The answer needs no new behaviour** (it says the current code or an existing row is right, or picks a reading the matrix already covers): `factoryctl intent advance <ID> building --by dev --note "<answer>"`. Record the answer in `## Answers` of `intent.md`. If the code still has to change to match the answer, record a new Finding quoting it (`--source code-review`), triage it `patch`, and have it fixed (step 5).
+  Either way, record the answer as a numbered row of `## Answers` in `intent.md` (Answers is never locked).
+  - **The answer needs no new behaviour** (it says the current code or an existing row is right, or picks a reading the matrix already covers): `factoryctl intent advance <ID> building --by dev --note "<answer>"`. If the code still has to change to match the answer, record a new Finding quoting it (`--source code-review`), triage it `patch`, and have it fixed (step 5).
   - **The answer adds or changes behaviour** (a new `AC-n` or Edge-Case Matrix row, a different outcome for a row): that changes approved content, so it can't be built in `building`. Resume to design instead: `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`. Design adds the row and its tasks, and a new approval locks them.
   - **A bad plan:** `… solution-proposed --by dev --note "<what to redo>"`.
 

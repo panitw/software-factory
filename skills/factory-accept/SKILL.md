@@ -37,10 +37,10 @@ The pack is organised by audience. Fill every part from the trail, and **never c
 - **For DEV / BA:**
   - **Approved diagrams:** every file listed under `## Diagrams` in `solution.md`, inline as Mermaid, as approved (the files in `design/`, which are locked).
   - **Boundaries:** from `solution.md`.
-  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and from `findings.json` how many Findings the lenses and the reject raised and how Triage settled them (false, patched, deferred, escalated). Gate Findings are reported under Quality Gate, not here.
+  - **Review summary:** the depth and its reason from `state.json` `review_depth`, the lenses that ran, and from `findings.json` how many Findings were raised (by the lenses, a reject, or by hand) and how Triage settled them (false, patched, deferred, escalated). Gate Findings are reported under Quality Gate, not here.
   - **Advisory Findings:** from `findings.json`, each with the lens that raised it. Leave out the deferred ones (they're under For PO) and the ones Triage found `false`.
   - **Quality Gate:** the latest round number, the failed gate rounds (count the `gates/round-NN.json` files with `passed: false`; `repair_rounds` in `state.json` restarts after a reject) and the Output Review rejections (`rejections` in `state.json`).
-  - **What changed:** per repo, the files and the line counts from `factoryctl diff <ID>` (tests excluded), with a one-line summary.
+  - **What changed:** per repo, the file and line counts `factoryctl diff <ID>` prints (code and tests separately), with a one-line summary; for a per-file breakdown use `git -C <repo> diff --numstat <base_sha>`.
   - **Try it locally:** the branch per repo and the commands to run.
 
 Then run `factoryctl intent advance <ID> in-review`. If the Source Issue is in Jira (`source_type` is `jira` in `state.json`), read its current status through the MCP. Tell the DEV:

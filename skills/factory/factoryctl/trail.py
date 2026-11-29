@@ -212,6 +212,7 @@ class Trail:
         state["complexity_note"] = note
         self.save(state)
         self._set_intent_meta("complexity", value)
+        commits.commit_trails(self.cfg, [self.id], f"{self.id}: complexity {value}")
         return state
 
     def _set_intent_meta(self, key: str, value: str) -> None:
@@ -246,6 +247,8 @@ class Trail:
         state["review_rounds"] = state["review_rounds"] + 1 if result == "fail" else 0
         reviews.append({"round": len(reviews) + 1, "result": result, "at": now(), "note": note})
         self.save(state)
+        if result != "question":  # a question escalates, and that transition commits the round
+            commits.commit_trails(self.cfg, [self.id], f"{self.id}: Technical Review round {len(reviews)} {result}")
         cap = self.cfg.get("loop", "max_review_rounds")
         if result == "question":
             return self.advance("escalated", "ai", f"Technical Review question: {note}", internal=True)
@@ -520,6 +523,9 @@ class Trail:
                                     f"{Path(spec).name}, the file at api_spec = {spec!r}")
             if not path_matches(spec, paths_of.get(repo_dir.name, [])):
                 problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
+        if not plan.get("tasks"):
+            problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
+                            "with the Technical Solution")
         return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self)
 
 
@@ -756,6 +762,7 @@ def _broken_down(t: Trail, state: dict, by: str) -> list[str]:
 
 ROUND_RE = re.compile(r"^##\s+Round\b", re.M)
 AC_RE = re.compile(r"\bAC-(\d+)\b")
+CRITERION_RE = re.compile(r"^\s*(?:[-*]|\d+\.)\s+(?:\*\*|`)?AC-(\d+)\b", re.M)
 BREAKDOWN_COLUMNS = ("child", "title", "acceptance criteria", "depends on")
 RANGE_RE = re.compile(r"AC-\d+\s*(?:\.\.|–|—|-|to)\s*(?:AC-)?\d+")
 NO_DEPENDENCY = {"", "-", "–", "—", "none", "n/a"}
@@ -777,7 +784,9 @@ def parent_acs(t: Trail) -> list[str]:
     if not path.exists():
         return []
     body = _section(path.read_text(encoding="utf-8"), "Acceptance criteria")
-    return sorted({f"AC-{n}" for n in AC_RE.findall(body)} if body else set(), key=lambda a: int(a[3:]))
+    # A criterion is a list item that starts with its id ("- **AC-2** …"); an AC-n later in the line, such as a
+    # Child Intent's "(parent AC-6)", is a reference, not a criterion of this Intent.
+    return sorted({f"AC-{n}" for n in CRITERION_RE.findall(body)} if body else set(), key=lambda a: int(a[3:]))
 
 
 def _section(text: str, heading: str) -> str | None:
@@ -928,10 +937,11 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     if s == "solution-approved" and state.get("drift_found"):
         return "DEV: continue past drift (branch create --accept-drift) or have the design redone"
     if s == "verified" and state.get("complexity") == "simple":
-        return "design"
-    if s == "verified" and state.get("complexity") == "complicated":
+        text = "design"
+    elif s == "verified" and state.get("complexity") == "complicated":
         return "DEV approval of breakdown.md"
-    text = WAITING[s]
+    else:
+        text = WAITING[s]
     trail = Trail(cfg, state["id"]) if cfg is not None and state.get("id") else None
     if trail and s == "solution-proposed":
         approval = state.get("last_review") == "pass" and not trail.changed_since_review(state)
@@ -972,12 +982,7 @@ def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
 
 
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
-    problems = _needs("solution.md")(t, state, by) + t.plan_problems()
-    plan = read_json(t.file("plan.json"), {})
-    if isinstance(plan, dict) and not plan.get("tasks"):
-        problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
-                        "with the Technical Solution")
-    return problems
+    return _needs("solution.md")(t, state, by) + t.plan_problems()
 
 
 def _solution_approved(t: Trail, state: dict, by: str) -> list[str]:

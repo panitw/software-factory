@@ -697,6 +697,7 @@ class LifecycleTests(TempCase):
         self.assertEqual(w.review("fail")["state"], "solution-proposed")  # 1 fail in a row, cap is 2
         self.assertEqual(w.review("question")["state"], "escalated")  # a question needs no revision first
         self.assertEqual(len(w.run("status", "PAY-1")["reviews"]), 4)
+        self.assertIn("PAY-1: Technical Review round 1 fail", git(w.ws, "log", "--format=%s"))  # each round is on record
 
     def test_review_escalation_cannot_skip_approval(self):
         w = Workspace(self.tmp)
@@ -929,8 +930,11 @@ class EdgeCaseMatrixTests(TempCase):
         w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1", rows="| EC-1 | a | b | c | AC-3 | source |\n"), "PAY-1.2")
         error = w.run("intent", "advance", "PAY-1.2", "verified", ok=False)["error"]
         self.assertIn("EC-1 refines AC-3, which is not an acceptance criterion", error)
-        w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
-        w.run("intent", "advance", "PAY-1.2", "verified")
+        w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1").replace("- **AC-1** ac-1 holds", "- **AC-1** ac-1 holds (parent AC-3)")
+                .replace("| AC-1 | source |", "| AC-1 | source (parent EC-4) |"), "PAY-1.2")
+        w.run("intent", "advance", "PAY-1.2", "verified")  # "(parent AC-3)" is a note, not a criterion of the child
+        w.run("intent", "set", "PAY-1.2", "--complexity", "simple")
+        self.assertEqual(w.run("status", "PAY-1.2")["waiting_on"], "design · builds after PAY-1.1 (gathered) merge")
 
 
 def task(n: int = 1, serves: tuple[str, ...] = ("AC-1",), repos: tuple[str, ...] = ("pay-api",), **extra) -> dict:
@@ -953,6 +957,7 @@ class DevelopmentTaskTests(TempCase):
         w.plan(tasks=[])
         error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
         self.assertIn("plan.json needs the Development Tasks", error)
+        self.assertIn("plan.json needs the Development Tasks", w.run("plan", "check", "PAY-1", ok=False)["error"])
 
     def test_tasks_name_their_work_and_serve_every_criterion(self):
         w = self.to_analysed()
@@ -1233,7 +1238,8 @@ class CommittedTrailTests(TempCase):
         w.run("intent", "set", "PAY-1", "--complexity", "simple")
         w.write("impact.md", "impact")
         w.run("intent", "advance", "PAY-1", "analysed")
-        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[0], "PAY-1: verified → analysed")
+        self.assertEqual(self.log(w, ".software-factory/intents/PAY-1")[:2], ["PAY-1: verified → analysed",
+                                                                            "PAY-1: complexity simple"])
 
     def test_gate_output_is_scrubbed_before_it_is_recorded(self):
         leak = [PY, "-c", "import sys; print('connecting with token = \\'s3cr3t-value-123\\''); sys.exit(3)"]

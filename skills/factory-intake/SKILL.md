@@ -58,6 +58,7 @@ For each Source Issue the DEV names (Jira keys, or markdown paths like `stories/
      - `source`: the Source Issue says it.
      - `answer <n>`: a row of Answers says it.
      - `assumed`: neither says it, and you propose the outcome that follows the existing code. Assumed rows are confirmed by QA at Output Review. A row whose outcome decides a business rule (a limit, a calculation, a status, who may do what) is never assumed. It is a gap on item 7.
+     - `open`: the outcome waits on a question in `questions.md`. Write the question's proposed default in Then. `verified` refuses an `open` row, so each one becomes `answer <n>` (or `assumed`, where that's allowed) when its answer comes back.
 
      The helper refuses `verified` unless every `AC-n` is refined by at least one row, every row names an existing `AC-n`, and Given, When and Then are filled.
 5. **Check the Definition of Ready** and write `readiness.md` from `../factory/templates/readiness.md`:
@@ -67,13 +68,13 @@ For each Source Issue the DEV names (Jira keys, or markdown paths like `stories/
    - Item 8 cites the matrix rows that settle it.
 6. **Decide.**
    - **No gaps:** run `factoryctl intent advance <ID> verified`. If the helper refuses, fix what it names. Never re-label a gap to get past it.
-   - **Any gap:** write `questions.md` from `../factory/templates/questions.md`. If one already exists, keep it as `questions.prev.md` first. Write one question per gap, under the role that owns it (the table in the checklist), with options and their consequences. Tag each with its severity and DoR number. Leave out roles that have no questions. When QA has questions, add the draft Edge-Case Matrix to QA's section, with the assumed rows marked, so QA can correct a row now rather than at Output Review. Then run `factoryctl intent advance <ID> needs-enrichment`.
+   - **Any gap:** write `questions.md` from `../factory/templates/questions.md`. If one already exists, keep it as `questions.prev.md` first; earlier rounds stay in the trail's git history. Leave `questions.md` in place once the Intent is verified: it's the record of what was asked. Write one question per gap, under the role that owns it (the table in the checklist), with options and their consequences. Tag each with its severity and DoR number. Leave out roles that have no questions. When QA has questions, add the draft Edge-Case Matrix to QA's section, with the assumed rows marked, so QA can correct a row now rather than at Output Review. Then run `factoryctl intent advance <ID> needs-enrichment`.
 
 ## B. Answers came back (state `needs-enrichment`)
 
 The DEV comes back with answers, for example: `PO: retry once. DEV: callback uses v2`.
 
-1. **Record each answer** in the `## Answers` table of `intent.md`, one row per question it answers. Each row has the question, the role, who answered, today's date, and the words that answer it, **quoted verbatim**. If one message answers several questions, split it and quote the relevant part in each row. For who answered, use the name if the DEV gave one, otherwise "via DEV (`git config user.name`)".
+1. **Record each answer** in the `## Answers` table of `intent.md`, one row per question it answers, numbered in the `#` column (matrix rows cite it as `answer <n>`). Each row has the question, the role, who answered, today's date, and the words that answer it, **quoted verbatim**. If one message answers several questions, split it and quote the relevant part in each row. For who answered: the name if the DEV gave one; for an answer the DEV relays, `<role>, via DEV (<git config user.name>)`, for example `PO, via DEV (Dana)`.
 2. **Accepting a default.** If the DEV says to use the stated default for a `GAP-CLARIFY` item, record that as the answer. It is now settled, and the item becomes `OK` citing the answer.
    - A DEV cannot accept a default **for** items 2 or 7. Those need an answer from the PO, or from the BA where a BRS exists.
    - Acceptance criteria that *follow from* an answer on another item are fine. Add them as `AC-n` and cite that answer. Error cases accepted under item 8 usually become Edge-Case Matrix rows with Origin `answer <n>` rather than new `AC-n`.

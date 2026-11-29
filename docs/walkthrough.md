@@ -48,7 +48,7 @@ Each Intent's trail is in `.software-factory/intents/<ID>/`, and the helper comm
 
 `/factory` runs **intake for both Stories first**, so each role gets one combined set of questions:
 
-- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. Its `intent.md` has plain `AC-n` for the PO and an **Edge-Case Matrix** for QA: rows such as order 0, order 1000000 and the largest allowed order, each naming the `AC-n` it refines. At least one row is likely `assumed` (for example the six-digit padding of order 999999), and it appears under Assumptions for QA to confirm at Output Review. Try deleting every row that refines AC-3 and running `factoryctl intent advance PAY-1 verified`: the helper refuses, naming AC-3.
+- **PAY-1** ("Payment reference") is precise. It should reach `verified` with no questions. Its `intent.md` has plain `AC-n` for the PO and an **Edge-Case Matrix** for QA: rows such as order 0, order 1000000 and the largest allowed order, each naming the `AC-n` it refines. A row whose outcome the Story doesn't settle may be `assumed` (for example what a non-integer order number does), and it appears under Assumptions for QA to confirm at Output Review. To see the matrix check, try it on PAY-2 while it waits in `needs-enrichment` (PAY-1 is verified at once): delete every row that refines one of its criteria and run `factoryctl intent advance PAY-2 verified`. Among the open gaps, the helper names that criterion. Put the rows back.
 - **PAY-2** ("Refund a payment") is written to fail:
   - its acceptance criteria aren't testable ("should work properly")
   - "large refunds need approval" has no threshold
@@ -166,7 +166,7 @@ The answers are recorded verbatim in `intent.md` (`## Answers`, with who and whe
 
 Try `factoryctl intent advance PAY-2 verified` while a gap is still open: the helper refuses.
 
-**Diagrams for a status change.** Once PAY-2 is verified and designed, a payment gains the status `REFUNDED`. That fires the state-diagram trigger, so design writes `design/state-payment.mmd` (settled → refunded, with the 409 on a second refund) next to the sequence diagram of the refund call, and lists both under `## Diagrams` in `solution.md`. Things to try before approving:
+**Diagrams for a status change.** Once PAY-2 is verified and designed, a payment gains the status `REFUNDED`. That fires the state-diagram trigger, so design writes `design/state-payment.mmd` (settled → refunded, with the 409 on a second refund). The approval rule (over 50,000 THB needs a supervisor approval id, otherwise reject) has three or more branches, which fires the activity-diagram trigger too. A sequence diagram appears only if the refund calls another component or a provider; with "record only", it doesn't. Design lists each diagram under `## Diagrams` in `solution.md`. Things to try before approving:
 - **A missing diagram:** delete `design/state-payment.mmd` and its row, then ask for a review (`/factory PAY-2 review it again`). The Technical Review round fails on check 10 and names the state-diagram trigger. The helper can't see triggers; this is the AI review's job.
 - **An unlisted diagram:** put the file back but leave its row out. `factoryctl plan check PAY-2` refuses it. This check is the helper's.
 
