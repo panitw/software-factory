@@ -83,6 +83,10 @@ _Avoid_: Design (alone), plan
 The Always and Never rules of a **Technical Solution** that the implementation must follow inside the repos and paths it may change.
 _Avoid_: Constraints, guardrails
 
+**Drift**:
+A change on a **Base Branch**, made after Impact Analysis read the code, to a file the **Technical Solution** relies on; build doesn't start on drift unless the DEV accepts it.
+_Avoid_: Staleness, conflict
+
 **Technical Review**:
 The AI's review of a **Technical Solution** against the **Intent**, the code and the **Tech Gov KB**, in a limited number of rounds before the DEV is pulled in. It is separate from the Code Review of the written code.
 

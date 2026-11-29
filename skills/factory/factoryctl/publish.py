@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .trail import Trail
+from .trail import DIAGRAM_KINDS, Trail
 from .util import FactoryError, now, read_json, today, write_json, write_text
 
 SECTIONS = [
@@ -119,16 +119,16 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
                 lang = "yaml" if path.suffix in (".yaml", ".yml") else "json" if path.suffix == ".json" else ""
                 items["api-spec"][rel.as_posix()] = f"**{rel.as_posix()}**\n\n```{lang}\n{path.read_text(encoding='utf-8').rstrip()}\n```"
     for path in sorted(design.glob("*.mmd")) if design.is_dir() else []:
-        kind, _, subject = path.stem.partition("-")
+        kind = next((k for k in DIAGRAM_KINDS.values() if path.name.startswith(k["prefix"])), None)
+        if kind is None:
+            continue
+        subject = path.stem[len(kind["prefix"]):]
         diagram = f"```mermaid\n{path.read_text(encoding='utf-8').rstrip()}\n```"
-        if kind in ("sequence", "activity"):  # flows: one item per Intent, so they accumulate
+        if kind["key"] == "intent":  # flows accumulate, one item per Intent
             key = f"{state['id']}/{path.name}"
-            items[f"{kind}-diagrams"][key] = f"**{key}**\n\n{diagram}"
-        elif kind == "state" and subject:  # one current diagram per entity
-            items["state-diagrams"][subject] = f"**{subject}** (as of {state['id']})\n\n{diagram}"
-        elif kind in ("component", "data") and subject == app:  # one current diagram per App
-            section = "component-diagrams" if kind == "component" else "data-model"
-            items[section][app] = f"**{app}** (as of {state['id']})\n\n{diagram}"
+            items[kind["section"]][key] = f"**{key}**\n\n{diagram}"
+        elif kind["key"] == "subject" and subject or kind["key"] == "app" and subject == app:  # the current one
+            items[kind["section"]][subject] = f"**{subject}** (as of {state['id']})\n\n{diagram}"
     decisions = design / "decisions.md"
     if decisions.is_file():
         items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{decisions.read_text(encoding='utf-8').rstrip()}"

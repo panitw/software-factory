@@ -377,8 +377,15 @@ class Trail:
         return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self)
 
 
-DIAGRAM_PREFIXES = {"sequence": "sequence-", "state": "state-", "activity": "activity-",
-                    "component": "component-", "data model": "data-"}
+# The diagram kinds of a Technical Solution: their file prefix, App page section, and what keys an item there
+# ("intent": one per Intent, so they accumulate; "subject": the entity in state-<entity>.mmd; "app": one per App).
+DIAGRAM_KINDS = {
+    "sequence": {"prefix": "sequence-", "section": "sequence-diagrams", "key": "intent"},
+    "activity": {"prefix": "activity-", "section": "activity-diagrams", "key": "intent"},
+    "state": {"prefix": "state-", "section": "state-diagrams", "key": "subject"},
+    "component": {"prefix": "component-", "section": "component-diagrams", "key": "app"},
+    "data model": {"prefix": "data-", "section": "data-model", "key": "app"},
+}
 
 
 def diagram_problems(t: Trail) -> list[str]:
@@ -386,32 +393,36 @@ def diagram_problems(t: Trail) -> list[str]:
     each named for its type. Whether a diagram was required is for Technical Review, not the helper."""
     design = t.file("design")
     files = {f"design/{p.name}" for p in design.glob("*.mmd")} if design.is_dir() else set()
-    path = t.file("solution.md")
-    body = _section(path.read_text(encoding="utf-8"), "Diagrams") if path.exists() else None
-    rows = _table(body or "")
-    header = next((r for r in rows if r and _plain(r[0]).lower() == "file"), None)
-    listed: dict[str, str] = {}
+    rows = section_table(t.file("solution.md"), "Diagrams", ("file",)) or []
+    if rows and "type" not in rows[0]:
+        return ["the Diagrams table in solution.md needs a Type column"]
+    listed = {(r["_first"] if r["_first"].startswith("design/") else f"design/{r['_first']}"): r["type"].lower()
+              for r in rows}
     problems: list[str] = []
-    if header is not None:
-        cols = {_plain(name).lower(): i for i, name in enumerate(header)}
-        if "type" not in cols:
-            return ["the Diagrams table in solution.md needs a Type column"]
-        for r in rows[rows.index(header) + 1:]:
-            if not r or all(set(c) <= set("-: ") for c in r):
-                continue
-            name = _plain(r[0])
-            name = name if name.startswith("design/") else f"design/{name}"
-            listed[name] = _plain(r[cols["type"]]).lower() if cols["type"] < len(r) else ""
     for name, kind in listed.items():
         if name not in files:
             problems.append(f"{name} is listed under Diagrams but missing from the trail")
-        prefix = DIAGRAM_PREFIXES.get(kind)
+        prefix = DIAGRAM_KINDS[kind]["prefix"] if kind in DIAGRAM_KINDS else None
         if prefix is None:
-            problems.append(f"{name} has type {kind!r}; the types are {', '.join(DIAGRAM_PREFIXES)}")
+            problems.append(f"{name} has type {kind!r}; the types are {', '.join(DIAGRAM_KINDS)}")
         elif not Path(name).name.startswith(prefix):
             problems.append(f"{name} is a {kind} diagram, so its file name starts with '{prefix}'")
     problems += [f"{name} is not listed under '## Diagrams' in solution.md" for name in sorted(files - set(listed))]
     return problems
+
+
+def read_at(t: Trail) -> dict[str, str]:
+    """repo -> the commit design read it at, from the '## Read at' table of impact.md."""
+    rows = section_table(t.file("impact.md"), "Read at", ("repo",))
+    if rows is None:
+        raise FactoryError(f"{t.id}: impact.md has no '## Read at' table (| Repo | Commit |); "
+                           "design records the commit it read each repo at")
+    return {r["_first"]: r.get("commit", "") for r in rows}
+
+
+def cites(text: str, repo: str, path: str) -> bool:
+    """`path` of `repo` is cited in `text`, as `repo/path` or as the bare path (never inside a longer path)."""
+    return re.search(r"(?<![\w./-])(?:" + re.escape(repo) + "/)?" + re.escape(path) + r"(?![\w/-])", text) is not None
 
 
 TASK_STATUSES = ("todo", "done")
@@ -428,33 +439,33 @@ def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
     served: set[str] = set()
     for task in tasks:
         if not (isinstance(task, dict) and task.get("id") and task.get("title")):
-            problems.append(f"each task needs id and title: {task!r}")
+            problems.append(f"each Development Task needs id and title: {task!r}")
             continue
         tid = task["id"]
         if not TASK_ID_RE.fullmatch(str(tid)):
-            problems.append(f"task id {tid!r} must be DT-<n>")
+            problems.append(f"Development Task id {tid!r} must be DT-<n>")
         if tid in ids:
-            problems.append(f"duplicate task id {tid}")
+            problems.append(f"duplicate Development Task id {tid}")
         ids.add(tid)
         task_repos = task.get("repos")
         if not (isinstance(task_repos, list) and task_repos):
-            problems.append(f"task {tid} needs repos")
+            problems.append(f"Development Task {tid} needs repos")
         else:
             bad = [r for r in task_repos if r not in repos]
             if bad:
-                problems.append(f"task {tid} names repos outside the plan: {bad}")
+                problems.append(f"Development Task {tid} names repos outside the plan: {bad}")
         files = task.get("files")
         if not (isinstance(files, list) and files and all(isinstance(f, str) and safe_relative(f) for f in files)):
-            problems.append(f"task {tid} needs files: the paths it changes, relative to its repo")
+            problems.append(f"Development Task {tid} needs files: the paths it changes, relative to its repo")
         if not str(task.get("action", "")).strip():
-            problems.append(f"task {tid} needs an action")
+            problems.append(f"Development Task {tid} needs an action")
         if task.get("status", "todo") not in TASK_STATUSES:
-            problems.append(f"task {tid} status {task.get('status')!r} must be todo or done")
+            problems.append(f"Development Task {tid} status {task.get('status')!r} must be todo or done")
         serves = task.get("serves")
         if not (isinstance(serves, list) and serves):
-            problems.append(f"task {tid} needs serves: the AC-n it implements")
+            problems.append(f"Development Task {tid} needs serves: the AC-n it implements")
             continue
-        problems += [f"task {tid} serves {a}, which is not an acceptance criterion" for a in serves if a not in acs]
+        problems += [f"Development Task {tid} serves {a}, which is not an acceptance criterion" for a in serves if a not in acs]
         served |= set(serves)
     if tasks:
         problems += [f"{a} is not served by any Development Task" for a in acs if a not in served]
@@ -589,32 +600,28 @@ MATRIX_ORIGINS = ("source", "answer", "assumed", "design")
 EC_RE = re.compile(r"EC-\d+")
 
 
+def section_table(path: Path, heading: str, first: tuple[str, ...]) -> list[dict[str, str]] | None:
+    """The rows of the first table under '## <heading>' whose first column is named one of `first`,
+    as {column name (lower case): plain cell}, with the first cell also under "_first". None: no such table."""
+    body = _section(path.read_text(encoding="utf-8"), heading) if path.exists() else None
+    rows = _table(body or "")
+    header = next((r for r in rows if r and _plain(r[0]).lower() in first), None)
+    if header is None:
+        return None
+    names = [_plain(name).lower() for name in header]
+    return [{name: (_plain(r[i]) if i < len(r) else "") for i, name in enumerate(names)} | {"_first": _plain(r[0])}
+            for r in rows[rows.index(header) + 1:] if r and not all(set(c) <= set("-: ") for c in r)]
+
+
 def _parse_matrix(t: Trail) -> tuple[list[dict[str, str]], list[str]]:
     """The Edge-Case Matrix rows of intent.md, and what makes the table unreadable."""
-    path = t.file("intent.md")
-    body = _section(path.read_text(encoding="utf-8"), "Edge-Case Matrix") if path.exists() else None
-    rows = _table(body or "")
-    header = next((r for r in rows if r and _plain(r[0]).lower() in ("ec", "ec-n")), None)
-    if header is None:
+    rows = section_table(t.file("intent.md"), "Edge-Case Matrix", ("ec", "ec-n"))
+    if rows is None:
         return [], ["intent.md has no '## Edge-Case Matrix' table whose first column is 'EC'"]
-    cols = {_plain(name).lower(): i for i, name in enumerate(header)}
-    missing = [c for c in MATRIX_COLUMNS if c not in cols]
+    missing = [c for c in MATRIX_COLUMNS if rows and c not in rows[0]]
     if missing:
         return [], [f"Edge-Case Matrix is missing columns: {missing}"]
-    out = []
-    for r in rows[rows.index(header) + 1:]:
-        if not r or all(set(c) <= set("-: ") for c in r):
-            continue  # the |---| separator
-        out.append({name: _plain(r[cols[name]]) if cols[name] < len(r) else "" for name in MATRIX_COLUMNS}
-                   | {"ec": _plain(r[0])})
-    return out, []
-
-
-def matrix_rows(t: Trail) -> list[dict[str, str]]:
-    rows, problems = _parse_matrix(t)
-    if problems:
-        raise FactoryError("; ".join(problems))
-    return rows
+    return [row | {"ec": row["_first"]} for row in rows], []
 
 
 def matrix_problems(t: Trail) -> list[str]:

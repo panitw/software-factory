@@ -205,13 +205,18 @@ class Workspace:
     def to_approved(self, iid: str = "PAY-1", **plan_extra) -> None:
         """From 'verified' to 'solution-approved' as a Simple Intent."""
         self.run("intent", "set", iid, "--complexity", "simple")
-        self.write("impact.md", "impact", iid)
+        self.write("impact.md", self.impact(), iid)
         self.run("intent", "advance", iid, "analysed")
         self.write("solution.md", "solution", iid)
         self.plan(iid, **plan_extra)
         self.run("intent", "advance", iid, "solution-proposed")
         self.review("pass", iid)
         self.run("intent", "advance", iid, "solution-approved", "--by", "dev")
+
+    def impact(self) -> str:
+        """An impact.md that records the commit each App repo was read at."""
+        rows = "".join(f"| {name} | {git(self.ws / name, 'rev-parse', 'HEAD').strip()} |\n" for name in self.remotes)
+        return "# Impact\n\n## Read at\n\n| Repo | Commit |\n|---|---|\n" + rows
 
     def to_building(self, iid: str = "PAY-1", **plan_extra) -> None:  # plan_extra: paths=, dependency_changes=, ...
         self.to_verified(iid)
@@ -716,7 +721,7 @@ class LifecycleTests(TempCase):
                tasks=[{"id": "DT-1", "title": "vague"}])
         error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
         for part in ("must be named openapi.yaml", "must include its api_spec", "design/api/pay-deploy/",
-                     "read_overrides names 'pay-deploy'", "not a dependency manifest", "task DT-1 needs files"):
+                     "read_overrides names 'pay-deploy'", "not a dependency manifest", "Development Task DT-1 needs files"):
             self.assertIn(part, error)
         (w.trail() / "design/api/pay-api/spec.yaml").rename(w.trail() / "design/api/pay-api/openapi.yaml")
         (w.trail() / "design/api/pay-deploy/openapi.yaml").unlink()
@@ -948,10 +953,10 @@ class DevelopmentTaskTests(TempCase):
         w.plan(tasks=[task(1, repos=("pay-deploy",)), task(1), task(2, serves=("AC-9",)),
                       task(3, files=[], action=""), task(4, status="started"), {"id": "T4", "title": "x"}])
         error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
-        for part in ("task DT-1 names repos outside the plan: ['pay-deploy']", "duplicate task id DT-1",
-                     "task DT-2 serves AC-9, which is not an acceptance criterion", "task DT-3 needs files",
-                     "task DT-3 needs an action", "task DT-4 status 'started' must be todo or done",
-                     "task id 'T4' must be DT-<n>", "AC-2 is not served by any Development Task"):
+        for part in ("Development Task DT-1 names repos outside the plan: ['pay-deploy']", "duplicate Development Task id DT-1",
+                     "Development Task DT-2 serves AC-9, which is not an acceptance criterion", "Development Task DT-3 needs files",
+                     "Development Task DT-3 needs an action", "Development Task DT-4 status 'started' must be todo or done",
+                     "Development Task id 'T4' must be DT-<n>", "AC-2 is not served by any Development Task"):
             self.assertIn(part, error)
         w.plan(tasks=[task(1), task(2, serves=("AC-1", "AC-2"))])
         w.run("intent", "advance", "PAY-1", "solution-proposed")
@@ -1299,11 +1304,36 @@ class DriftTests(TempCase):
         git(other, "add", "-A")
         git(other, "commit", "--quiet", "-m", "someone else's change")
         git(other, "push", "--quiet", "origin", "main")
+        error = w.run("branch", "create", "PAY-1", ok=False)["error"]
+        self.assertIn("pay-api/src/app.py changed after design read it", error)
+        self.assertEqual(w.run("status", "PAY-1")["state"], "solution-approved")
+        self.assertEqual(git(w.ws / "pay-api", "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
+        w.run("branch", "create", "PAY-1", "--accept-drift", "--note", "fine", ok=False)  # the DEV decides
+        w.run("branch", "create", "PAY-1", "--accept-drift", "--by", "dev", ok=False)  # with a note
+        state = w.run("branch", "create", "PAY-1", "--accept-drift", "--by", "dev", "--note", "only a comment changed")
+        self.assertEqual(w.run("status", "PAY-1")["state"], "building")
+        self.assertEqual(state["drift_accepted"]["files"], {"pay-api": ["src/app.py"]})
+        result = w.run("drift", "PAY-1", ok=False)  # still reported, for the record
+        self.assertEqual((result["exit"], result["drift"]), (1, {"pay-api": ["src/app.py"]}))
+
+    def test_only_files_cited_in_that_repo_count(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        other = other_clone(self.tmp, w.remotes["pay-api"])
+        (other / "app.py").write_text("a different file with the same name\n")  # src/app.py is cited, app.py isn't
+        (other / "README.md").write_text("readme\n")  # cited below for pay-deploy only
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "unrelated change")
+        git(other, "push", "--quiet", "origin", "main")
+        w.write("solution.md", "Update `pay-deploy/README.md`.\n")  # as if written before approval
         w.run("branch", "create", "PAY-1")
-        result = w.run("drift", "PAY-1", ok=False)
-        self.assertEqual(result["exit"], 1)
-        self.assertEqual(result["drift"], {"pay-api": ["src/app.py"]})
-        self.assertIn("pay-api/src/app.py changed after design read it", result["message"])
+        self.assertEqual(w.run("drift", "PAY-1")["drift"], {})
+
+    def test_a_plan_repo_with_no_recorded_commit_is_refused(self):
+        w = Workspace(self.tmp)
+        self.design_at_head(w)
+        w.write("impact.md", (w.trail() / "impact.md").read_text().replace("| pay-api |", "| pay-deploy |"))
+        self.assertIn("impact.md '## Read at' has no commit for pay-api", w.run("branch", "create", "PAY-1", ok=False)["error"])
 
     def test_no_drift_when_the_base_has_not_moved(self):
         w = Workspace(self.tmp)

@@ -8,14 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from . import gitutil
-from .trail import Trail, _plain, _section, _table, unmet_dependencies
+from .trail import Trail, cites, read_at, unmet_dependencies
 from .util import FactoryError, now, path_matches, write_json
 from .workspace import manifest_branch
 
 OUTPUT_LIMIT = 4000
 
 
-def create_branches(trail: Trail) -> dict[str, Any]:
+def create_branches(trail: Trail, accept_drift: bool = False, by: str = "ai", note: str = "") -> dict[str, Any]:
     state = trail.load()
     if state["state"] != "solution-approved":
         raise FactoryError(f"branches are created in 'solution-approved' (state is '{state['state']}')")
@@ -50,6 +50,13 @@ def create_branches(trail: Trail) -> dict[str, Any]:
         else:
             base_sha = latest
         prepared[name] = {"branch": branch, "base_branch": base_branch, "base_sha": base_sha}
+    if accept_drift and (by != "dev" or not note.strip()):
+        raise FactoryError(f"{root_id}: only the DEV accepts drift: --accept-drift --by dev --note '<why it is fine>'")
+    moved = drift(trail, {name: info["base_sha"] for name, info in prepared.items()})
+    if moved and not accept_drift:
+        raise FactoryError(f"{root_id}: files the design cites changed on the Base Branch after design read them:\n  - "
+                           + "\n  - ".join(drift_lines(moved)) + "\nNo branch was created. The DEV either continues "
+                           "(branch create --accept-drift --by dev --note …) or has the design redone")
     for name, info in prepared.items():
         repo = cfg.repo_path(name)
         if gitutil.branch_exists(repo, info["branch"]):
@@ -58,9 +65,12 @@ def create_branches(trail: Trail) -> dict[str, Any]:
             gitutil.git(repo, "switch", "--quiet", "-c", info["branch"], info["base_sha"])
     state = trail.load()
     state["repos"] = prepared
+    if moved:
+        state["drift_accepted"] = {"files": moved, "by": by, "note": note.strip(), "at": now()}
     trail.save(state)
-    trail.advance("building", "ai", f"branch {branch} in {', '.join(prepared)}", internal=True)
-    return {"branch": branch, "repos": prepared}
+    trail.advance("building", by if moved else "ai", f"branch {branch} in {', '.join(prepared)}"
+                  + (f"; drift accepted: {note.strip()}" if moved else ""), internal=True)
+    return {"branch": branch, "repos": prepared, **({"drift_accepted": state["drift_accepted"]} if moved else {})}
 
 
 def run_gate(trail: Trail) -> dict[str, Any]:
@@ -182,48 +192,38 @@ def run_gate(trail: Trail) -> dict[str, Any]:
     return record
 
 
-def read_at(trail: Trail) -> dict[str, str]:
-    """repo -> the commit design read it at, from the '## Read at' table of impact.md."""
-    path = trail.file("impact.md")
-    body = _section(path.read_text(encoding="utf-8"), "Read at") if path.exists() else None
-    rows = _table(body or "")
-    header = next((r for r in rows if r and _plain(r[0]).lower() == "repo"), None)
-    if header is None:
-        raise FactoryError(f"{trail.id}: impact.md has no '## Read at' table (| Repo | Commit |); "
-                           "design records the commit it read each repo at")
-    out = {}
-    for r in rows[rows.index(header) + 1:]:
-        if len(r) >= 2 and not all(set(c) <= set("-: ") for c in r):
-            out[_plain(r[0])] = _plain(r[1])
-    return out
-
-
-def drift(trail: Trail) -> dict[str, Any]:
-    """Files cited by impact.md or solution.md that changed between design's read and the build's base."""
+def drift(trail: Trail, bases: dict[str, str] | None = None) -> dict[str, list[str]]:
+    """Per plan repo, the files cited in impact.md or solution.md that changed between the commit design
+    read (impact.md '## Read at') and the build's base commit (`bases`, else the recorded base_sha)."""
     state = trail.load()
-    if not state["repos"]:
-        raise FactoryError(f"{state['id']}: drift is checked after branch create (no base commit yet)")
-    cited = "\n".join(trail.file(n).read_text(encoding="utf-8") for n in ("impact.md", "solution.md")
-                      if trail.file(n).exists())
+    if bases is None:
+        if not state["repos"]:
+            raise FactoryError(f"{state['id']}: drift is checked after branch create (no base commit yet)")
+        bases = {name: info["base_sha"] for name, info in state["repos"].items()}
+    text = "\n".join(trail.file(n).read_text(encoding="utf-8") for n in ("impact.md", "solution.md")
+                     if trail.file(n).exists())
+    read = read_at(trail)
     found: dict[str, list[str]] = {}
     problems: list[str] = []
-    for name, sha in read_at(trail).items():
-        info = state["repos"].get(name)
-        if not info:
-            continue  # read for impact, not changed by the plan
+    for name, base in bases.items():
+        sha = read.get(name, "")
         repo = trail.cfg.repo_path(name)
-        if not gitutil.ok(repo, "cat-file", "-e", f"{sha}^{{commit}}"):
-            problems.append(f"{name}: design's commit {sha[:12]} isn't in this clone; fetch it, then run drift again")
-            continue
-        changed = [f for f in gitutil.git(repo, "diff", "--name-only", "-z", sha, info["base_sha"]).split("\0") if f]
-        hits = [f for f in changed if f in cited]
-        if hits:
-            found[name] = hits
+        if not sha:
+            problems.append(f"impact.md '## Read at' has no commit for {name}, a plan repo")
+        elif not gitutil.ok(repo, "cat-file", "-e", f"{sha}^{{commit}}"):
+            problems.append(f"{name}: design's commit {sha[:12]} isn't in this clone; fetch it, then try again")
+        else:
+            changed = [f for f in gitutil.git(repo, "diff", "--name-only", "-z", sha, base).split("\0") if f]
+            hits = [f for f in changed if cites(text, name, f)]
+            if hits:
+                found[name] = hits
     if problems:
-        raise FactoryError("\n".join(problems))
-    lines = [f"{repo}/{f} changed after design read it" for repo, files in found.items() for f in files]
-    message = "\n".join(lines) if lines else f"{state['id']}: no drift; the cited files are as design read them"
-    return {"message": message, "drift": found, "_exit": 1 if found else 0}
+        raise FactoryError(f"{state['id']}: " + "; ".join(problems))
+    return found
+
+
+def drift_lines(found: dict[str, list[str]]) -> list[str]:
+    return [f"{repo}/{f} changed after design read it" for repo, files in found.items() for f in files]
 
 
 def scrub(text: str, patterns: list[re.Pattern[str]]) -> str:

@@ -97,7 +97,7 @@ What to expect:
 
 Things to check:
 - `git -C pay-api log --oneline main..` shows one commit per Development Task.
-- **Drift:** before build starts, push a change to `src/pay/payments.py` from another clone of `remotes/pay-api.git`. After `branch create`, `factoryctl drift PAY-1` names that file, because `impact.md` cites it, and build stops for you to continue or re-open the design.
+- **Drift:** before build starts (with the `--seed-solution` shortcut, before `/factory PAY-1`), push a change to `src/pay/payments.py` from another clone of `remotes/pay-api.git`. `factoryctl branch create PAY-1` refuses and names that file, because `impact.md` cites it, and build stops for you. Continue with `factoryctl branch create PAY-1 --accept-drift --by dev --note "<why it's fine>"`. Re-opening the design from `solution-approved` arrives in v1.0.
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
 
@@ -137,7 +137,7 @@ Now run any `/factory` command, for example:
 Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged, so `/factory` offers to publish it. Say `yes`. Publish then:
 - writes `delivery.md`
 - writes `stories/PAY-1.delivery.md` beside the Source Issue
-- updates `published/PAY.md`, the stand-in for the App's Confluence page. The factory-owned sections (API spec, Sequence diagrams, Architecture decisions, Change log) are added below the human-written text, which stays unchanged.
+- updates `published/PAY.md`, the stand-in for the App's Confluence page. The factory-owned sections (API spec, Sequence diagrams, Architecture decisions, Change log, and State diagrams, Activity diagrams, Component diagrams or Data model when the Intent has one) are added below the human-written text, which stays unchanged.
 
 `/factory status` now shows PAY-1 as `published`. **That is the full loop, from a markdown Story to a published record.**
 
@@ -153,6 +153,10 @@ Answer as the DEV, quoting the PO:
 The answers are recorded verbatim in `intent.md` (`## Answers`, with who and when). `readiness.md` is re-checked, with the previous version kept as `readiness.prev.md`. PAY-2 then either reaches `verified` and carries on to design, or gets a shorter list of questions. Expect DEV-owned questions too, such as the endpoint contract or where the refund status is stored. You're the DEV, so answer those the same way.
 
 Try `factoryctl intent advance PAY-2 verified` while a gap is still open: the helper refuses.
+
+**Diagrams for a status change.** Once PAY-2 is verified and designed, a payment gains the status `REFUNDED`. That fires the state-diagram trigger, so design writes `design/state-payment.mmd` (settled → refunded, with the 409 on a second refund) next to the sequence diagram of the refund call, and lists both under `## Diagrams` in `solution.md`. Things to try before approving:
+- **A missing diagram:** delete `design/state-payment.mmd` and its row, then ask for a review (`/factory PAY-2 review it again`). The Technical Review round fails on check 10 and names the state-diagram trigger. The helper can't see triggers; this is the AI review's job.
+- **An unlisted diagram:** put the file back but leave its row out. `factoryctl plan check PAY-2` refuses it. This check is the helper's.
 
 ## 8. A Complicated Intent: PAY-3
 
@@ -191,6 +195,13 @@ Things to watch:
 - **A read-repo change:** PAY-3.2 needs `NOTIFY_URL` in `pay-config`, a `read` repo. Design stops before proposing and asks you to allow that change. The helper then requires your approval of the solution even if `confirm_solution` were `false`.
 
 Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`. The helper marks PAY-3 `published` after the last child.
+
+**Two Intents on one App page.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, with the new dependency highlighted, as well as the sequence diagram of the email call. It starts from the component diagram already on `published/PAY.md`, if PAY-1 or PAY-2 left one, and redraws it whole. After PAY-3.1 and PAY-3.2 have both published, `published/PAY.md` shows:
+- **one** item under Component diagrams, `**PAY** (as of PAY-3.2)`, because component and data-model diagrams are replaced per App
+- one item per Intent under Sequence diagrams (`PAY-3.1/…`, `PAY-3.2/…`), because flows accumulate
+- under State diagrams, one item per entity, replaced by the latest Intent that changed it
+
+Each Intent's own diagrams stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).
 
 ## 9. Status
 

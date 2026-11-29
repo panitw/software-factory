@@ -113,7 +113,7 @@ def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
     gitignore = here / ".gitignore"
     lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.is_file() else []
     missing = [ln for ln in GITIGNORE_LINES if ln not in lines]
-    ignored = gitutil.is_repo(here) and gitutil.ok(here, "check-ignore", "-q", ".software-factory/intents/x/state.json")
+    ignored = gitutil.is_repo(here) and gitutil.ok(here, "check-ignore", "-q", f"{cfgmod.FACTORY_DIR}/intents/x/state.json")
     detail = (f".gitignore lacks {missing}" if missing else
               ".gitignore still ignores Intent Trails, which are now committed (ADR-0006)" if ignored else
               ".gitignore keeps KB caches out of git; Intent Trails are committed")

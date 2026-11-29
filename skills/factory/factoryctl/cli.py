@@ -141,7 +141,9 @@ def cmd_plan(a: argparse.Namespace) -> Any:
 
 
 def cmd_drift(a: argparse.Namespace) -> Any:
-    return gates.drift(Trail(_cfg(), a.id))
+    found = gates.drift(Trail(_cfg(), a.id))
+    message = "\n".join(gates.drift_lines(found)) or f"{a.id}: no drift; the cited files are as design read them"
+    return {"message": message, "drift": found, "_exit": 1 if found else 0}
 
 
 def cmd_review(a: argparse.Namespace) -> Any:
@@ -154,7 +156,7 @@ def cmd_review(a: argparse.Namespace) -> Any:
 
 
 def cmd_branch(a: argparse.Namespace) -> Any:
-    result = gates.create_branches(Trail(_cfg(), a.id))
+    result = gates.create_branches(Trail(_cfg(), a.id), a.accept_drift, a.by, a.note)
     return {"message": f"{a.id}: {result['branch']} in {', '.join(result['repos'])} → building", **result}
 
 
@@ -280,6 +282,10 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("branch", help="create the Intent branch in every plan repo")
     b.add_argument("action", choices=["create"])
     b.add_argument("id")
+    b.add_argument("--accept-drift", action="store_true",
+                   help="the DEV continues although cited files changed since design (needs --by dev and --note)")
+    b.add_argument("--by", choices=["ai", "dev"], default="ai")
+    b.add_argument("--note", default="")
     b.set_defaults(func=cmd_branch)
 
     g = sub.add_parser("gate", help="run the Quality Gate")
