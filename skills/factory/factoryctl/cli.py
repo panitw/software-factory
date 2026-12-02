@@ -89,7 +89,8 @@ def cmd_preflight(a: argparse.Namespace) -> Any:
 
 
 def _status_line(s: dict[str, Any]) -> str:
-    return f"{s['id']:<14} {s['state']:<18} waiting on: {s['waiting_on']}  — {s['title']}"
+    reopened = f" (reopen {len(s['reopens'])})" if s.get("reopens") else ""
+    return f"{s['id']:<14} {s['state']:<18} waiting on: {s['waiting_on']}  — {s['title']}{reopened}"
 
 
 def _waiting_on(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
@@ -296,9 +297,9 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("--note")
     ro = isub.add_parser("reopen", help="send a merged or published Intent back to design (ADR-0007)")
     ro.add_argument("id")
-    ro.add_argument("--by", help="who found the problem, such as 'UAT, Somchai'")
-    ro.add_argument("--reason", help="what is wrong, as reported")
-    ro.add_argument("--decision", help="the decision that proved wrong: a pointer into solution.md, design/ or a Boundary")
+    ro.add_argument("--by", help="required: who found the problem, such as 'UAT, Somchai'")
+    ro.add_argument("--reason", help="required: what is wrong, as reported")
+    ro.add_argument("--decision", help="required: the decision that proved wrong: a pointer into solution.md, design/ or a Boundary")
     i.set_defaults(func=cmd_intent)
 
     pl = sub.add_parser("plan", help="validate plan.json")

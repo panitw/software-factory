@@ -774,14 +774,14 @@ class LifecycleTests(TempCase):
                                          "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}],
                                          "tasks": [task(1, repos=("pay-deploy",))]}))
         error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
-        self.assertIn("pay-deploy has no gate of kind ['test', 'lint']", error)  # it could never pass the gate
+        self.assertIn("pay-deploy has no gate of kind test, lint", error)  # it could never pass the gate
         self.assertIn("/factory init", error)
         self.assertEqual(by_id(w.run("preflight", ok=False))["gates-needed:pay-deploy"]["status"], "fail")
         w.gate_read_repo()
         cfg = w.ws / ".software-factory" / "factory.toml"
         cfg.write_text(cfg.read_text().replace('[repos.pay-deploy]\napp = "PAY"\nmode = "read"\n',
                                                '[repos.pay-deploy]\napp = "PAY"\nmode = "read"\napi_spec = "api/spec.yaml"\n'))
-        self.assertIn("pay-deploy has no gate of kind ['api-spec']", w.run("intent", "advance", "PAY-1", "solution-proposed",
+        self.assertIn("pay-deploy has no gate of kind api-spec", w.run("intent", "advance", "PAY-1", "solution-proposed",
                                                                          ok=False)["error"])  # a changed spec must be validated
         cfg.write_text(cfg.read_text().replace('api_spec = "api/spec.yaml"\n', ''))
         w.run("intent", "advance", "PAY-1", "solution-proposed")
@@ -2061,6 +2061,9 @@ class ReopenTests(TempCase):
 
     def redesign(self, w: Workspace, n: int = 1) -> None:
         """Design after Reopen n: re-read the code, revise the solution, review and approve it again."""
+        self.reopen_section(w, n)
+        w.plan(tasks=[task(1, status="done"), task(2, status="done" if n > 1 else "todo")]
+               + ([task(3)] if n > 1 else []))
         w.write("impact.md", w.impact() + history(n))
         design = w.trail() / "design"
         listed = "".join(f"| design/{p.name} | sequence |\n" for p in sorted(design.glob("*.mmd"))) if design.is_dir() else ""
@@ -2088,6 +2091,8 @@ class ReopenTests(TempCase):
         cfg.write_text(cfg.read_text().replace("max_review_rounds = 2", "max_review_rounds = 2\nconfirm_solution = false"))
         self.to_published(w)  # its first solution was approved by design alone
         w.run("intent", "reopen", "PAY-1", *REOPEN)
+        self.reopen_section(w)
+        w.plan(tasks=[task(1, status="done"), task(2)])
         w.write("solution.md", "solution, revised for reopen 1\n" + history())
         w.run("intent", "advance", "PAY-1", "solution-proposed")
         w.review("pass")
@@ -2108,6 +2113,8 @@ class ReopenTests(TempCase):
         self.assertNotIn("readiness.md", error)  # unchanged since the reopen: nothing to record
         w.write("solution.md", "solution, revised\n" + history(what="async callback"))
         w.write("design/decisions.md", "# Decisions\n\nCall back asynchronously.\n" + history(n=2))
+        self.reopen_section(w)
+        w.plan(tasks=[task(1, status="done"), task(2)])
         self.assertIn("design/decisions.md", w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"])
         w.write("design/decisions.md", "# Decisions\n\nCall back asynchronously.\n" + history())
         w.run("intent", "advance", "PAY-1", "solution-proposed")
@@ -2130,7 +2137,6 @@ class ReopenTests(TempCase):
         git(api, "merge", "--quiet", "--no-ff", "-m", "merge", "feature/PAY-1-retry-payment-r1")
         git(api, "push", "--quiet", "origin", "main")
         w.run("pr", "status", "PAY-1")
-        w.write("delivery.md", "# Delivery Record PAY-1\n")  # unchanged since the reopen, so no row is needed
         w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n")
         self.assertIn("delivery.md changed after Reopen 1", w.run("publish", "local", "PAY-1", ok=False)["error"])
         w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n" + history())
@@ -2209,6 +2215,57 @@ class ReopenTests(TempCase):
         w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         (w.trail() / "breakdown.md").write_text((w.trail() / "breakdown.md").read_text() + history())
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+
+    def reopen_section(self, w: Workspace, n: int = 1) -> None:
+        """What /factory writes after intent reopen: the Reopen section of intent.md, and its row."""
+        text = (w.trail() / "intent.md").read_text()
+        w.write("intent.md", text + f"\n## Reopen {n}\n\nWhat is wrong: the synchronous callback breaks TG-12.\n" + history(n))
+
+    def test_design_cannot_move_on_without_the_reopen_section_and_new_work(self):
+        w = Workspace(self.tmp)
+        self.to_published(w)
+        w.plan(tasks=[task(1, status="done")])  # as build left it
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("intent.md has no '## Reopen 1' section", error)
+        self.assertIn("plan.json has no Development Task still 'todo'", error)
+        self.reopen_section(w)
+        w.plan(tasks=[task(1, status="done"), task(2)])
+        w.write("solution.md", "solution, revised\n" + history())
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_a_second_reopen_from_merged_has_no_publish_date(self):
+        w = Workspace(self.tmp)
+        self.to_published(w)
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())
+        state["state"] = "merged"  # as if the corrected cycle had merged and not yet published
+        state_file.write_text(json.dumps(state))
+        deliveries = w.run("intent", "reopen", "PAY-1", *REOPEN)["deliveries"]
+        self.assertTrue(deliveries[0]["published_at"])
+        self.assertIsNone(deliveries[1]["published_at"])
+
+    def test_republishing_leaves_what_this_cycle_did_not_change_and_publishes_no_change_history(self):
+        w = Workspace(self.tmp)
+        self.to_published(w, {"api/pay-api/openapi.yaml": "openapi: 3.0.0 # PAY-1\n",
+                              "decisions.md": "# Decisions\n\nDerive on read.\n"})
+        page = w.ws / "published" / "PAY.md"
+        page.write_text(page.read_text().replace("openapi: 3.0.0 # PAY-1", "openapi: 3.0.0 # PAY-2, merged later"))
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        w.write("design/decisions.md", "# Decisions\n\nStore it.\n" + history())
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())  # as if the corrected cycle had run to merge
+        state.update(state="merged", repos={"pay-api": {"branch": "b-r1", "base_branch": "main", "base_sha": "x",
+                                                        "pr": "b-r1 merged into main in pay-api"}})
+        state_file.write_text(json.dumps(state))
+        w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n" + history())
+        w.run("publish", "local", "PAY-1")
+        text = page.read_text()
+        self.assertIn("# PAY-2, merged later", text)  # the spec this cycle didn't touch isn't overwritten
+        self.assertIn("Store it.", text)
+        self.assertNotIn("Change history", text)
+        self.assertNotIn("Change history", (w.ws / "stories" / "PAY-1.delivery.md").read_text())
 
 
 if __name__ == "__main__":

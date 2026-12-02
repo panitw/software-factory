@@ -18,6 +18,8 @@ Send each role only its own section. Bring the answers back with: `/factory {{ID
 
 ## Change history
 
+<!-- Keep this section last: add questions and the draft matrix above it. -->
+
 <!-- One row for each Reopen that changed this file (ADR-0007), added by the stage that changes it.
      The helper refuses to move on while a file changed since a Reopen has no row for it. -->
 

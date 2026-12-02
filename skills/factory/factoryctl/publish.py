@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .trail import DIAGRAM_KINDS, Trail, change_history_problems, cycle
+from .trail import (DIAGRAM_KINDS, Trail, change_history_problems, cycle, latest_reopen, short_reason,
+                    without_history)
 from .util import FactoryError, now, read_json, today, write_json, write_text
 
 SECTIONS = [
@@ -94,7 +95,7 @@ def publish_local(trail: Trail) -> dict[str, Any]:
         kind, _, where = target.partition(":")
         if kind == "record":
             dest = cfg.root / where
-            write_text(dest, trail.file("delivery.md").read_text(encoding="utf-8"))
+            write_text(dest, without_history(trail.file("delivery.md").read_text(encoding="utf-8")).rstrip("\n") + "\n")
         elif kind == "local":
             app = Path(where).stem
             dest = cfg.root / where
@@ -113,20 +114,31 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
     state = trail.load()
     design = trail.file("design")
     items: dict[str, dict[str, str]] = {key: {} for key, _ in SECTIONS}
+    reopen = latest_reopen(state)
+    before = reopen.get("design", {}) if reopen else {}
+    now_digests = trail.design_digests()
+
+    def changed(path: Path) -> bool:
+        """After a Reopen, only what this cycle changed is republished: an unchanged copy may be older than the page."""
+        rel = path.relative_to(trail.dir).as_posix()
+        return not reopen or before.get(rel) != now_digests.get(rel)
+
+    def text_of(path: Path) -> str:
+        return without_history(path.read_text(encoding="utf-8")).strip("\n")
     draft = design / f"app-{app}.md"
-    if draft.is_file():  # written by design only when the App had no page to read
-        items["app-overview"][app] = f"**{app}** (draft by {state['id']}; replace with a written overview)\n\n{draft.read_text(encoding='utf-8').rstrip()}"
+    if draft.is_file() and changed(draft):  # written by design only when the App had no page to read
+        items["app-overview"][app] = f"**{app}** (draft by {state['id']}; replace with a written overview)\n\n{text_of(draft)}"
     api_dir = design / "api"
     if api_dir.is_dir():
         for path in sorted(p for p in api_dir.rglob("*") if p.is_file()):
             rel = path.relative_to(api_dir)
             repo = rel.parts[0]
-            if repo in cfg.repos and cfg.app_of(repo) == app:
+            if repo in cfg.repos and cfg.app_of(repo) == app and changed(path):
                 lang = "yaml" if path.suffix in (".yaml", ".yml") else "json" if path.suffix == ".json" else ""
                 items["api-spec"][rel.as_posix()] = f"**{rel.as_posix()}**\n\n```{lang}\n{path.read_text(encoding='utf-8').rstrip()}\n```"
     for path in sorted(design.glob("*.mmd")) if design.is_dir() else []:
         kind = next((k for k in DIAGRAM_KINDS.values() if path.name.startswith(k["prefix"])), None)
-        if kind is None:
+        if kind is None or not changed(path):
             continue
         subject = path.stem[len(kind["prefix"]):]
         diagram = f"```mermaid\n{path.read_text(encoding='utf-8').rstrip()}\n```"
@@ -136,14 +148,12 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
         elif kind["key"] == "subject" and subject or kind["key"] == "app" and subject == app:  # the current one
             items[kind["section"]][subject] = f"**{subject}** (as of {state['id']})\n\n{diagram}"
     decisions = design / "decisions.md"
-    if decisions.is_file():
-        items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{nested(decisions.read_text(encoding='utf-8'))}"
+    if decisions.is_file() and changed(decisions):
+        items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{nested(text_of(decisions))}"
     prs = ", ".join(info.get("pr", "") for info in state["repos"].values() if info.get("pr"))
-    reopen = (state.get("reopens") or [None])[-1]
     if reopen:  # a line per delivery: the earlier ones stay in the log
-        reason = reopen["reason"].splitlines()[0][:160]
         items["changelog"][f"{state['id']}/reopen-{reopen['n']}"] = \
-            f"- {state['id']} · {today()} · {state['title']} (reopen {reopen['n']}: {reason}) · {prs}"
+            f"- {state['id']} · {today()} · {state['title']} (reopen {reopen['n']}: {short_reason(reopen, 160)}) · {prs}"
     else:
         items["changelog"][state["id"]] = f"- {state['id']} · {today()} · {state['title']} · {prs}"
     return items

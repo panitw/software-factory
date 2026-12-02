@@ -4,13 +4,13 @@ status: accepted
 
 # Reopen keeps the same Intent
 
-Sometimes a technical decision behind a merged or published Intent proves wrong after delivery. For example, an auditor or a UAT tester finds that the approved Technical Solution breaks a Tech Gov rule. The team wants to correct it without opening a new Jira ticket. **Reopen** sends that same Intent, with the same ID and the same Intent Trail, back to design (`merged` or `published` → `analysed`). The Intent then runs design, build, accept and publish again.
+Sometimes a technical decision behind a merged or published Intent proves wrong after delivery. For example, an auditor or a UAT tester finds that the approved Technical Solution breaks a Tech Gov rule. The team wants to correct it without a new Story in Jira. **Reopen** sends that same Intent, with the same ID and the same Intent Trail, back to design (`merged` or `published` → `analysed`). The Intent then runs design, build, accept and publish again.
 
 Reopen is only for a wrong technical decision. A wrong business decision, such as a Story rule or a PO answer, changes acceptance criteria that the PO owns. The PO corrects it as a new Story.
 
 The earlier delivery stays traceable in three places:
 - `state.json` keeps each earlier delivery in `deliveries`: its PRs, Verdict, publish date and gate rounds.
-- Every markdown file in the trail gets a `## Change history` row for each Reopen. The helper checks these rows.
+- Every markdown file in the trail that a Reopen changes gets a `## Change history` row for it. The helper checks these rows. The exceptions are the Source Issue snapshot and the append-only `tech-review.md`, whose rounds record each Reopen.
 - The trail's git commits hold every earlier version.
 
 ## Considered Options

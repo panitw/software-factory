@@ -73,7 +73,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
 2. **Write the Delivery Record.** After a Reopen, fill its Reopen row (which Reopen, why, who found it, and the earlier delivery from `deliveries`), keep its `## Change history` table and add this Reopen's row; Publish adds it to Jira as a new comment. Fill `../factory/templates/delivery.md` into `.software-factory/intents/<ID>/delivery.md`: the final Intent, Complexity and why (`complexity_rules` and `complexity_note` in `state.json`), a summary of the Technical Solution, Development Tasks, gate results, Verdict (`accepted by <name>, <date>` from `state.json`) and PR links. Take the PR links from `state.json` `repos.<repo>.pr`, which `pr status` updates when the PRs merge. Leave its Deferred Work section to the helper: `publish plan` writes it from the deferred Findings, so the record and the Jira comment carry the same candidate Stories.
 3. **Plan the targets.** Run `factoryctl publish plan <ID>` and `factoryctl publish local <ID>`. The second writes any `record:` and `local:` targets deterministically. Those files sit in the Factory Workspace or beside the Source Issue. Tell the DEV which files changed, so the team can commit them, and don't commit them yourself.
 4. **For each `jira:<KEY>` target:**
-   - Add a comment to the issue with the content of `delivery.md`. If this is a Child Intent, the target is the parent's issue, so start the comment with "Child Intent <ID>".
+   - Add a comment to the issue with the content of `delivery.md`, leaving out its `## Change history` section (the trail's own record, as `publish local` does). If this is a Child Intent, the target is the parent's issue, so start the comment with "Child Intent <ID>".
    - If the MCP supports attachments, attach `intent.md`, `solution.md`, `review.md` and the `design/` files.
    - Never edit the description.
    - Then run `factoryctl publish mark <ID> jira:<KEY> ok`, or `failed --detail "<error>"`.
@@ -92,7 +92,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
      | Architecture decisions | the Intent ID | accumulates |
 
      Only this App's `component-` and `data-` files go on its page. `publish local` applies the same keys, so the local target is the reference.
-   - In Change log, append `<ID> · <date> · <title> · <PR links>`; after a Reopen, `<ID> · <date> · <title> (reopen <n>: <reason>) · <PR links>`, keeping the earlier lines. Every other item of this Intent is replaced, as its keys are the same.
+   - In Change log, append `<ID> · <date> · <title> · <PR links>`; after a Reopen, `<ID> · <date> · <title> (reopen <n>: <reason>) · <PR links>`, keeping the earlier lines. Replace this Intent's items only for the Design Artifacts this cycle changed (`factoryctl publish local` on a local target is the reference): a copy design left unchanged may be older than the page, so leave that item as it is. Leave each file's `## Change history` section off the page.
    - Diagrams go in as Mermaid when `publish.diagrams = "mermaid-macro"`. Otherwise use a rendered image, with the Mermaid source in a collapsed code block.
    - Never modify content outside these sections.
    - Then run `factoryctl publish mark <ID> confluence:<APP> ok`, or `failed --detail …`.

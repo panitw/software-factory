@@ -52,6 +52,8 @@ PARENT_ONLY_RULES = ("new-integration", "new-data-store")
 DEPENDENCY_MET = ("merged", "published")
 # Reopen (ADR-0007) takes an Intent whose code has merged back to design.
 REOPENABLE = ("merged", "published")
+# Trail markdown files without a change history: the Source Issue snapshot, and the append-only review rounds.
+UNANNOTATED = ("source.md", "tech-review.md")
 # What a Reopen clears, so the next cycle is reviewed, approved, built and judged afresh.
 CYCLE_KEYS = ("plan_fingerprint", "content_fingerprint", "reviewed_digest", "review_depth", "reviewed_trees",
               "drift_found", "drift_accepted", "escalation")
@@ -208,14 +210,20 @@ class Trail:
             raise FactoryError(f"{self.id}: only a merged or published Intent is reopened (state is '{frm}'); before "
                                "its PRs merge, a problem is fixed in the open loop")
         n = len(state.get("reopens", [])) + 1
-        published_at = next((h["at"] for h in reversed(state["history"]) if h["to"] == "published"), None)
+        published_at = None
+        for h in reversed(state["history"]):  # this cycle's publish, if it was published before this Reopen
+            if h["to"] == "analysed" and h["from"] in REOPENABLE:
+                break
+            if h["to"] == "published":
+                published_at = h["at"]
+                break
         state.setdefault("deliveries", []).append({
             "cycle": n - 1, "state": frm, "repos": state["repos"], "verdict": state.get("verdict"),
             "rejections": state.get("rejections", 0), "last_gate_round": state.get("gate_runs", 0),
             "published_at": published_at})
         state.setdefault("reopens", []).append({
             "n": n, "reported_by": reported_by, "reopened_by": reopened_by, "at": now(), "reason": reason,
-            "decision": decision, "from": frm, "files": self.markdown_digests()})
+            "decision": decision, "from": frm, "files": self.markdown_digests(), "design": self.design_digests()})
         for key in CYCLE_KEYS:
             state.pop(key, None)
         state.update(repos={}, verdict=None, last_review=None, review_rounds=0, repair_rounds=0, rejections=0)
@@ -234,13 +242,21 @@ class Trail:
 
     def branch(self, state: dict[str, Any]) -> str:
         """The Intent branch of this cycle: a reopened cycle's gets -r<n>, as the merged branch may still exist."""
-        n = len(state.get("reopens", []))
+        n = cycle(state)
         return self.cfg.branch_name(state["id"], state["title"]) + (f"-r{n}" if n else "")
 
+    def _digests(self, paths: list[Path]) -> dict[str, str]:
+        return {p.relative_to(self.dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths if p.is_file()}
+
     def markdown_digests(self) -> dict[str, str]:
-        """A hash of each markdown file of the trail, except the Source Issue snapshot (data, never annotated)."""
-        return {p.relative_to(self.dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted(self.dir.rglob("*.md")) if p.is_file() and p.name != "source.md"}
+        """A hash of each markdown file that keeps a change history: all of the trail's, except the Source Issue
+        snapshot (data, never annotated) and tech-review.md (append-only: its rounds record each Reopen)."""
+        return self._digests([p for p in sorted(self.dir.rglob("*.md")) if p.name not in UNANNOTATED])
+
+    def design_digests(self) -> dict[str, str]:
+        """A hash of each Design Artifact, so a reopened cycle republishes only what it changed."""
+        design = self.file("design")
+        return self._digests(sorted(design.rglob("*")) if design.is_dir() else [])
 
     def rollup(self) -> None:
         state = self.load()
@@ -587,7 +603,7 @@ class Trail:
                     problems.append(f"'{name}' is a read repo: it needs a read_overrides entry with a reason and approved_by_dev = true")
                 lacking = missing_gate_kinds(self.cfg.repo(name), rules)
                 if lacking:
-                    problems.append(f"{name} has no gate of kind {lacking}, so a change to it could never pass the Quality "
+                    problems.append(f"{name} has no gate of kind {', '.join(lacking)}, so a change to it could never pass the Quality "
                                     "Gate: run /factory init, which offers to set up its gates")
         manifests = set(self.cfg.gate_rules()["dependency_manifests"])
         for dep in plan.get("dependency_changes", []):
@@ -1036,8 +1052,8 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     if s == "solution-approved" and state.get("drift_found"):
         return "DEV: continue past drift (branch create --accept-drift) or have the design redone"
     if s == "analysed" and state.get("reopens"):
-        reopen = state["reopens"][-1]
-        text = f"design (reopen {reopen['n']}: {reopen['reason'].splitlines()[0][:120]})"
+        reopen = latest_reopen(state)
+        text = f"design (reopen {reopen['n']}: {short_reason(reopen)})"
     elif s == "verified" and state.get("complexity") == "simple":
         text = "design"
     elif s == "verified" and state.get("complexity") == "complicated":
@@ -1063,8 +1079,18 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
 
 
 def cycle(state: dict[str, Any]) -> int:
-    """The Intent's delivery cycle: 0 for the first, n after Reopen n."""
+    """The Intent's Delivery Cycle: 0 for the first, n after Reopen n."""
     return len(state.get("reopens", []))
+
+
+def latest_reopen(state: dict[str, Any]) -> dict[str, Any] | None:
+    return (state.get("reopens") or [None])[-1]
+
+
+def short_reason(reopen: dict[str, Any], limit: int = 120) -> str:
+    """A Reopen's reason on one line, for status and the change log."""
+    line = reopen["reason"].splitlines()[0].strip()
+    return line if len(line) <= limit else line[:limit - 1].rstrip() + "…"
 
 
 def questions_per_role(path: Path) -> dict[str, int]:
@@ -1096,7 +1122,7 @@ def change_history_problems(t: Trail, state: dict) -> list[str]:
     """After a Reopen, each trail markdown file changed since it has a '## Change history' row for that Reopen."""
     if not state.get("reopens"):
         return []
-    reopen = state["reopens"][-1]
+    reopen = latest_reopen(state)
     before, problems = reopen.get("files", {}), []
     for rel, digest in t.markdown_digests().items():
         if before.get(rel) == digest:
@@ -1127,8 +1153,26 @@ def history_reopens(text: str) -> set[str]:
     return found
 
 
+def reopen_problems(t: Trail, state: dict) -> list[str]:
+    """A reopened Intent's design records the Reopen in intent.md and plans the correction as new work."""
+    reopen = latest_reopen(state)
+    if not reopen:
+        return []
+    problems = []
+    intent = t.file("intent.md")
+    if not (intent.exists() and re.search(rf"^##\s+Reopen\s+{reopen['n']}\s*$", intent.read_text(encoding="utf-8"), re.M)):
+        problems.append(f"intent.md has no '## Reopen {reopen['n']}' section: record what is wrong, the decision and who "
+                        "found it (/factory reopen writes it)")
+    tasks = read_json(t.file("plan.json"), {}).get("tasks", [])
+    if not any(isinstance(task, dict) and task.get("status", "todo") == "todo" for task in tasks):
+        problems.append("plan.json has no Development Task still 'todo': the correction needs new tasks (the earlier "
+                        "ones stay 'done')")
+    return problems
+
+
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
-    return _needs("solution.md")(t, state, by) + t.plan_problems() + change_history_problems(t, state)
+    return (_needs("solution.md")(t, state, by) + t.plan_problems() + reopen_problems(t, state)
+            + change_history_problems(t, state))
 
 
 def dev_approval_reason(t: Trail) -> str:

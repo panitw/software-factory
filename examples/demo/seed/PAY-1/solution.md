@@ -55,3 +55,11 @@ None: no trigger fires. The reference is computed inside the one endpoint that r
 ## Alternatives considered
 
 - Store the reference in a column: rejected, because it duplicates data derivable from the order number and date.
+
+## Change history
+
+<!-- One row for each Reopen that changed this file (ADR-0007), added by the stage that changes it.
+     The helper refuses to move on while a file changed since a Reopen has no row for it. -->
+
+| Reopen | Date | Reported by | Reason | What changed in this file |
+|---|---|---|---|---|

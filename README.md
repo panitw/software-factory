@@ -116,7 +116,7 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 - **In Confluence:** it updates the factory-owned sections of each App's page: API spec, diagrams, architecture decisions and change log.
 - **Without Jira and Confluence,** it writes the same content to local files.
 
-**Reopen: correct a delivered Intent.** Someone outside the loop, such as UAT, an auditor or a production user, may find that a technical decision behind a merged or published Intent was wrong. The DEV runs `/factory PAY-123 reopen`, with no new ticket:
+**Reopen: correct a delivered Intent.** Someone outside the loop, such as UAT, an auditor or a production user, may find that a technical decision behind a merged or published Intent was wrong. The DEV runs `/factory PAY-123 reopen`, with no new Story:
 - **It asks** what is wrong, which decision it was and who found it.
 - **The same Intent goes back to design.** The earlier delivery is kept in the trail, and every document the correction changes records it in a `## Change history` table, which the helper checks.
 - **The DEV approves the corrected solution,** and it is built on new `-r<n>` branches, reviewed and published again. The App page's change log gets a reopen line.

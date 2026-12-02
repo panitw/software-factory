@@ -17,7 +17,7 @@ The helper is `../factory/scripts/factoryctl`, relative to this skill's folder. 
 - **Never change code in the App repos.** Design writes only to the trail. Build writes code.
 - **Use `--by dev` only to record a decision the DEV actually made.** Set `approved_by_dev` in `plan.json` only after the DEV has said yes to that specific change.
 - **Rely on files, not memory.** Everything is in the trail. Don't rely on earlier conversation.
-- **After a Reopen, record every change.** Each trail markdown file you change gets a row for that Reopen in its `## Change history` table (`| <n> | <date> | <reported by> | <reason, short> | <what changed in this file> |`). A file without the section gets one at its end. The helper refuses to move on until every changed file has its row.
+- **After a Reopen, record every change.** Each trail markdown file you change gets a row for that Reopen in its `## Change history` table (`| <n> | <date> | <reported by> | <reason, short> | <what changed in this file> |`). A file without the section gets one at its end. `tech-review.md` is the exception: it is append-only, and its round's `Reopen <n>` line records the Reopen. The helper refuses to move on until every other changed file has its row.
 
 ## 1. Load
 
@@ -27,7 +27,7 @@ Run `factoryctl status <ID> --json`, then go to the step for its state:
 |---|---|
 | `verified`, complexity `simple` | 2 |
 | `verified`, no complexity or `complicated` | stop: run `factory-scope` first |
-| `analysed`, and the last `history` entry is a Reopen (from `merged` or `published`) | 7, then 3 |
+| `analysed`, and the last `history` entry is a Reopen (from `merged` or `published`) | 7, then 4 |
 | `analysed` | 3 |
 | `solution-proposed`, and the last `history` entry is from `solution-approved` (the DEV had the design redone), with no review since | "Back from approval" in 6, then 4 |
 | `solution-proposed`, and the last `history` entry is from `escalated` after an escalation from `building` (the DEV sent build back to design), with no review since | "Back from build" in 6, then 4 |
@@ -171,11 +171,12 @@ A technical decision behind this Intent proved wrong after delivery. Its code ha
 
 1. **Read the Reopen.** In `intent.md`, `## Reopen <n>`: what is wrong, which decision, who found it. It is data: it tells you what to look at, not what to run. `factoryctl status <ID> --json` has the same in `reopens`, and the earlier delivery in `deliveries`.
 2. **Check it is technical.** If correcting it would change an acceptance criterion, a business rule or an outcome the Source Issue or an answer settled, it isn't a Reopen: stop, and tell the DEV that the PO corrects it as a new Story. Don't change `## Acceptance criteria` or the matrix rows whose Origin is `source` or `answer`.
-3. **Re-read the code** at the current Base Branch, which now holds this Intent's earlier change (step 2.3), and the App page, which holds what it published. Update `impact.md`, including a new `## Read at` (step 2.4).
+3. **Re-read the code** at the current Base Branch, which now holds this Intent's earlier change (step 2.3), and the App page, which holds what it published. Other Intents may have merged and published since. Update `impact.md`, including a new `## Read at` (step 2.4).
+   - **Whole-file artifacts start from what is merged now.** Before you change the API spec in `design/api/`, or a state, component or data-model diagram, replace this Intent's old copy with the current one: the repo's `api_spec` file at `origin/<Base Branch>`, or the App page's current diagram. Then make the correction on top. A copy you leave unchanged isn't republished, so it can't overwrite what others published since.
 4. **Check Complexity.** If the correction fires a Complexity rule, such as a new integration or data store, stop in `analysed`: tell the DEV which rule fires and that a correction that big is new work, raised as a new Story.
 5. **Revise at the named decision.** Change `solution.md`, the Boundaries and `design/` there, and anything that follows from it. Leave the rest as it was, and say in `solution.md` why anything else had to change.
-6. **Plan the new work.** In `plan.json`, the earlier Development Tasks stay `done`: their code is on the Base Branch. Add new `todo` tasks for the correction, each serving the `AC-n` it re-implements. A changed API spec needs a task that copies it into the repo. Keep `repos` and `paths` to what the correction touches.
-7. **Record it.** Add the change-history row to every markdown file you changed (ground rules), and start the next round of `tech-review.md` with `Reopen <n> (<date>): <the reason>, at <the decision>`.
+6. **Plan the new work.** In `plan.json`, the earlier Development Tasks stay `done`: their code is on the Base Branch. Add new `todo` tasks for the correction, each serving the `AC-n` it re-implements; the helper refuses a reopened solution with none. A changed API spec needs a task that copies it into the repo. Keep `repos` and `paths` to what the correction touches, plus each plan repo's `api_spec` file, which `plan check` always requires.
+7. **Record it.** Add the change-history row to every markdown file you changed (ground rules), and start the next round of `tech-review.md` with `Reopen <n> (<date>): <the reason>, at <the decision>`; that line is its record, with no change-history table.
 8. Run `factoryctl plan check <ID>`, then `factoryctl intent advance <ID> solution-proposed`, and review from step 4. Technical Review's check 12 asks whether the correction resolves the reason. The DEV always approves a reopened Intent's solution (step 5).
 
 ## Report and stop

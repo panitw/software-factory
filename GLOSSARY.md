@@ -123,8 +123,12 @@ The accept or reject that ends **Output Review**; a reject carries the reasons, 
 _Avoid_: Sign-off, approval (per role)
 
 **Reopen**:
-Sending a merged or published **Intent** back to its **Technical Solution**, without a new **Source Issue**, because a technical decision behind it proved wrong after delivery. The Intent keeps its identity, and each of its documents records what changed and why. A wrong business decision isn't a Reopen: the PO corrects it as a new **Story**.
-_Avoid_: Revision, rework, new ticket
+Sending a merged or published **Intent** back to its **Technical Solution**, without a new **Source Issue**, because a technical decision behind it proved wrong after delivery. The Intent keeps its identity, and each of its documents records what changed and why.
+_Avoid_: Revision, rework
+
+**Delivery Cycle**:
+One pass of an **Intent** from its approved **Technical Solution** to merged code; the first is cycle 0, and each **Reopen** starts the next.
+_Avoid_: Iteration, round
 
 ## Records
 
