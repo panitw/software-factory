@@ -217,7 +217,42 @@ Each child goes through Output Review and Publish on its own, as in sections 5 a
 
 Each Intent's own diagrams stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).
 
-## 9. Status
+## 9. Reopen PAY-1
+
+Weeks after PAY-1 was published, an auditor finds a problem. PAY-1's design chose to derive the reference on read, from the order number and the payment date (`design/decisions.md`: "derived on read … rather than stored"). So when finance corrects a payment's date after the bank has the reference, the reference changes, and the bank statement line no longer matches anything. The acceptance criteria are still right: the reference format and the error are as the PO asked. The **technical** decision was wrong, so this is a Reopen, not a new Story (ADR-0007).
+
+PAY-1 must be `published` (section 6). Then:
+
+```
+> /factory PAY-1 reopen
+```
+
+`/factory` asks three things. Answer in one message:
+
+```
+> The reference changes when a payment's date is corrected after it reached the bank.
+  Decision: design/decisions.md, derive the reference on read. Found by: Audit, Somchai
+```
+
+It confirms once: "I'll reopen PAY-1. OK?" A markdown Source Issue gets no status change, and `stories/PAY-1.md` is never edited. Say `yes`. Then:
+- **The helper reopens it.** `factoryctl intent reopen PAY-1 --by … --reason … --decision …` moves PAY-1 from `published` to `analysed`, and commits the trail (`PAY-1: reopen 1 (published → analysed)`). `factoryctl status PAY-1 --json` shows the earlier delivery under `deliveries` (branch, Verdict, publish date) and the report under `reopens`.
+- **The Reopen is recorded.** `intent.md` gets a `## Reopen 1` section with the auditor's words, verbatim, and a row in its `## Change history` table.
+- **Design corrects the decision.** It re-reads `pay-api` at `origin/main`, which now holds PAY-1's code, and writes a new `## Read at`. It changes `design/decisions.md` to store the reference when the payment is created, and revises `solution.md` there. It adds new `todo` Development Tasks for the change; the earlier tasks stay `done`. It adds a change-history row to every markdown file it changes, and the next Technical Review round starts with `Reopen 1 (…): …`. Check 12 asks whether the correction resolves the auditor's report.
+- **You approve it,** always: a reopened Intent's solution needs the DEV even with `confirm_solution = false`.
+- **Build runs on a new branch,** `feature/PAY-1-…-r1`, from `origin/main`. Only the new tasks are implemented. The lenses read `## Reopen 1` and check that the diff resolves it.
+- **The Review Pack** has a **Reopen** part under For DEV / BA: the report, the decision and what it is now, what changed, and the earlier delivery. It is the page to show the auditor.
+- **Accept, merge the `-r1` branch and push** as in sections 5 and 6, and say yes to Publish. `published/PAY.md` now replaces PAY-1's items (its decision and spec) and keeps **two** PAY-1 lines in Change log: the first delivery, and `PAY-1 · <date> · … (reopen 1: The reference changes …) · …`. `stories/PAY-1.delivery.md` is rewritten with a Reopen row.
+
+Things to try:
+- **A missing change-history row.** Before design proposes the corrected solution, remove the row it added to `solution.md`, and run `factoryctl intent advance PAY-1 solution-proposed`. The helper refuses and names `solution.md`. This check is the helper's, not the AI's.
+- **A business correction is not a Reopen.** Try `/factory PAY-1 reopen` with "the reference should use the order date, not the payment date". That changes what the PO asked for, so `/factory` says the PO raises a new Story, and reopens nothing.
+- **Too early.** `factoryctl intent reopen PAY-2 --by x --reason y --decision z` while PAY-2 is still in design is refused: only a merged or published Intent is reopened.
+- **A second Reopen** of the same Intent works the same way, on `-r2` branches, with rows for Reopen 2.
+- **A Child Intent.** Once PAY-3 is `published` (section 8), reopen PAY-3.1. PAY-3 goes back to `broken-down`, and is `published` again when PAY-3.1 is. `factoryctl intent reopen PAY-3 …` is refused: a parent has no code of its own.
+
+**What the offline demo can't show.** With a Jira Source Issue, the confirmation also says "move <KEY> to `<jira_reopen_status>` and comment: '…'", and on yes the factory makes that one status change and the comment through the Atlassian MCP (ADR-0008). The demo has no Jira, so that part isn't exercised here. Unit tests cover the helper's side (`[sources] jira_reopen_status` in `config check`); the MCP calls themselves are skill behaviour, which no unit test proves.
+
+## 10. Status
 
 ```
 > /factory status
