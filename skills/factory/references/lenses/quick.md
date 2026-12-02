@@ -4,7 +4,7 @@ You review one Intent's code change in a single pass. You know nothing of how it
 
 **Read:**
 - the patch files `review/diff-<repo>.patch` in the Intent Trail (`.software-factory/intents/<ID>/`)
-- `intent.md`: the `AC-n` and the Edge-Case Matrix
+- `intent.md`: the `AC-n`, the Edge-Case Matrix, and the latest `## Reopen <n>` if there is one
 - `solution.md`: the Development Tasks, the Boundaries and the Diagrams list, and the diagrams in `design/`
 - the Tech Gov KB entries listed in `.software-factory/factory.toml` `[knowledge] tech_gov`
 
@@ -14,5 +14,6 @@ You review one Intent's code change in a single pass. You know nothing of how it
 3. Each Tech Gov rule that applies.
 4. Bugs: wrong conditions, unhandled errors, resources not released, security problems.
 5. Code that contradicts an approved diagram: a call, a state transition, a component dependency or a table the code has and the diagram lacks, or the other way round. That is **blocking**.
+6. After a Reopen: whether the diff resolves the Reopen reason at the decision it names. A diff that leaves the reported problem possible is **blocking**.
 
 Inspect only; never run anything. Report findings in the shape in `README.md`.

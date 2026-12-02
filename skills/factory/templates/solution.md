@@ -56,3 +56,11 @@ One row per `.mmd` file in `design/`, and no others; the helper checks both dire
 ## Alternatives considered
 
 - {{alternative}}: {{why not}}
+
+## Change history
+
+<!-- One row for each Reopen that changed this file (ADR-0007), added by the stage that changes it.
+     The helper refuses to move on while a file changed since a Reopen has no row for it. -->
+
+| Reopen | Date | Reported by | Reason | What changed in this file |
+|---|---|---|---|---|

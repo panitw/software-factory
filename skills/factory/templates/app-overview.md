@@ -21,3 +21,11 @@
 ### Systems it calls
 
 - {{system}}: {{why}}, or "none found"
+
+## Change history
+
+<!-- One row for each Reopen that changed this file (ADR-0007), added by the stage that changes it.
+     The helper refuses to move on while a file changed since a Reopen has no row for it. -->
+
+| Reopen | Date | Reported by | Reason | What changed in this file |
+|---|---|---|---|---|

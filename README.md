@@ -1,4 +1,4 @@
-# Software Factory v1.1: the Development Loop as agent skills
+# Software Factory v2.0: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v1.1-development-loop.md](docs/spec/v1.1-development-loop.md).
+- **Design:** [docs/spec/v2.0-development-loop.md](docs/spec/v2.0-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -46,6 +46,8 @@ flowchart TD
   verdict -- "reject" --> build
   verdict -- "accept: PRs opened" --> merge(["people merge the PRs"])
   merge --> yes(["DEV says yes"]) --> publish["6 publish: Delivery Record to Jira, design to Confluence"]
+  publish -. "a technical decision proved wrong" .-> reopen(["DEV reopens it"])
+  reopen --> design
 ```
 
 Rounded boxes are where a person decides. Everything else is AI work or the helper.
@@ -114,6 +116,14 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 - **In Confluence:** it updates the factory-owned sections of each App's page: API spec, diagrams, architecture decisions and change log.
 - **Without Jira and Confluence,** it writes the same content to local files.
 
+**Reopen: correct a delivered Intent.** Someone outside the loop, such as UAT, an auditor or a production user, may find that a technical decision behind a merged or published Intent was wrong. The DEV runs `/factory PAY-123 reopen`, with no new ticket:
+- **It asks** what is wrong, which decision it was and who found it.
+- **The same Intent goes back to design.** The earlier delivery is kept in the trail, and every document the correction changes records it in a `## Change history` table, which the helper checks.
+- **The DEV approves the corrected solution,** and it is built on new `-r<n>` branches, reviewed and published again. The App page's change log gets a reopen line.
+- **In Jira, on the DEV's yes,** the issue moves to `jira_reopen_status` (such as "In Progress") and gets a comment ([ADR-0008](docs/adr/0008-reopen-moves-the-jira-status.md)).
+
+A wrong business decision isn't a Reopen: the PO corrects it as a new Story ([ADR-0007](docs/adr/0007-reopen-keeps-the-same-intent.md)).
+
 ### Where people decide
 
 | Stop | Who | What they do |
@@ -125,6 +135,7 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 | Verdict | DEV, agreed with PO, BA and QA | accept, or reject with reasons |
 | Merge | people | review and merge the PRs as usual |
 | Publish | DEV | say yes |
+| Reopen | DEV, on an outside report | reopen a delivered Intent, and allow the Jira status move |
 
 ### When work goes back
 
@@ -136,6 +147,7 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 | An intent gap or a bad plan | Escalated to the DEV at once. The DEV answers and build carries on, or has the design redone and approves it again. |
 | A reject | Back to build. The reasons are fixed first, then all four lenses review the whole diff. |
 | Drift at branch creation | The DEV accepts the drift or has the design redone. Drift can't be accepted when design would overwrite a merged change to an API spec. |
+| A delivered Intent's technical decision proves wrong | The DEV reopens it: back to design, then the whole loop again on new branches. |
 
 ## Status
 
@@ -194,6 +206,7 @@ Run `/factory` inside a Factory Workspace:
 /factory PAY-123 <reply>               answer questions, approve, or ask for changes ("approved")
 /factory PAY-123 accept | reject: <reason>
 /factory PAY-123 publish
+/factory PAY-123 reopen                a technical decision proved wrong after delivery
 /factory status
 ```
 
