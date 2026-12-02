@@ -31,7 +31,7 @@ def create_branches(trail: Trail, accept_drift: bool = False, by: str = "ai", no
         raise FactoryError("plan.json is invalid:\n  - " + "\n  - ".join(problems))
     cfg = trail.cfg
     root_id = state["id"]
-    branch = cfg.branch_name(root_id, state["title"])
+    branch = trail.branch(state)
     plan_repos = [r["name"] for r in trail.plan()["repos"]]
     prepared: dict[str, dict[str, str]] = {}
     for name in plan_repos:
@@ -126,7 +126,7 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         changes[name] = gitutil.changed_files(repo, info["base_sha"])
 
     # scope: no changes outside the plan, in any configured repo
-    branch = cfg.branch_name(state["id"], state["title"])
+    branch = trail.branch(state)
     for name in cfg.repos:
         if name in plan_paths:
             continue

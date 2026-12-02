@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .trail import DIAGRAM_KINDS, Trail
+from .trail import DIAGRAM_KINDS, Trail, change_history_problems, cycle
 from .util import FactoryError, now, read_json, today, write_json, write_text
 
 SECTIONS = [
@@ -56,7 +56,11 @@ def plan(trail: Trail) -> dict[str, Any]:
     delivery = trail.file("delivery.md")
     if not delivery.exists():
         raise FactoryError("delivery.md (the Delivery Record) must be written before Publish")
-    write_text(delivery, with_deferred_work(delivery.read_text(encoding="utf-8"), trail.findings()))
+    problems = change_history_problems(trail, state)
+    if problems:
+        raise FactoryError(f"{state['id']}: cannot publish:\n  - " + "\n  - ".join(problems))
+    this_cycle = [f for f in trail.findings() if f.get("cycle", 0) == cycle(state)]  # earlier ones went with their delivery
+    write_text(delivery, with_deferred_work(delivery.read_text(encoding="utf-8"), this_cycle))
     record = read_json(trail.file("publish.json"), {"targets": {}})
     for target in targets(trail):
         record["targets"].setdefault(target, {"status": "pending"})
@@ -135,7 +139,13 @@ def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
     if decisions.is_file():
         items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{nested(decisions.read_text(encoding='utf-8'))}"
     prs = ", ".join(info.get("pr", "") for info in state["repos"].values() if info.get("pr"))
-    items["changelog"][f"{state['id']}"] = f"- {state['id']} · {today()} · {state['title']} · {prs}"
+    reopen = (state.get("reopens") or [None])[-1]
+    if reopen:  # a line per delivery: the earlier ones stay in the log
+        reason = reopen["reason"].splitlines()[0][:160]
+        items["changelog"][f"{state['id']}/reopen-{reopen['n']}"] = \
+            f"- {state['id']} · {today()} · {state['title']} (reopen {reopen['n']}: {reason}) · {prs}"
+    else:
+        items["changelog"][state["id"]] = f"- {state['id']} · {today()} · {state['title']} · {prs}"
     return items
 
 

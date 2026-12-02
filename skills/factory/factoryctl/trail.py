@@ -50,6 +50,11 @@ COMPLEXITY_RULES = ("new-integration", "new-data-store", "multiple-outcomes", "t
 PARENT_ONLY_RULES = ("new-integration", "new-data-store")
 # A dependency is met once the Child Intent it names has merged.
 DEPENDENCY_MET = ("merged", "published")
+# Reopen (ADR-0007) takes an Intent whose code has merged back to design.
+REOPENABLE = ("merged", "published")
+# What a Reopen clears, so the next cycle is reviewed, approved, built and judged afresh.
+CYCLE_KEYS = ("plan_fingerprint", "content_fingerprint", "reviewed_digest", "review_depth", "reviewed_trees",
+              "drift_found", "drift_accepted", "escalation")
 
 
 class Trail:
@@ -133,8 +138,9 @@ class Trail:
 
     # --- lifecycle -------------------------------------------------------
     def advance(self, to: str, by: str = "ai", note: str = "", internal: bool = False,
-                record: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Move the Intent to `to` if the lifecycle allows it. `record` is saved with the transition."""
+                record: dict[str, Any] | None = None, message: str = "") -> dict[str, Any]:
+        """Move the Intent to `to` if the lifecycle allows it. `record` is saved with the transition, and
+        `message` replaces the trail commit's '<ID>: <from> → <to>'."""
         state = self.load()
         frm = state["state"]
         if to not in STATES:
@@ -168,7 +174,7 @@ class Trail:
         if to == "solution-approved":
             state["plan_fingerprint"] = self.plan_fingerprint()
             state["content_fingerprint"] = self.content_fingerprint()
-        if to == "broken-down":
+        if to == "broken-down" and frm == "verified":
             if not note.strip():
                 raise FactoryError(f"{self.id}: record the DEV's decision with --note (approved as proposed, or what changed)")
             rows = breakdown_rows(self)
@@ -178,10 +184,63 @@ class Trail:
         state["history"].append({"from": frm, "to": to, "by": by, "at": now(), "note": note})
         self.save(state)
         commits.commit_trails(self.cfg, [self.id, *(state["children"] if to == "broken-down" else [])],
-                              f"{self.id}: {frm} → {to}")
+                              message or f"{self.id}: {frm} → {to}")
         if to == "published" and state.get("parent"):
             Trail(self.cfg, state["parent"]).rollup()
         return state
+
+    # --- reopen ----------------------------------------------------------
+    def reopen(self, reported_by: str, reason: str, decision: str, reopened_by: str) -> dict[str, Any]:
+        """Send a merged or published Intent back to design because a technical decision behind it proved wrong
+        after delivery (ADR-0007). The earlier delivery is kept in `deliveries`, and the cycle starts afresh."""
+        reported_by, reason, decision = reported_by.strip(), reason.strip(), decision.strip()
+        missing = [flag for flag, value in (("--by", reported_by), ("--reason", reason), ("--decision", decision))
+                   if not value]
+        if missing:
+            raise FactoryError(f"intent reopen needs {', '.join(missing)}: who found the problem, what is wrong, and "
+                               "which decision of the Technical Solution it was")
+        state = self.load()
+        frm = state["state"]
+        if state.get("children"):
+            raise FactoryError(f"{self.id} is a Complicated parent with no code of its own: reopen the Child Intent "
+                               f"whose decision proved wrong ({', '.join(state['children'])})")
+        if frm not in REOPENABLE:
+            raise FactoryError(f"{self.id}: only a merged or published Intent is reopened (state is '{frm}'); before "
+                               "its PRs merge, a problem is fixed in the open loop")
+        n = len(state.get("reopens", [])) + 1
+        published_at = next((h["at"] for h in reversed(state["history"]) if h["to"] == "published"), None)
+        state.setdefault("deliveries", []).append({
+            "cycle": n - 1, "state": frm, "repos": state["repos"], "verdict": state.get("verdict"),
+            "rejections": state.get("rejections", 0), "last_gate_round": state.get("gate_runs", 0),
+            "published_at": published_at})
+        state.setdefault("reopens", []).append({
+            "n": n, "reported_by": reported_by, "reopened_by": reopened_by, "at": now(), "reason": reason,
+            "decision": decision, "from": frm, "files": self.markdown_digests()})
+        for key in CYCLE_KEYS:
+            state.pop(key, None)
+        state.update(repos={}, verdict=None, last_review=None, review_rounds=0, repair_rounds=0, rejections=0)
+        self.save(state)
+        record = read_json(self.file("publish.json"))
+        if record:  # the corrected delivery is published again, to the same targets
+            for target in record["targets"]:
+                record["targets"][target] = {"status": "pending"}
+            write_json(self.file("publish.json"), record)
+        state = self.advance("analysed", "dev", f"reopen {n}, reported by {reported_by}: {reason}", internal=True,
+                             message=f"{self.id}: reopen {n} ({frm} → analysed)")
+        parent = Trail(self.cfg, state["parent"]) if state.get("parent") else None
+        if parent and parent.load()["state"] == "published":
+            parent.advance("broken-down", "ai", f"Child Intent {self.id} reopened", internal=True)
+        return state
+
+    def branch(self, state: dict[str, Any]) -> str:
+        """The Intent branch of this cycle: a reopened cycle's gets -r<n>, as the merged branch may still exist."""
+        n = len(state.get("reopens", []))
+        return self.cfg.branch_name(state["id"], state["title"]) + (f"-r{n}" if n else "")
+
+    def markdown_digests(self) -> dict[str, str]:
+        """A hash of each markdown file of the trail, except the Source Issue snapshot (data, never annotated)."""
+        return {p.relative_to(self.dir).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(self.dir.rglob("*.md")) if p.is_file() and p.name != "source.md"}
 
     def rollup(self) -> None:
         state = self.load()
@@ -272,7 +331,7 @@ class Trail:
         state = self.load()
         finding = {
             "id": f"F-{len(items) + 1:03d}", "severity": severity, "source": source, "text": text.strip(),
-            "round": state["repair_rounds"] + 1, "status": "open", "at": now(),
+            "round": state["repair_rounds"] + 1, "cycle": cycle(state), "status": "open", "at": now(),
         }
         items.append(finding)
         write_json(self.file("findings.json"), items)
@@ -763,7 +822,7 @@ def readiness_problems(text: str, required: dict[str, str] | None = None) -> lis
 
 def _readiness(t: "Trail") -> list[str]:
     required = checklist_items(t.cfg.checklist.read_text(encoding="utf-8")) if t.cfg.checklist.is_file() else {}
-    return readiness_problems(t.file("readiness.md").read_text(encoding="utf-8"), required)
+    return readiness_problems(without_history(t.file("readiness.md").read_text(encoding="utf-8")), required)
 
 
 def _verified(t: Trail, state: dict, by: str) -> list[str]:
@@ -895,7 +954,7 @@ def _parse_breakdown(t: Trail) -> tuple[list[dict[str, Any]], list[str]]:
     path = t.file("breakdown.md")
     if not path.exists():
         return [], ["breakdown.md is missing (write it from templates/breakdown.md and get the DEV's approval)"]
-    rows = _table(path.read_text(encoding="utf-8"))
+    rows = _table(without_history(path.read_text(encoding="utf-8")))
     header = next((r for r in rows if r and _plain(r[0]).lower() == "child"), None)
     if header is None:
         return [], ["breakdown.md has no table whose first column is 'Child'"]
@@ -976,7 +1035,10 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
         return "pr open (accepted)"
     if s == "solution-approved" and state.get("drift_found"):
         return "DEV: continue past drift (branch create --accept-drift) or have the design redone"
-    if s == "verified" and state.get("complexity") == "simple":
+    if s == "analysed" and state.get("reopens"):
+        reopen = state["reopens"][-1]
+        text = f"design (reopen {reopen['n']}: {reopen['reason'].splitlines()[0][:120]})"
+    elif s == "verified" and state.get("complexity") == "simple":
         text = "design"
     elif s == "verified" and state.get("complexity") == "complicated":
         return "DEV approval of breakdown.md"
@@ -1000,14 +1062,19 @@ def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
     return text
 
 
+def cycle(state: dict[str, Any]) -> int:
+    """The Intent's delivery cycle: 0 for the first, n after Reopen n."""
+    return len(state.get("reopens", []))
+
+
 def questions_per_role(path: Path) -> dict[str, int]:
     """Numbered questions under each '## For <ROLE>' heading of questions.md."""
     counts: dict[str, int] = {}
     role = None
     for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
         m = re.match(r"^##\s+For\s+(\S+)", line)
-        if m:
-            role = m.group(1)
+        if m or line.startswith("## "):
+            role = m.group(1) if m else None
         elif role and re.match(r"^\d+\.\s", line):
             counts[role] = counts.get(role, 0) + 1
     return counts
@@ -1022,36 +1089,83 @@ def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
     return out
 
 
+HISTORY_COLUMNS = "| Reopen | Date | Reported by | Reason | What changed in this file |"
+
+
+def change_history_problems(t: Trail, state: dict) -> list[str]:
+    """After a Reopen, each trail markdown file changed since it has a '## Change history' row for that Reopen."""
+    if not state.get("reopens"):
+        return []
+    reopen = state["reopens"][-1]
+    before, problems = reopen.get("files", {}), []
+    for rel, digest in t.markdown_digests().items():
+        if before.get(rel) == digest:
+            continue
+        if str(reopen["n"]) not in history_reopens(t.file(rel).read_text(encoding="utf-8")):
+            problems.append(f"{rel} changed after Reopen {reopen['n']} but has no row for it under '## Change history' "
+                            f"({HISTORY_COLUMNS})")
+    return problems
+
+
+HISTORY_RE = re.compile(r"^##\s+Change history\s*$(.*?)(?=^##\s|\Z)", re.M | re.S)
+
+
+def without_history(text: str) -> str:
+    """The text without its '## Change history' sections, for parsers that read every table in a file."""
+    return HISTORY_RE.sub("", text.replace("\r\n", "\n"))
+
+
+def history_reopens(text: str) -> set[str]:
+    """The Reopen numbers with a row under a '## Change history' heading. Every such section counts, because a file
+    that grows by appending, such as tech-review.md, can end up with more than one."""
+    found = set()
+    for body in HISTORY_RE.findall(text.replace("\r\n", "\n")):
+        for cells in _table(body):
+            m = re.fullmatch(r"(?:reopen\s*)?(\d+)", _plain(cells[0]), re.I) if cells else None
+            if m:
+                found.add(m.group(1))
+    return found
+
+
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
-    return _needs("solution.md")(t, state, by) + t.plan_problems()
+    return _needs("solution.md")(t, state, by) + t.plan_problems() + change_history_problems(t, state)
+
+
+def dev_approval_reason(t: Trail) -> str:
+    """Why the Technical Solution needs the DEV's approval, or "" when design may approve it itself."""
+    if t.cfg.get("loop", "confirm_solution"):
+        return "confirm_solution = true"
+    if t.load().get("reopens"):
+        return "the Intent was reopened, and a corrected decision is always the DEV's to approve"
+    plan = read_json(t.file("plan.json"), {})
+    if isinstance(plan, dict) and (plan.get("read_overrides") or plan.get("dependency_changes")):
+        return "the plan changes a read repo or a dependency"
+    return ""
 
 
 def dev_must_approve(t: Trail) -> bool:
-    """The Technical Solution needs the DEV's approval: confirm_solution, or a read-repo or dependency change."""
-    plan = read_json(t.file("plan.json"), {})
-    risky = isinstance(plan, dict) and bool(plan.get("read_overrides") or plan.get("dependency_changes"))
-    return bool(t.cfg.get("loop", "confirm_solution")) or risky
+    return bool(dev_approval_reason(t))
 
 
 def _solution_approved(t: Trail, state: dict, by: str) -> list[str]:
     problems = [] if state["last_review"] == "pass" else ["the last Technical Review must be 'pass'"]
     if state["last_review"] == "pass" and state.get("reviewed_digest") != t.solution_digest():
         problems.append("solution.md, plan.json or design/ changed after the last Technical Review; review it again")
-    if by != "dev" and dev_must_approve(t):
-        problems.append("confirm_solution = true: the DEV must approve (--by dev)" if t.cfg.get("loop", "confirm_solution")
-                        else "the plan changes a read repo or a dependency: the DEV must approve (--by dev)")
-    return problems + t.plan_problems()
+    reason = dev_approval_reason(t) if by != "dev" else ""
+    if reason:
+        problems.append(f"{reason}: the DEV must approve (--by dev)")
+    return problems + t.plan_problems() + change_history_problems(t, state)
 
 
 def _resume_build(t: Trail, state: dict, by: str) -> list[str]:
     came_from = next((h["from"] for h in reversed(state["history"]) if h["to"] == "escalated"), None)
     if came_from != "building":
         return [f"this escalation came from '{came_from}', not from building; resume with 'solution-proposed'"]
-    return []
+    return change_history_problems(t, state)
 
 
 def _in_review(t: Trail, state: dict, by: str) -> list[str]:
-    return _needs("review.md")(t, state, by)
+    return _needs("review.md")(t, state, by) + change_history_problems(t, state)
 
 
 # (from, to): (guard, internal-only command name or "", needs DEV)
@@ -1078,6 +1192,9 @@ TRANSITIONS: dict[tuple[str, str], tuple[Guard | None, str, bool]] = {
     ("accepted", "merged"): (None, "pr status", False),
     ("merged", "published"): (None, "publish mark", False),
     ("broken-down", "published"): (None, "Child Intent rollup", False),
+    ("merged", "analysed"): (None, "intent reopen", True),
+    ("published", "analysed"): (None, "intent reopen", True),
+    ("published", "broken-down"): (None, "intent reopen of a Child Intent", False),
 }
 
 
