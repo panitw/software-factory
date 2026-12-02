@@ -21,3 +21,11 @@ Every `AC-n` of {{ID}} appears in at least one row; list each one (no ranges). A
 ## DEV decision
 
 {{Proposed by the factory on <date>. After the DEV answers: "Approved as proposed by <name>, <date>", or what they changed.}}
+
+## Change history
+
+<!-- One row for each Reopen that changed this file (ADR-0007), added by the stage that changes it.
+     The helper refuses to move on while a file changed since a Reopen has no row for it. -->
+
+| Reopen | Date | Reported by | Reason | What changed in this file |
+|---|---|---|---|---|

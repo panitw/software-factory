@@ -774,14 +774,14 @@ class LifecycleTests(TempCase):
                                          "read_overrides": [{"repo": "pay-deploy", "reason": "new env var", "approved_by_dev": True}],
                                          "tasks": [task(1, repos=("pay-deploy",))]}))
         error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
-        self.assertIn("pay-deploy has no gate of kind ['test', 'lint']", error)  # it could never pass the gate
+        self.assertIn("pay-deploy has no gate of kind test, lint", error)  # it could never pass the gate
         self.assertIn("/factory init", error)
         self.assertEqual(by_id(w.run("preflight", ok=False))["gates-needed:pay-deploy"]["status"], "fail")
         w.gate_read_repo()
         cfg = w.ws / ".software-factory" / "factory.toml"
         cfg.write_text(cfg.read_text().replace('[repos.pay-deploy]\napp = "PAY"\nmode = "read"\n',
                                                '[repos.pay-deploy]\napp = "PAY"\nmode = "read"\napi_spec = "api/spec.yaml"\n'))
-        self.assertIn("pay-deploy has no gate of kind ['api-spec']", w.run("intent", "advance", "PAY-1", "solution-proposed",
+        self.assertIn("pay-deploy has no gate of kind api-spec", w.run("intent", "advance", "PAY-1", "solution-proposed",
                                                                          ok=False)["error"])  # a changed spec must be validated
         cfg.write_text(cfg.read_text().replace('api_spec = "api/spec.yaml"\n', ''))
         w.run("intent", "advance", "PAY-1", "solution-proposed")
@@ -1969,6 +1969,303 @@ class UnitTests(unittest.TestCase):
     def test_readiness_needs_a_table(self):
         self.assertTrue(readiness_problems("no table"))
         self.assertEqual(readiness_problems(READY), [])
+
+
+REOPEN = ("--by", "Audit, Somchai", "--reason", "the synchronous callback breaks TG-12",
+          "--decision", "solution.md: Approach")
+
+
+def history(n: int = 1, what: str = "revised") -> str:
+    """A '## Change history' section with the row for Reopen n."""
+    return ("\n## Change history\n\n| Reopen | Date | Reported by | Reason | What changed in this file |\n"
+            f"|---|---|---|---|---|\n| {n} | 2026-12-02 | Audit, Somchai | breaks TG-12 | {what} |\n")
+
+
+class ReopenTests(TempCase):
+    """Reopen (ADR-0007): a merged or published Intent goes back to design when a technical decision proves wrong."""
+
+    def to_published(self, w: Workspace, design: dict[str, str] | None = None, defer: bool = False) -> None:
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        if defer:  # a lens found something outside this Intent, offered to the PO as Deferred Work
+            fid = w.run("finding", "add", "PAY-1", "--severity", "advisory", "--source", "code-review",
+                        "--text", "no metric on retries")["id"]
+            w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "defer", "--group", "metrics",
+                  "--title", "Count payment retries", "--app", "PAY", "--ac", "retries are counted",
+                  "--evidence", "pay-api/src/app.py:1")
+        w.run("gate", "run", "PAY-1")
+        w.write("review.md", "# Review Pack\n")
+        w.run("intent", "advance", "PAY-1", "in-review")
+        w.run("verdict", "PAY-1", "accept")
+        w.run("pr", "open", "PAY-1")
+        api = w.ws / "pay-api"
+        git(api, "switch", "--quiet", "main")
+        git(api, "merge", "--quiet", "--no-ff", "-m", "merge", "feature/PAY-1-retry-payment")
+        git(api, "push", "--quiet", "origin", "main")
+        w.run("pr", "status", "PAY-1")
+        w.write("delivery.md", "# Delivery Record PAY-1\n")
+        for name, text in (design or {}).items():
+            w.write(f"design/{name}", text)
+        self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")
+
+    def test_reopen_sends_a_published_intent_back_to_design_and_keeps_the_delivery(self):
+        w = Workspace(self.tmp)
+        self.to_published(w)
+        state = w.run("intent", "reopen", "PAY-1", *REOPEN)
+        self.assertEqual(state["state"], "analysed")
+        reopen = state["reopens"][0]
+        self.assertEqual((reopen["n"], reopen["reported_by"], reopen["reason"], reopen["decision"]),
+                         (1, "Audit, Somchai", "the synchronous callback breaks TG-12", "solution.md: Approach"))
+        self.assertEqual(reopen["reopened_by"], git(w.ws, "config", "user.name").strip())
+        delivery = state["deliveries"][0]
+        self.assertEqual(delivery["verdict"]["result"], "accept")
+        self.assertIn("merged into main", delivery["repos"]["pay-api"]["pr"])
+        self.assertTrue(delivery["published_at"])
+        self.assertEqual(delivery["last_gate_round"], 1)
+        for key in ("plan_fingerprint", "content_fingerprint", "verdict", "last_review", "review_depth"):
+            self.assertFalse(state.get(key), key)
+        self.assertEqual((state["repos"], state["review_rounds"], state["repair_rounds"], state["rejections"]), ({}, 0, 0, 0))
+        targets = json.loads((w.trail() / "publish.json").read_text())["targets"]
+        self.assertEqual({t["status"] for t in targets.values()}, {"pending"})
+        self.assertEqual(git(w.ws, "log", "-1", "--format=%s").strip(), "PAY-1: reopen 1 (published → analysed)")
+
+    def test_reopen_is_refused_before_merge_for_a_parent_and_without_its_reasons(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        self.assertIn("only a merged or published Intent", w.run("intent", "reopen", "PAY-1", *REOPEN, ok=False)["error"])
+        self.assertIn("needs --reason, --decision",
+                      w.run("intent", "reopen", "PAY-1", "--by", "UAT", ok=False)["error"])
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())
+        state["state"] = "merged"
+        state_file.write_text(json.dumps(state))
+        self.assertEqual(w.run("intent", "reopen", "PAY-1", *REOPEN)["state"], "analysed")  # merged, not yet published
+
+    def test_reopening_a_child_reopens_its_published_parent(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        for iid in ("PAY-1.1", "PAY-1.2"):
+            state_file = w.trail(iid) / "state.json"
+            state = json.loads(state_file.read_text())  # as if the child had run the whole loop
+            state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main", "base_sha": sha}})
+            state_file.write_text(json.dumps(state))
+            w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
+            w.run("publish", "local", iid)
+        self.assertEqual(w.run("status", "PAY-1")["state"], "published")
+        self.assertIn("reopen the Child Intent", w.run("intent", "reopen", "PAY-1", *REOPEN, ok=False)["error"])
+        w.run("intent", "reopen", "PAY-1.1", *REOPEN)
+        self.assertEqual(w.run("status", "PAY-1")["state"], "broken-down")
+
+    def redesign(self, w: Workspace, n: int = 1) -> None:
+        """Design after Reopen n: re-read the code, revise the solution, review and approve it again."""
+        self.reopen_section(w, n)
+        w.plan(tasks=[task(1, status="done"), task(2, status="done" if n > 1 else "todo")]
+               + ([task(3)] if n > 1 else []))
+        w.write("impact.md", w.impact() + history(n))
+        design = w.trail() / "design"
+        listed = "".join(f"| design/{p.name} | sequence |\n" for p in sorted(design.glob("*.mmd"))) if design.is_dir() else ""
+        diagrams = f"\n## Diagrams\n\n| File | Type |\n|---|---|\n{listed}" if listed else ""
+        w.write("solution.md", f"solution, revised for reopen {n}\n{diagrams}" + history(n))
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        (w.trail() / "tech-review.md").write_text((w.trail() / "tech-review.md").read_text() + history(n))
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+
+    def test_a_reopened_cycle_builds_on_its_own_branch(self):
+        w = Workspace(self.tmp)
+        self.to_published(w)
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        self.redesign(w)
+        self.assertEqual(w.run("branch", "create", "PAY-1")["branch"], "feature/PAY-1-retry-payment-r1")
+        w.change("src/app.py", "def run():\n    return 3\n")
+        result = w.run("gate", "run", "PAY-1")
+        self.assertTrue(result["passed"], result["checks"])
+        self.assertEqual(result["round"], 2)  # gate rounds go on counting, so round 1 stays on file
+
+    def test_the_dev_approves_a_reopened_solution_even_without_confirm_solution(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace("max_review_rounds = 2", "max_review_rounds = 2\nconfirm_solution = false"))
+        self.to_published(w)  # its first solution was approved by design alone
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        self.reopen_section(w)
+        w.plan(tasks=[task(1, status="done"), task(2)])
+        w.write("solution.md", "solution, revised for reopen 1\n" + history())
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("pass")
+        (w.trail() / "tech-review.md").write_text((w.trail() / "tech-review.md").read_text() + history())
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "DEV approval of solution.md")
+        self.assertIn("reopened", w.run("intent", "advance", "PAY-1", "solution-approved", ok=False)["error"])
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+
+    def test_each_document_changed_after_a_reopen_records_it_in_its_change_history(self):
+        w = Workspace(self.tmp)
+        self.to_published(w)
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        w.write("solution.md", "solution, revised\n")
+        w.write("design/decisions.md", "# Decisions\n\nCall back asynchronously.\n")
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        for name in ("solution.md", "design/decisions.md"):
+            self.assertIn(f"{name} changed after Reopen 1 but has no row for it under '## Change history'", error)
+        self.assertNotIn("readiness.md", error)  # unchanged since the reopen: nothing to record
+        w.write("solution.md", "solution, revised\n" + history(what="async callback"))
+        w.write("design/decisions.md", "# Decisions\n\nCall back asynchronously.\n" + history(n=2))
+        self.reopen_section(w)
+        w.plan(tasks=[task(1, status="done"), task(2)])
+        self.assertIn("design/decisions.md", w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"])
+        w.write("design/decisions.md", "# Decisions\n\nCall back asynchronously.\n" + history())
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_republishing_replaces_the_items_and_adds_a_reopen_line_to_the_change_log(self):
+        w = Workspace(self.tmp)
+        self.to_published(w, {"sequence-retry.mmd": "sequenceDiagram\n  A->>B: sync callback\n"})
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        w.write("design/sequence-retry.mmd", "sequenceDiagram\n  A-->>B: async callback\n")
+        self.redesign(w)
+        w.run("branch", "create", "PAY-1")
+        w.change("src/app.py", "def run():\n    return 3\n")
+        w.run("gate", "run", "PAY-1")
+        w.write("review.md", "# Review Pack, reopen 1\n" + history())
+        w.run("intent", "advance", "PAY-1", "in-review")
+        w.run("verdict", "PAY-1", "accept")
+        w.run("pr", "open", "PAY-1")
+        api = w.ws / "pay-api"
+        git(api, "switch", "--quiet", "main")
+        git(api, "merge", "--quiet", "--no-ff", "-m", "merge", "feature/PAY-1-retry-payment-r1")
+        git(api, "push", "--quiet", "origin", "main")
+        w.run("pr", "status", "PAY-1")
+        w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n")
+        self.assertIn("delivery.md changed after Reopen 1", w.run("publish", "local", "PAY-1", ok=False)["error"])
+        w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n" + history())
+        self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")
+        page = (w.ws / "published" / "PAY.md").read_text()
+        self.assertIn("async callback", page)
+        self.assertNotIn("A->>B: sync callback", page)  # this Intent's flow is replaced, not duplicated
+        self.assertEqual(page.count("**PAY-1/sequence-retry.mmd**"), 1)
+        log = [ln for ln in page.splitlines() if ln.startswith("- PAY-1 ·")]
+        self.assertEqual(len(log), 2, log)
+        self.assertIn("feature/PAY-1-retry-payment merged", log[0])
+        self.assertIn("Retry payment (reopen 1: the synchronous callback breaks TG-12) · feature/PAY-1-retry-payment-r1 merged", log[1])
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        self.redesign(w, n=2)
+        self.assertEqual(w.run("branch", "create", "PAY-1")["branch"], "feature/PAY-1-retry-payment-r2")
+
+    def test_an_intent_waits_while_the_one_it_depends_on_is_reopened(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        state_file = w.trail("PAY-1.1") / "state.json"
+        state = json.loads(state_file.read_text())  # as if PAY-1.1 had merged
+        state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main",
+                                                        "base_sha": git(w.ws / "pay-api", "rev-parse", "HEAD").strip()}})
+        state_file.write_text(json.dumps(state))
+        w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
+        w.write("readiness.md", READY, "PAY-1.2")
+        w.run("intent", "advance", "PAY-1.2", "verified")
+        w.to_approved("PAY-1.2")
+        w.run("intent", "reopen", "PAY-1.1", *REOPEN)
+        self.assertIn("PAY-1.1 (analysed)", w.run("branch", "create", "PAY-1.2", ok=False)["error"])
+
+    def test_config_accepts_a_reopen_status_for_jira(self):
+        w = Workspace(self.tmp, knowledge='[sources]\njira_reopen_status = "In Progress"')
+        w.run("config", "check")
+        w = Workspace(self.tmp / "bad", knowledge="[sources]\njira_reopen_status = 3")
+        self.assertIn("sources.jira_reopen_status", w.run("config", "check", ok=False)["error"])
+
+    def test_status_and_findings_show_the_cycle(self):
+        w = Workspace(self.tmp)
+        self.to_published(w, defer=True)
+        self.assertIn("Count payment retries", (w.trail() / "delivery.md").read_text())
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"],
+                         "design (reopen 1: the synchronous callback breaks TG-12)")
+        self.redesign(w)
+        w.run("branch", "create", "PAY-1")
+        added = w.run("finding", "add", "PAY-1", "--severity", "advisory", "--source", "code-review", "--text", "a nit")
+        cycles = {f["id"]: f["cycle"] for f in w.run("finding", "list", "PAY-1")["findings"]}
+        self.assertEqual(cycles, {"F-001": 0, added["id"]: 1})
+        w.change("src/app.py", "def run():\n    return 3\n")
+        w.run("gate", "run", "PAY-1")
+        w.write("review.md", "# Review Pack, reopen 1\n" + history())
+        w.run("intent", "advance", "PAY-1", "in-review")
+        w.run("verdict", "PAY-1", "accept")
+        w.run("pr", "open", "PAY-1")
+        api = w.ws / "pay-api"
+        git(api, "switch", "--quiet", "main")
+        git(api, "merge", "--quiet", "--no-ff", "-m", "merge", "feature/PAY-1-retry-payment-r1")
+        w.run("pr", "status", "PAY-1")
+        w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n" + history())
+        w.run("publish", "plan", "PAY-1")
+        record = (w.trail() / "delivery.md").read_text()
+        self.assertNotIn("Count payment retries", record)  # offered with the first delivery already
+        self.assertIn("None.", record)
+
+    def test_a_change_history_table_is_not_read_as_breakdown_or_readiness_rows(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story")
+        w.write("intent.md", intent_md(acs=("AC-1", "AC-2", "AC-3")))
+        w.write("readiness.md", READY + history(what="GAP-BLOCKER wording fixed"))
+        w.run("intent", "advance", "PAY-1", "verified")
+        w.run("intent", "set", "PAY-1", "--complexity", "complicated", "--rule", "multiple-outcomes")
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        (w.trail() / "breakdown.md").write_text((w.trail() / "breakdown.md").read_text() + history())
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+
+    def reopen_section(self, w: Workspace, n: int = 1) -> None:
+        """What /factory writes after intent reopen: the Reopen section of intent.md, and its row."""
+        text = (w.trail() / "intent.md").read_text()
+        w.write("intent.md", text + f"\n## Reopen {n}\n\nWhat is wrong: the synchronous callback breaks TG-12.\n" + history(n))
+
+    def test_design_cannot_move_on_without_the_reopen_section_and_new_work(self):
+        w = Workspace(self.tmp)
+        self.to_published(w)
+        w.plan(tasks=[task(1, status="done")])  # as build left it
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        error = w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("intent.md has no '## Reopen 1' section", error)
+        self.assertIn("plan.json has no Development Task still 'todo'", error)
+        self.reopen_section(w)
+        w.plan(tasks=[task(1, status="done"), task(2)])
+        w.write("solution.md", "solution, revised\n" + history())
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_a_second_reopen_from_merged_has_no_publish_date(self):
+        w = Workspace(self.tmp)
+        self.to_published(w)
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())
+        state["state"] = "merged"  # as if the corrected cycle had merged and not yet published
+        state_file.write_text(json.dumps(state))
+        deliveries = w.run("intent", "reopen", "PAY-1", *REOPEN)["deliveries"]
+        self.assertTrue(deliveries[0]["published_at"])
+        self.assertIsNone(deliveries[1]["published_at"])
+
+    def test_republishing_leaves_what_this_cycle_did_not_change_and_publishes_no_change_history(self):
+        w = Workspace(self.tmp)
+        self.to_published(w, {"api/pay-api/openapi.yaml": "openapi: 3.0.0 # PAY-1\n",
+                              "decisions.md": "# Decisions\n\nDerive on read.\n"})
+        page = w.ws / "published" / "PAY.md"
+        page.write_text(page.read_text().replace("openapi: 3.0.0 # PAY-1", "openapi: 3.0.0 # PAY-2, merged later"))
+        w.run("intent", "reopen", "PAY-1", *REOPEN)
+        w.write("design/decisions.md", "# Decisions\n\nStore it.\n" + history())
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())  # as if the corrected cycle had run to merge
+        state.update(state="merged", repos={"pay-api": {"branch": "b-r1", "base_branch": "main", "base_sha": "x",
+                                                        "pr": "b-r1 merged into main in pay-api"}})
+        state_file.write_text(json.dumps(state))
+        w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n" + history())
+        w.run("publish", "local", "PAY-1")
+        text = page.read_text()
+        self.assertIn("# PAY-2, merged later", text)  # the spec this cycle didn't touch isn't overwritten
+        self.assertIn("Store it.", text)
+        self.assertNotIn("Change history", text)
+        self.assertNotIn("Change history", (w.ws / "stories" / "PAY-1.delivery.md").read_text())
 
 
 if __name__ == "__main__":

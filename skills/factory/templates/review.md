@@ -53,6 +53,15 @@ Generated from `coverage.json` and the passing gate round `gates/round-{{NN}}.js
 
 ## For DEV / BA
 
+### Reopen
+
+{{Only after a Reopen; otherwise leave this part out. For the reviewer who found the problem, too.}}
+
+- **Reopen {{n}}:** {{the reason, verbatim from intent.md}}, reported by {{who}}, {{date}}
+- **The decision that proved wrong:** {{pointer}}, and what it is now
+- **What changed:** in the solution ({{solution.md, Boundaries, design/ files}}) and in the code ({{repos and files}})
+- **Earlier delivery:** {{PR links from state.json deliveries}}
+
 ### Approved diagrams
 
 #### `design/{{file}}` ({{type}}; covers {{AC-n, EC-n}})
@@ -90,3 +99,11 @@ Checks: repo-gates, scope, secrets, dependencies, coverage, findings.
 git -C <repo> switch {{branch}}
 <commands>
 ```
+
+## Change history
+
+<!-- One row for each Reopen that changed this file (ADR-0007), added by the stage that changes it.
+     The helper refuses to move on while a file changed since a Reopen has no row for it. -->
+
+| Reopen | Date | Reported by | Reason | What changed in this file |
+|---|---|---|---|---|

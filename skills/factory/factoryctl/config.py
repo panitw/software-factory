@@ -21,7 +21,7 @@ NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 SECTIONS: dict[str, dict[str, type]] = {
     "workspace": {"name": str, "git_host": str, "git_org": str, "base_branch": str,
                   "branch_pattern": str},
-    "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str},
+    "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str, "jira_reopen_status": str},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
     "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int, "code_review": str},
@@ -46,7 +46,7 @@ CHOICES = {
 DEFAULTS: dict[str, dict[str, Any]] = {
     "workspace": {"git_host": "none", "git_org": "", "base_branch": "",
                   "branch_pattern": "feature/{key}-{slug}"},
-    "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": ""},
+    "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": "", "jira_reopen_status": ""},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},
     "loop": {"confirm_solution": True, "max_review_rounds": 2, "code_review": "auto"},

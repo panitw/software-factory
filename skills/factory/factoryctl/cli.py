@@ -89,7 +89,8 @@ def cmd_preflight(a: argparse.Namespace) -> Any:
 
 
 def _status_line(s: dict[str, Any]) -> str:
-    return f"{s['id']:<14} {s['state']:<18} waiting on: {s['waiting_on']}  — {s['title']}"
+    reopened = f" (reopen {len(s['reopens'])})" if s.get("reopens") else ""
+    return f"{s['id']:<14} {s['state']:<18} waiting on: {s['waiting_on']}  — {s['title']}{reopened}"
 
 
 def _waiting_on(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
@@ -126,6 +127,11 @@ def cmd_intent(a: argparse.Namespace) -> Any:
         state = t.set_complexity(a.complexity, rules, a.note or "")
         fired = f" ({', '.join(rules)})" if rules else ""
         return {"message": f"{a.id} complexity = {a.complexity}{fired}", **state}
+    if a.action == "reopen":
+        state = t.reopen(a.by or "", a.reason or "", a.decision or "", gitutil.user_name(cfg.root))
+        n = state["reopens"][-1]["n"]
+        return {"message": f"{a.id} reopened ({n}) → analysed; next: design revises the Technical Solution at "
+                           f"{state['reopens'][-1]['decision']}", **state}
     state = t.advance(a.state, a.by, a.note or "")
     msg = f"{a.id} → {state['state']}"
     if a.state == "broken-down":
@@ -272,7 +278,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id", nargs="?")
     s.set_defaults(func=cmd_status)
 
-    i = sub.add_parser("intent", help="new, set, advance")
+    i = sub.add_parser("intent", help="new, set, advance, reopen")
     isub = i.add_subparsers(dest="action", required=True)
     n = isub.add_parser("new")
     n.add_argument("id")
@@ -289,6 +295,11 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("state", choices=STATES)
     ad.add_argument("--by", default="ai", choices=["ai", "dev"])
     ad.add_argument("--note")
+    ro = isub.add_parser("reopen", help="send a merged or published Intent back to design (ADR-0007)")
+    ro.add_argument("id")
+    ro.add_argument("--by", help="required: who found the problem, such as 'UAT, Somchai'")
+    ro.add_argument("--reason", help="required: what is wrong, as reported")
+    ro.add_argument("--decision", help="required: the decision that proved wrong: a pointer into solution.md, design/ or a Boundary")
     i.set_defaults(func=cmd_intent)
 
     pl = sub.add_parser("plan", help="validate plan.json")

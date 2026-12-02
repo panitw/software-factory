@@ -4,6 +4,8 @@
 
 {{Only when the DEV asked for a change since the last round:}} DEV change request ({{who}}, {{date}}): {{their words}}
 
+{{Only in the first round after a Reopen:}} Reopen {{n}} ({{date}}): {{the reason}}, at {{the decision}}
+
 Reviewed: `solution.md`, `plan.json`, `design/` as of this round.
 
 | # | Check | Result | Note (cite the rule or AC) |
@@ -19,6 +21,7 @@ Reviewed: `solution.md`, `plan.json`, `design/` as of this round.
 | 9 | Boundaries are specific enough to check in Code Review, and don't contradict the Tech Gov KB | | |
 | 10 | Every diagram trigger that fires has its diagram (sequence, state, activity, component, data model), and each diagram's `%% covers:` line names rows that exist | | |
 | 11 | Every Edge-Case Matrix row with Origin `design` cites its evidence (`repo/path:line`), and changes no outcome the Source Issue or an answer settled | | |
+| 12 | After a Reopen: the solution resolves the Reopen reason at the decision `## Reopen <n>` in intent.md names; nothing else changed without a reason in solution.md; no acceptance criterion changed (that is a new Story); every changed markdown file has its `## Change history` row | | |
 
 **Must change before it can pass:** {{numbered list, or "nothing"}}
 
