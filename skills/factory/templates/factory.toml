@@ -37,15 +37,16 @@ max_review_rounds = 2                    # AI Technical Review rounds before the
 # gate_timeout_seconds = 600
 
 [publish]
-target = "local"                         # confluence | local
-diagrams = "mermaid-macro"               # mermaid-macro | image
-local_dir = "published"
+target = "local"                         # confluence | local: where each App's Technical Record is written
+diagrams = "mermaid-macro"               # mermaid-macro | image (on Confluence; the local target writes Mermaid)
+# mermaid_extension = ""                 # Confluence + mermaid-macro: your Mermaid app's extension key; /factory init finds it
+local_dir = "published"                  # local target: <local_dir>/<APP>/ holds each App's Technical Record
 
 # Apps are added by /factory add-app: each repo becomes a submodule at the workspace's top level.
 # [[apps]]
 # name = "PAY"
 # prefix = "pay-"
-# confluence_page_id = "123456"
+# confluence_root = "123456"           # the root page of the App's Technical Record: a page link or ID
 #
 # [repos.pay-api]
 # app = "PAY"

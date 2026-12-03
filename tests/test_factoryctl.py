@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "skills" / "factory"))
 
 from factoryctl import config as cfgmod  # noqa: E402
 from factoryctl.cli import main  # noqa: E402
-from factoryctl.publish import update_page  # noqa: E402
+from factoryctl import mdhtml, openapi  # noqa: E402
 from factoryctl.trail import readiness_problems  # noqa: E402
 from factoryctl.util import ConfigError, glob_to_regex  # noqa: E402
 
@@ -290,9 +290,25 @@ class ConfigTests(TempCase):
         (w.ws / "dor.md").write_text("| 1 | Goal | OK | x |\n")
         self.assertTrue(w.run("config", "check")["notes"][0].endswith("dor.md"))
 
-    def test_confluence_needs_page_ids(self):
+    def test_confluence_needs_each_apps_root_page(self):
         with self.assertRaises(ConfigError):
-            cfgmod.validate({"publish": {"target": "confluence"}, "apps": [{"name": "PAY"}]})
+            cfgmod.validate({"publish": {"target": "confluence", "mermaid_extension": "x"}, "apps": [{"name": "PAY"}]})
+        link = "https://example.atlassian.net/wiki/spaces/PAY/pages/2788065312/Technical+spec"
+        data = cfgmod.validate({"publish": {"target": "confluence", "mermaid_extension": "x"},
+                                "apps": [{"name": "PAY", "confluence_root": link}]})
+        self.assertEqual(cfgmod.Config(Path("."), data).root_page("PAY"), "2788065312")
+        with self.assertRaisesRegex(ConfigError, "page link or ID"):
+            cfgmod.validate({"apps": [{"name": "PAY", "confluence_root": "https://example.com/wiki/spaces/PAY"}]})
+
+    def test_the_old_app_page_id_is_refused_with_what_replaced_it(self):
+        with self.assertRaisesRegex(ConfigError, "replaced by confluence_root"):
+            cfgmod.validate({"apps": [{"name": "PAY", "confluence_page_id": "123"}]})
+
+    def test_mermaid_macro_on_confluence_needs_the_apps_extension(self):
+        with self.assertRaisesRegex(ConfigError, "mermaid_extension"):
+            cfgmod.validate({"publish": {"target": "confluence"}, "apps": [{"name": "PAY", "confluence_root": "1"}]})
+        cfgmod.validate({"publish": {"target": "confluence", "diagrams": "image"},
+                         "apps": [{"name": "PAY", "confluence_root": "1"}]})
 
     def test_gate_rules_can_only_tighten(self):
         base = cfgmod.load_rules(cfgmod.BUNDLED_GATE_RULES)
@@ -459,15 +475,15 @@ class PreflightTests(TempCase):
     def test_atlassian_checks_follow_the_config(self):
         w = Workspace(self.tmp, knowledge='[sources]\ntracker = "jira"\n\n[knowledge]\nexisting_apps = "confluence"')
         result = w.run("preflight", ok=False)
-        self.assertEqual(sorted(result["failed"]), ["atlassian-site", "confluence-pages"])
+        self.assertEqual(sorted(result["failed"]), ["atlassian-site", "confluence-roots"])
         self.assertEqual([a["id"] for a in result["agent_checks"]], ["atlassian-signin"])
         self.assertTrue(any("write access" in n for n in result["notes"]))
         self.edit_config(w, 'tracker = "jira"',
                          'tracker = "jira"\natlassian_site = "example.atlassian.net"\njira_ac_field = "Acceptance Criteria"')
-        self.edit_config(w, 'prefix = "pay-"', 'prefix = "pay-"\nconfluence_page_id = "123456"')
+        self.edit_config(w, 'prefix = "pay-"', 'prefix = "pay-"\nconfluence_root = "123456"')
         result = w.run("preflight")
         self.assertEqual([a["id"] for a in result["agent_checks"]],
-                         ["atlassian-signin", "atlassian-site-access", "jira-ac-field", "confluence-page:PAY"])
+                         ["atlassian-signin", "atlassian-site-access", "jira-ac-field", "confluence-root:PAY"])
         self.assertIn("123456", result["agent_checks"][-1]["check"])
 
     def test_tech_gov_skill_is_an_agent_check_and_a_missing_path_fails(self):
@@ -500,15 +516,16 @@ class PreflightTests(TempCase):
         self.assertEqual(check["status"], "fail")
         self.assertIn("user.name", check["detail"])
 
-    def test_add_app_records_the_page_id(self):
+    def test_add_app_records_the_technical_record_root(self):
         w = Workspace(self.tmp)
         ui = str(make_remote(self.tmp, "web-ui", {"a": "a"}))
-        self.assertIn("digits", w.run("workspace", "add-app", "WEB", "--repos", ui, "--page-id", "abc", ok=False)["error"])
-        w.run("workspace", "add-app", "WEB", "--repos", ui, "--page-id", "98765")
+        self.assertIn("page link or ID", w.run("workspace", "add-app", "WEB", "--repos", ui, "--root", "abc", ok=False)["error"])
+        w.run("workspace", "add-app", "WEB", "--repos", ui, "--root",
+              "https://example.atlassian.net/wiki/spaces/WEB/pages/98765/Technical+spec")
         app = next(a for a in cfgmod.load(w.ws).apps if a["name"] == "WEB")
-        self.assertEqual(app["confluence_page_id"], "98765")
+        self.assertEqual(app["confluence_root"], "98765")
         self.assertIn("already exists",
-                      w.run("workspace", "add-app", "PAY", "--repos", ui, "--page-id", "1", ok=False)["error"])
+                      w.run("workspace", "add-app", "PAY", "--repos", ui, "--root", "1", ok=False)["error"])
 
 
 class BaseBranchTests(TempCase):
@@ -1035,7 +1052,9 @@ class DiagramTests(TempCase):
         w.run("intent", "advance", "PAY-1", "analysed")
         w.plan()
         for name in ("flow-retry.mmd", "component-PAY.mmd", "data-PAY.mmd", "state-payment.mmd"):
-            w.write(f"design/{name}", "flowchart LR\n")
+            w.write(f"design/{name}", "erDiagram\n" if name.startswith("data-") else "flowchart LR\n")
+        w.write("design/changes.md", "# What changed\n\n## component-PAY.mmd\n\n- added the ledger\n\n"
+                "## data-PAY.mmd\n\n- added REFUND\n")
         rows = ("| flow-retry.mmd | sequence | x | AC-1 |\n| component-PAY.mmd | C4 | x | AC-1 |\n"
                 "| data-PAY.mmd | data model | x | AC-1 |\n| state-payment.mmd | State | x | AC-1 |\n")
         w.write("solution.md", "# Solution\n\n" + DIAGRAMS + rows)
@@ -1048,6 +1067,62 @@ class DiagramTests(TempCase):
         w.write("solution.md", "# Solution\n\n" + DIAGRAMS + rows.replace("flow-retry", "sequence-retry").replace("C4", "component"))
         w.run("plan", "check", "PAY-1")
         w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+
+class TechnicalRecordDiagramTests(TempCase):
+    """The checks behind the Technical Record's pages: whole-App diagrams, ER diagrams and API-tied sequences."""
+
+    def analysed(self, w: Workspace) -> None:
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", "impact")
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.plan()
+
+    def test_whole_app_diagrams_are_named_for_an_app_and_say_what_changed(self):
+        w = Workspace(self.tmp)
+        self.analysed(w)
+        w.write("design/component-WEB.mmd", "flowchart LR\n")
+        w.write("design/er-PAY.mmd", "%% the App's tables\nflowchart LR\n")
+        w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + "| component-WEB.mmd | component | x | AC-1 | |\n"
+                "| er-PAY.mmd | ER | x | AC-1 | – |\n")
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("named for an App in factory.toml (component-<APP>.mmd), not 'WEB'", error)
+        self.assertIn("design/er-PAY.mmd needs its What changed list under '## er-PAY.mmd' in design/changes.md", error)
+        self.assertIn("design/er-PAY.mmd is an ER diagram, so it must be a Mermaid erDiagram", error)
+        (w.trail() / "design" / "component-WEB.mmd").rename(w.trail() / "design" / "component-PAY.mmd")
+        w.write("design/er-PAY.mmd", "---\ntitle: PAY\n---\n%% the App's tables\nerDiagram\n  PAYMENT {}\n")
+        w.write("design/changes.md", "## component-PAY.mmd\n\n- added the ledger\n\n## er-PAY.mmd\n\n- added PAYMENT\n")
+        w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + "| component-PAY.mmd | component | x | AC-1 | |\n"
+                "| er-PAY.mmd | ER | x | AC-1 | – |\n")
+        w.run("plan", "check", "PAY-1")
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        self.assertEqual(json.loads((w.trail() / "state.json").read_text())["read_diagrams"],
+                         {"PAY": {"component": None, "er": None}})
+
+    def test_a_sequence_diagram_tied_to_an_api_method_must_name_one_in_the_spec(self):
+        w = Workspace(self.tmp)
+        self.analysed(w)
+        w.write("design/sequence-create.mmd", "sequenceDiagram\n")
+        w.write("design/activity-create.mmd", "flowchart TD\n")
+
+        def check(api: str, activity_api: str = "") -> str:
+            w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + f"| sequence-create.mmd | sequence | x | AC-1 | {api} |\n"
+                    f"| activity-create.mmd | activity | x | AC-1 | {activity_api} |\n")
+            result = w.run("plan", "check", "PAY-1", ok=False) if api != "ok" else None
+            return result["error"] if result else ""
+        self.assertIn("'pay-api' is not a repo with an api_spec", check("pay-api POST /payments"))
+        with_spec(w)
+        w.plan(paths=("src/**", "tests/**", "api/**"))
+        self.assertIn("POST /refunds is not in pay-api's api/openapi.yaml", check("pay-api POST /refunds"))
+        self.assertIn("is '<repo> <METHOD> <path>'", check("POST /payments"))
+        self.assertIn("'FETCH' is not an HTTP method", check("pay-api FETCH /payments"))
+        self.assertIn("only a sequence diagram is tied to an API method",
+                      check("pay-api POST /payments", "pay-api POST /payments"))
+        w.write("design/api/pay-api/openapi.yaml", SPEC_V1.replace("/payments", "/refunds"))
+        w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + "| sequence-create.mmd | sequence | x | AC-1 | "
+                "`pay-api post /refunds` |\n| activity-create.mmd | activity | x | AC-1 | |\n")
+        w.run("plan", "check", "PAY-1")  # this Intent's copy of the spec counts
 
 
 class GateTests(TempCase):
@@ -1164,9 +1239,14 @@ class AcceptAndPublishTests(TempCase):
         w.write("design/decisions.md", "Retry once with backoff.\n")
         result = w.run("publish", "local", "PAY-1")
         self.assertEqual(result["state"], "published")
-        page = (w.ws / "published" / "PAY.md").read_text()
-        for part in ("openapi: 3.0.0", "sequenceDiagram", "Retry once", "PAY-1 ·", "merged into main"):
-            self.assertIn(part, page)
+        record = w.ws / "published" / "PAY"
+        intent = (record / "intents" / "PAY-1.md").read_text()
+        for part in ("# PAY-1 · Retry payment", "sequenceDiagram", "Retry once", "merged into main"):
+            self.assertIn(part, intent)
+        architecture = (record / "architecture.md").read_text()
+        self.assertIn("Retry once", architecture)
+        self.assertIn("| [PAY-1](intents/PAY-1.md) | Retry payment |", architecture)
+        self.assertIn("people write its overview here", (record / "index.md").read_text())
         self.assertTrue((w.ws / "stories" / "PAY-1.delivery.md").exists())
 
     def test_jira_targets_are_marked_by_the_agent(self):
@@ -1178,52 +1258,253 @@ class AcceptAndPublishTests(TempCase):
         state_file.write_text(json.dumps(state))
         w.write("delivery.md", "record")
         targets = w.run("publish", "plan", "PAY-1")["targets"]
-        self.assertEqual(sorted(targets), ["jira:PAY-1", "local:published/PAY.md"])
+        self.assertEqual(sorted(targets), ["jira:PAY-1", "local:PAY"])
         w.run("publish", "mark", "PAY-1", "jira:PAY-1", "failed", "--detail", "MCP timeout")
         self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "merged")
         self.assertEqual(w.run("publish", "mark", "PAY-1", "jira:PAY-1", "ok")["state"], "published")
 
 
-class AppPageDiagramTests(TempCase):
-    def publish(self, w: Workspace, iid: str, design: dict[str, str]) -> str:
-        w.run("intent", "new", iid, "--kind", "story", "--title", f"Change {iid}", "--source", str(w.source))
-        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
-        state_file = w.trail(iid) / "state.json"
-        state = json.loads(state_file.read_text())  # as if the Intent had run the whole loop
-        state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main", "base_sha": sha}})
-        state_file.write_text(json.dumps(state))
-        w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
-        for name, text in design.items():
-            w.write(f"design/{name}", text, iid)
-        w.run("publish", "local", iid)
-        return (w.ws / "published" / "PAY.md").read_text()
+SPEC_V1 = "openapi: 3.0.0\npaths:\n  /payments:\n    post:\n      summary: create\n"
+SPEC_V2 = (SPEC_V1 + "    get:\n      summary: list\n  '/payments/{id}':\n    get:\n      summary: one\n"
+           "components:\n  schemas: {}\n")
+API_DIAGRAMS = "## Diagrams\n\n| File | Type | Required because | Covers | API |\n|---|---|---|---|---|\n"
 
-    def test_flows_accumulate_and_structure_is_replaced(self):
+
+def with_spec(w: Workspace, text: str = SPEC_V1) -> None:
+    """Give pay-api an api_spec, with its api-spec gate, and merge a first version of the spec."""
+    cfg = w.ws / ".software-factory" / "factory.toml"
+    toml = "\n".join(line.strip() for line in cfg.read_text().splitlines()) + "\n"  # TOML doesn't mind
+    assert '[repos.pay-api]\napp = "PAY"\nmode = "write"\ngates = [\n' in toml
+    cfg.write_text(toml.replace(
+        '[repos.pay-api]\napp = "PAY"\nmode = "write"\ngates = [\n',
+        f'[repos.pay-api]\napp = "PAY"\nmode = "write"\napi_spec = "api/openapi.yaml"\ngates = [\n'
+        f'  {{ kind = "api-spec", run = {toml_list(PASS)} }},\n'))
+    merge_spec(w, text)
+
+
+def merge_spec(w: Workspace, text: str) -> str:
+    """Change the spec on pay-api's main and push it, as a merged PR would; return the commit before."""
+    api = w.ws / "pay-api"
+    before = git(api, "rev-parse", "HEAD").strip()
+    w.change("api/openapi.yaml", text)
+    git(api, "push", "--quiet", "origin", "HEAD:main")
+    return before
+
+
+class TechnicalRecordTests(TempCase):
+    """The Technical Record (ADR-0009): a tree of generated pages per App, from its ledger and the merged spec."""
+
+    def with_spec(self, w: Workspace, text: str = SPEC_V1) -> None:
+        with_spec(w, text)
+
+    def merge_spec(self, w: Workspace, text: str) -> str:
+        return merge_spec(w, text)
+
+    def deliver(self, w: Workspace, iid: str, design: dict[str, str] | None = None, solution: str = "solution",
+                base_sha: str = "", read: dict | None = None, repos: tuple[str, ...] = ("pay-api",)) -> None:
+        """An Intent that ran the whole loop to merge, with these Design Artifacts."""
+        w.run("intent", "new", iid, "--kind", "story", "--title", f"Change {iid}", "--source", str(w.source))
+        sha = base_sha or git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        state_file = w.trail(iid) / "state.json"
+        state = json.loads(state_file.read_text())
+        state.update(state="merged", repos={r: {"branch": f"feature/{iid}", "base_branch": "main", "base_sha": sha,
+                                                "pr": f"feature/{iid} merged into main"} for r in repos})
+        if read is not None:
+            state["read_diagrams"] = read
+        state_file.write_text(json.dumps(state))
+        w.write("intent.md", f"# {iid}\n\n## Goal\n\nThe goal of {iid}.\n", iid)
+        w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
+        w.write("solution.md", solution, iid)
+        for name, text in (design or {}).items():
+            w.write(f"design/{name}", text, iid)
+
+    def page(self, w: Workspace, rel: str) -> str:
+        return (w.ws / "published" / "PAY" / rel).read_text()
+
+    def test_current_diagrams_are_replaced_and_flows_stay_on_the_intent_page(self):
         w = Workspace(self.tmp)
-        self.publish(w, "PAY-1", {"sequence-retry.mmd": "sequenceDiagram\n  A->>B: v1\n",
+        self.deliver(w, "PAY-1", {"sequence-retry.mmd": "sequenceDiagram\n  A->>B: v1\n",
                                   "state-payment.mmd": "stateDiagram-v2\n  new --> paid\n",
                                   "component-PAY.mmd": "flowchart LR\n  api --> bank\n",
-                                  "data-PAY.mmd": "erDiagram\n  PAYMENT {}\n"})
-        page = self.publish(w, "PAY-2", {"sequence-refund.mmd": "sequenceDiagram\n  A->>B: refund\n",
-                                         "activity-refund.mmd": "flowchart TD\n  a --> b\n",
-                                         "state-payment.mmd": "stateDiagram-v2\n  paid --> refunded\n",
-                                         "component-PAY.mmd": "flowchart LR\n  api --> ledger\n"})
-        for heading in ("## Sequence diagrams", "## State diagrams", "## Activity diagrams",
-                        "## Component diagrams", "## Data model"):
-            self.assertEqual(page.count(heading), 1, heading)
-        self.assertIn("**PAY-1/sequence-retry.mmd**", page)
-        self.assertIn("**PAY-2/sequence-refund.mmd**", page)
-        self.assertIn("**PAY-2/activity-refund.mmd**", page)
-        self.assertIn("paid --> refunded", page)
-        self.assertNotIn("new --> paid", page)  # the state diagram of Payment is replaced
-        self.assertIn("api --> ledger", page)
-        self.assertNotIn("api --> bank", page)  # one current component diagram per App
-        self.assertIn("PAYMENT {}", page)  # PAY-2 didn't change the data model, so PAY-1's stays
-        self.assertEqual(page.count("<!-- factory:item payment -->"), 1)
-        page = self.publish(w, "PAY-3", {"decisions.md": "# Decisions: PAY-3\n\n## D-1 Compute, don't store\n\nWhy.\n"})
-        self.assertNotIn("# Decisions: PAY-3", page)  # the page's own headings stay the factory's sections
-        self.assertIn("### D-1 Compute, don't store", page)
+                                  "er-PAY.mmd": "erDiagram\n  PAYMENT {}\n",
+                                  "changes.md": "## component-PAY.mmd\n\n- added the bank\n\n## er-PAY.mmd\n\n- added PAYMENT\n",
+                                  "decisions.md": "# Decisions\n\n## D-1 Compute, don't store\n\nWhy.\n"})
+        w.run("publish", "local", "PAY-1")
+        (w.ws / "published" / "PAY" / "index.md").write_text("# PAY\n\nOur own overview.\n")
+        self.deliver(w, "PAY-2", {"sequence-refund.mmd": "sequenceDiagram\n  A->>B: refund\n",
+                                  "activity-refund.mmd": "flowchart TD\n  a --> b\n",
+                                  "state-payment.mmd": "stateDiagram-v2\n  paid --> refunded\n",
+                                  "component-PAY.mmd": "flowchart LR\n  api --> ledger\n"})
+        w.run("publish", "local", "PAY-2")
+        architecture = self.page(w, "architecture.md")
+        self.assertTrue(architecture.startswith("# PAY · Architecture\n\n> [!INFO] Generated by the Software Factory"))
+        self.assertIn("paid --> refunded", architecture)
+        self.assertNotIn("new --> paid", architecture)  # the current state diagram of Payment
+        self.assertIn("api --> ledger", architecture)
+        self.assertNotIn("api --> bank", architecture)  # one current component diagram per App
+        self.assertIn("Last changed by [PAY-2 · Change PAY-2](intents/PAY-2.md)", architecture)
+        self.assertNotIn("sequenceDiagram", architecture)  # flows stay on their Intent's page
+        self.assertIn("#### D-1 Compute, don't store", architecture)
+        self.assertNotIn("# Decisions", architecture)
+        self.assertIn("PAYMENT {}", self.page(w, "er-diagram.md"))  # PAY-2 didn't change the ER diagram
+        self.assertEqual(self.page(w, "index.md"), "# PAY\n\nOur own overview.\n")  # the root belongs to people
+        first = self.page(w, "intents/PAY-1.md")
+        for part in ("The goal of PAY-1.", "A->>B: v1", "### What changed", "- added the bank", "### D-1 Compute"):
+            self.assertIn(part, first)
+        self.assertIn("A->>B: refund", self.page(w, "intents/PAY-2.md"))
+        listing = self.page(w, "intents/index.md")
+        self.assertLess(listing.index("PAY-1 · Change PAY-1"), listing.index("PAY-2 · Change PAY-2"))
 
+    def test_api_pages_follow_the_merged_spec(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w)
+        before = self.merge_spec(w, SPEC_V2)
+        self.deliver(w, "PAY-1", {"api/pay-api/openapi.yaml": SPEC_V2,
+                                  "sequence-create.mmd": "sequenceDiagram\n  A->>B: create\n"},
+                     solution="# Solution\n\n" + API_DIAGRAMS + "| design/sequence-create.mmd | sequence | x | AC-1 | "
+                     "pay-api POST /payments |\n", base_sha=before)
+        w.run("publish", "local", "PAY-1")
+        service = self.page(w, "apis/pay-api/index.md")
+        self.assertIn("- [/payments](payments.md) · POST, GET", service)
+        self.assertIn("- [/payments/{id}](payments-id.md) · GET", service)
+        self.assertIn("schemas: {}", service)  # the whole spec file
+        payments = self.page(w, "apis/pay-api/payments.md")
+        self.assertTrue(payments.startswith("# PAY · pay-api /payments\n"))
+        self.assertLess(payments.index("## POST"), payments.index("A->>B: create"))
+        self.assertLess(payments.index("A->>B: create"), payments.index("## GET"))
+        self.assertIn("summary: list\n```\n\n### Sequence diagram\n\nNo sequence diagram yet.", payments)
+        self.assertIn("[pay-api](index.md)", payments)
+        intent = self.page(w, "intents/PAY-1.md")
+        self.assertIn("### GET /payments (pay-api, added)", intent)
+        self.assertIn("### GET /payments/{id} (pay-api, added)", intent)
+        self.assertNotIn("POST /payments (pay-api, ", intent)  # unchanged by this Intent
+        self.assertIn("Current: [pay-api /payments](../apis/pay-api/payments.md)", intent)
+        self.assertIn("### POST /payments (pay-api)", intent)  # its sequence diagram, tied to the method
+        self.merge_spec(w, SPEC_V1)  # PAY-2 removes /payments/{id} and GET /payments
+        self.deliver(w, "PAY-2")
+        w.run("publish", "local", "PAY-2")
+        gone = self.page(w, "apis/pay-api/payments-id.md")
+        self.assertTrue(gone.startswith("# [DELETED] PAY · pay-api /payments/{id}\n"))
+        self.assertIn("was removed from the spec of [pay-api](index.md) by [PAY-2 · Change PAY-2]", gone)
+        self.assertIn("## Removed paths", self.page(w, "apis/pay-api/index.md"))
+        self.assertNotIn("## GET", self.page(w, "apis/pay-api/payments.md"))
+        self.merge_spec(w, SPEC_V2)  # PAY-3 brings it back: the same page, no longer deleted
+        self.deliver(w, "PAY-3")
+        w.run("publish", "local", "PAY-3")
+        self.assertTrue(self.page(w, "apis/pay-api/payments-id.md").startswith("# PAY · pay-api /payments/{id}\n"))
+        self.assertNotIn("## Removed paths", self.page(w, "apis/pay-api/index.md"))
+
+    def test_confluence_pages_are_written_one_at_a_time(self):
+        w = Workspace(self.tmp, knowledge='[sources]\natlassian_site = "example.atlassian.net"\n\n[publish]\n'
+                      'target = "confluence"\nmermaid_extension = "app-1/env-1/static/mermaid-diagram"')
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('prefix = "pay-"', 'prefix = "pay-"\nconfluence_root = "100"'))
+        self.with_spec(w)
+        self.deliver(w, "PAY-1", {"component-PAY.mmd": "flowchart LR\n  api --> bank\n",
+                                  "changes.md": "## component-PAY.mmd\n\n- added the bank\n"})
+        planned = w.run("publish", "plan", "PAY-1")
+        self.assertEqual([p["key"] for p in planned["pages"]["PAY"]],
+                         ["architecture", "er", "apis", "api:pay-api", "api:pay-api:/payments", "intents", "intent:PAY-1"])
+        self.assertIn("not written yet", w.run("publish", "mark", "PAY-1", "confluence:PAY", "ok", ok=False)["error"])
+        ids = {}
+        while True:
+            step = w.run("publish", "next", "PAY-1", "PAY")
+            if step["done"]:
+                break
+            self.assertIsNone(step["page_id"])
+            parent = {"architecture": "100", "er": "100", "apis": "100", "intents": "100",
+                      "api:pay-api": ids.get("apis"), "api:pay-api:/payments": ids.get("api:pay-api"),
+                      "intent:PAY-1": ids.get("intents")}[step["key"]]
+            self.assertEqual(step["parent_id"], parent)
+            if step["key"] == "architecture":
+                self.assertIn('data-extension-key="app-1/env-1/static/mermaid-diagram"', step["html"])
+                self.assertIn("&quot;index&quot;:0", step["html"])
+                self.assertIn('<code class="language-mermaid">flowchart LR', step["html"])
+                self.assertIn('<div data-type="panel-info">', step["html"])
+                self.assertNotIn("<a href", step["html"])  # the Intent's page has no page ID yet
+            ids[step["key"]] = str(200 + len(ids))
+            w.run("publish", "page", "PAY-1", "PAY", step["key"], "--page-id", ids[step["key"]])
+        self.assertIn("already the page of", w.run("publish", "page", "PAY-1", "PAY", "er", "--page-id",
+                                                    ids["architecture"], ok=False)["error"])
+        w.run("publish", "mark", "PAY-1", "confluence:PAY", "ok")
+        self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")  # the delivery record
+        self.deliver(w, "PAY-2", {"decisions.md": "# Decisions\n\nKeep it simple.\n"})
+        actions = {p["key"]: p["action"] for p in w.run("publish", "plan", "PAY-2")["pages"]["PAY"]}
+        self.assertEqual(actions["architecture"], "write")
+        self.assertEqual(actions["er"], "unchanged")
+        self.assertEqual(actions["api:pay-api:/payments"], "unchanged")
+        step = w.run("publish", "next", "PAY-2", "PAY")
+        self.assertEqual((step["key"], step["page_id"]), ("architecture", ids["architecture"]))
+        self.assertIn(f'href="https://example.atlassian.net/wiki/pages/viewpage.action?pageId={ids["intent:PAY-1"]}"',
+                      step["html"])
+
+    def test_another_intents_change_to_a_whole_app_diagram_is_merged_first(self):
+        w = Workspace(self.tmp)
+        unread = {"PAY": {"component": None, "er": None}}
+        self.deliver(w, "PAY-1", {"component-PAY.mmd": "flowchart LR\n  api --> bank\n"}, read=unread)
+        self.deliver(w, "PAY-2", {"component-PAY.mmd": "flowchart LR\n  api --> ledger\n"}, read=unread)
+        w.run("publish", "local", "PAY-1")
+        error = w.run("publish", "local", "PAY-2", ok=False)["error"]
+        self.assertIn("PAY component diagram: PAY-1 published a change to it", error)
+        self.assertIn("reconciled/component-PAY.mmd", w.run("publish", "reconcile", "PAY-2", "PAY", "component",
+                                                            "--by", "dev", ok=False)["error"])
+        w.write("reconciled/component-PAY.mmd", "flowchart LR\n  api --> bank\n  api --> ledger\n", "PAY-2")
+        w.run("publish", "reconcile", "PAY-2", "PAY", "component", ok=False)  # the DEV approves it
+        w.run("publish", "reconcile", "PAY-2", "PAY", "component", "--by", "dev")
+        self.assertEqual(w.run("publish", "local", "PAY-2")["state"], "published")
+        architecture = self.page(w, "architecture.md")
+        self.assertIn("api --> bank\n  api --> ledger", architecture)
+        self.assertIn("Merged at Publish with the change PAY-1 made", architecture)
+        self.assertIn("As this Intent's design left it", self.page(w, "intents/PAY-2.md"))
+        current = json.loads((w.ws / ".software-factory" / "technical-record" / "PAY.json").read_text())["current"]
+        self.deliver(w, "PAY-3", {"component-PAY.mmd": "flowchart LR\n  api --> audit\n"},
+                     read={"PAY": {"component": current["component"]["digest"], "er": None}})
+        w.run("publish", "local", "PAY-3")  # designed from the current diagram: nothing to merge
+
+    def test_publish_waits_for_a_workspace_that_is_behind(self):
+        w = Workspace(self.tmp)
+        bare = self.tmp / "workspace.git"
+        git(self.tmp, "init", "--quiet", "--bare", str(bare))
+        git(w.ws, "remote", "add", "origin", str(bare))
+        git(w.ws, "push", "--quiet", "-u", "origin", "HEAD")
+        other = self.tmp / "other"
+        git(self.tmp, "clone", "--quiet", str(bare), str(other))
+        git(other, "config", "user.email", "b@example.com")
+        git(other, "config", "user.name", "Dev B")
+        (other / "notes.md").write_text("B's Publish\n")
+        git(other, "add", "-A")
+        git(other, "commit", "--quiet", "-m", "B")
+        git(other, "push", "--quiet")
+        self.deliver(w, "PAY-1")
+        self.assertIn("behind its upstream: pull it first", w.run("publish", "local", "PAY-1", ok=False)["error"])
+        git(w.ws, "pull", "--quiet", "--no-rebase", "--no-edit")
+        self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")
+
+    def test_the_ledger_starts_from_the_intents_published_before_it(self):
+        w = Workspace(self.tmp)
+        self.deliver(w, "PAY-1", {"decisions.md": "# Decisions\n\nRetry once.\n"})
+        w.run("publish", "local", "PAY-1")
+        (w.ws / ".software-factory" / "technical-record" / "PAY.json").unlink()  # as in a workspace from before v2.1
+        self.deliver(w, "PAY-2", {"decisions.md": "# Decisions\n\nRefund in full.\n"})
+        w.run("publish", "local", "PAY-2")
+        architecture = self.page(w, "architecture.md")
+        self.assertIn("Retry once.", architecture)
+        self.assertIn("| [PAY-1](intents/PAY-1.md) | Change PAY-1 |", architecture)
+        self.assertIn("Refund in full.", architecture)
+
+    def test_an_intent_that_spans_apps_has_a_page_in_each(self):
+        w = Workspace(self.tmp)
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('[repos.pay-deploy]\napp = "PAY"', '[repos.pay-deploy]\napp = "OPS"')
+                       .replace('[[apps]]\nname = "PAY"', '[[apps]]\nname = "OPS"\nprefix = "ops-"\n\n[[apps]]\nname = "PAY"'))
+        self.deliver(w, "PAY-1", repos=("pay-api", "pay-deploy"))
+        w.run("publish", "local", "PAY-1")
+        pay = self.page(w, "intents/PAY-1.md")
+        self.assertTrue(pay.startswith("# PAY-1 · Change PAY-1 · PAY\n"))
+        self.assertIn("- Apps: [OPS](../../OPS/intents/PAY-1.md), PAY", pay)
+        ops = (w.ws / "published" / "OPS" / "intents" / "PAY-1.md").read_text()
+        self.assertIn("- Apps: OPS, [PAY](../../PAY/intents/PAY-1.md)", ops)
+        self.assertIn("also OPS", self.page(w, "intents/index.md"))
 
 class CommittedTrailTests(TempCase):
     def log(self, w: Workspace, *paths: str) -> list[str]:
@@ -1938,16 +2219,30 @@ class UnitTests(unittest.TestCase):
         self.assertTrue(glob_to_regex("**/*.py").match("a.py"))
         self.assertFalse(glob_to_regex("src/*.py").match("src/a/b.py"))
 
-    def test_page_update_keeps_human_text_and_replaces_items(self):
-        page = update_page("# PAY\n\nHuman intro.\n", {"changelog": {"PAY-1": "- PAY-1 · v1"}})
-        page = update_page(page, {"changelog": {"PAY-1": "- PAY-1 · v2", "PAY-2": "- PAY-2"}})
-        self.assertIn("Human intro.", page)
-        self.assertNotIn("v1", page)
-        self.assertIn("- PAY-1 · v2", page)
-        self.assertEqual(page.count("## Change log"), 1)
-        self.assertNotIn("App overview", page)  # sections are added only when they have items
-        page = update_page(page, {"app-overview": {"PAY": "**PAY** (draft)"}})
-        self.assertIn("## App overview (draft, generated from code)", page)
+    def test_openapi_paths_are_sliced_from_yaml_and_json(self):
+        spec = openapi.parse(SPEC_V2 + "  # trailing comment\n", "openapi.yaml")
+        self.assertEqual(list(spec.paths), ["/payments", "/payments/{id}"])
+        self.assertEqual(spec.paths["/payments"].methods["get"], "get:\n  summary: list")
+        self.assertEqual(spec.paths["/payments/{id}"].text, "'/payments/{id}':\n  get:\n    summary: one")
+        self.assertIsNone(openapi.parse("openapi: 3.0.0\npaths: {'/a': {}}\n", "x.yaml").paths)  # flow style
+        self.assertIsNone(openapi.parse("syntax = 'proto3';", "api.proto").paths)
+        doc = openapi.parse(json.dumps({"paths": {"/a": {"get": {"summary": "x"}, "parameters": []}}}), "a.json")
+        self.assertEqual(list(doc.paths["/a"].methods), ["get"])
+        changes = openapi.diff(openapi.parse(SPEC_V1, "a.yaml"), spec)
+        self.assertEqual([(c.method, c.path, c.kind) for c in changes],
+                         [("get", "/payments", "added"), ("get", "/payments/{id}", "added")])
+        self.assertEqual(openapi.slugs(["/a-b", "/a/b", "/"])["/"], "root")
+        self.assertNotEqual(openapi.slugs(["/a-b", "/a/b"])["/a-b"], openapi.slugs(["/a-b", "/a/b"])["/a/b"])
+
+    def test_markdown_becomes_the_html_the_atlassian_mcp_takes(self):
+        out = mdhtml.render("> [!WARNING] Removed by `PAY-2`.\n\n## A <b>\n\n- one [x](tr:PAY|er)\n  - two\n\n"
+                            "| a | b |\n|---|---|\n| 1 \\| 2 | snake_case_name |\n\n:::expand Spec\n```yaml\na: 1\n```\n:::\n",
+                            link=lambda href, label: f"[{href}]{label}")
+        self.assertIn('<div data-type="panel-warning"><p>Removed by <code>PAY-2</code>.</p></div>', out)
+        self.assertIn("<h2>A &lt;b&gt;</h2>", out)
+        self.assertIn("<ul><li><p>one [tr:PAY|er]x</p><ul><li><p>two</p></li></ul></li></ul>", out)
+        self.assertIn("<td><p>1 | 2</p></td><td><p>snake_case_name</p></td>", out)
+        self.assertIn('<details><summary>Spec</summary><pre><code class="language-yaml">a: 1</code></pre></details>', out)
 
     def test_status_counts_open_questions_per_role(self):
         tmp = tempfile.TemporaryDirectory()
@@ -2141,14 +2436,17 @@ class ReopenTests(TempCase):
         self.assertIn("delivery.md changed after Reopen 1", w.run("publish", "local", "PAY-1", ok=False)["error"])
         w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n" + history())
         self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")
-        page = (w.ws / "published" / "PAY.md").read_text()
-        self.assertIn("async callback", page)
-        self.assertNotIn("A->>B: sync callback", page)  # this Intent's flow is replaced, not duplicated
-        self.assertEqual(page.count("**PAY-1/sequence-retry.mmd**"), 1)
-        log = [ln for ln in page.splitlines() if ln.startswith("- PAY-1 ·")]
+        intent = (w.ws / "published" / "PAY" / "intents" / "PAY-1.md").read_text()
+        self.assertIn("async callback", intent)
+        self.assertNotIn("A->>B: sync callback", intent)  # the Intent's page shows its current design
+        self.assertIn("**Reopen 1**", intent)
+        self.assertIn("the synchronous callback breaks TG-12", intent)
+        architecture = (w.ws / "published" / "PAY" / "architecture.md").read_text()
+        log = [ln for ln in architecture.splitlines() if "| [PAY-1](intents/PAY-1.md) |" in ln]
         self.assertEqual(len(log), 2, log)
         self.assertIn("feature/PAY-1-retry-payment merged", log[0])
-        self.assertIn("Retry payment (reopen 1: the synchronous callback breaks TG-12) · feature/PAY-1-retry-payment-r1 merged", log[1])
+        self.assertIn("Retry payment (reopen 1: the synchronous callback breaks TG-12) | feature/PAY-1-retry-payment-r1 merged",
+                      log[1])
         w.run("intent", "reopen", "PAY-1", *REOPEN)
         self.redesign(w, n=2)
         self.assertEqual(w.run("branch", "create", "PAY-1")["branch"], "feature/PAY-1-retry-payment-r2")
@@ -2248,10 +2546,12 @@ class ReopenTests(TempCase):
 
     def test_republishing_leaves_what_this_cycle_did_not_change_and_publishes_no_change_history(self):
         w = Workspace(self.tmp)
-        self.to_published(w, {"api/pay-api/openapi.yaml": "openapi: 3.0.0 # PAY-1\n",
+        self.to_published(w, {"component-PAY.mmd": "flowchart LR\n  api --> bank\n",
                               "decisions.md": "# Decisions\n\nDerive on read.\n"})
-        page = w.ws / "published" / "PAY.md"
-        page.write_text(page.read_text().replace("openapi: 3.0.0 # PAY-1", "openapi: 3.0.0 # PAY-2, merged later"))
+        ledger_file = w.ws / ".software-factory" / "technical-record" / "PAY.json"
+        ledger = json.loads(ledger_file.read_text())  # as if PAY-2 had changed the component diagram since
+        ledger["current"]["component"].update(intent="PAY-2", text="flowchart LR\n  api --> ledger %% PAY-2, merged later")
+        ledger_file.write_text(json.dumps(ledger))
         w.run("intent", "reopen", "PAY-1", *REOPEN)
         w.write("design/decisions.md", "# Decisions\n\nStore it.\n" + history())
         state_file = w.trail() / "state.json"
@@ -2261,10 +2561,11 @@ class ReopenTests(TempCase):
         state_file.write_text(json.dumps(state))
         w.write("delivery.md", "# Delivery Record PAY-1, reopen 1\n" + history())
         w.run("publish", "local", "PAY-1")
-        text = page.read_text()
-        self.assertIn("# PAY-2, merged later", text)  # the spec this cycle didn't touch isn't overwritten
+        text = (w.ws / "published" / "PAY" / "architecture.md").read_text()
+        self.assertIn("PAY-2, merged later", text)  # the diagram this cycle didn't touch isn't overwritten
         self.assertIn("Store it.", text)
         self.assertNotIn("Change history", text)
+        self.assertNotIn("Change history", (w.ws / "published" / "PAY" / "intents" / "PAY-1.md").read_text())
         self.assertNotIn("Change history", (w.ws / "stories" / "PAY-1.delivery.md").read_text())
 
 

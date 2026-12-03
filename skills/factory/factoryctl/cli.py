@@ -51,7 +51,7 @@ def cmd_workspace(a: argparse.Namespace) -> Any:
         lines = [f"  {r['name']} ({r['branch']}" + ("" if r["on_base"] else f"; no {base} branch") + ")"
                  for r in found] or ["  (none)"]
         return {"message": f"repos with prefix '{prefix}':\n" + "\n".join(lines), "candidates": found}
-    result = workspace.add_app(cfg, a.name, a.prefix, _split(a.repos), _split(a.write) or [], a.page_id or "")
+    result = workspace.add_app(cfg, a.name, a.prefix, _split(a.repos), _split(a.write) or [], a.root or "")
     msg = [f"added App {a.name}: {', '.join(result['repos'])}"]
     if result["not_on_base_branch"]:
         msg.append(f"no {result['base_branch']} branch, so the Base Branch is: "
@@ -240,12 +240,38 @@ def cmd_publish(a: argparse.Namespace) -> Any:
     t = Trail(_cfg(), a.id)
     if a.action == "plan":
         record = publish.plan(t)
-        lines = [f"  {k}: {v['status']}" for k, v in record["targets"].items()]
+        lines = [f"  {k}: {v['status']}" + (f" ({v['pages']} page{'s' if v['pages'] != 1 else ''} to write)"
+                                           if "pages" in v and v["status"] != "ok" else "")
+                 for k, v in record["targets"].items()]
         return {"message": f"{a.id} Publish targets:\n" + "\n".join(lines), **record}
     if a.action == "local":
         result = publish.publish_local(t)
         lines = [f"  wrote {k} → {v}" for k, v in result["written"].items()] or ["  no local targets pending"]
         return {"message": "\n".join(lines) + f"\n{a.id}: {result['state']}", **result}
+    if a.action == "next":
+        result = publish.next_page(t, a.app)
+        if result["done"]:
+            return {"message": f"every {a.app} page is written: {result['next']}", **result}
+        how = f"update page {result['page_id']}" if result["page_id"] else \
+            f"find a child page titled exactly this under page {result['parent_id']} and update it, or create it there"
+        return {"message": f"{result['key']}: {result['title']}\n{how}\n(run with --json for the body)", **result}
+    if a.action == "body":
+        media = {}
+        for item in a.media or []:
+            name, sep, rest = item.partition("=")
+            mid, sep2, coll = rest.partition("@")
+            if not (sep and sep2 and name and mid and coll):
+                raise FactoryError(f"--media is <name>=<media id>@<collection>, not {item!r}")
+            media[name] = (mid, coll)
+        html = publish.body(t, a.app, a.key, media)
+        return {"message": html, "html": html}
+    if a.action == "page":
+        result = publish.record_page(t, a.app, a.key, a.page_id)
+        return {"message": f"{a.key} → page {a.page_id}; {result['remaining']} left. next: {result['next']}", **result}
+    if a.action == "reconcile":
+        result = publish.reconcile(t, a.app, a.kind, a.by)
+        return {"message": f"{a.id}: {a.app}'s {a.kind} diagram is merged with {result['with']}'s change; "
+                           f"run publish plan {a.id} again", **result}
     record = publish.mark(t, a.target, a.status, a.detail or "")
     return {"message": f"{a.id} {a.target} = {a.status} → {record['state']}", **record}
 
@@ -262,7 +288,8 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--prefix")
     w.add_argument("--repos", help="add-app: repo names (GitHub) or URLs/paths (no GitHub); checkout: repo names")
     w.add_argument("--write")
-    w.add_argument("--page-id", help="the App's Confluence page ID (add-app)")
+    w.add_argument("--root", "--page-id", dest="root",
+                   help="add-app: the root page of the App's Technical Record in Confluence, as a link or an ID")
     w.set_defaults(func=cmd_workspace)
 
     pf = sub.add_parser("preflight", help="check this machine and workspace can run the factory")
@@ -383,12 +410,30 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("id")
     pr.set_defaults(func=cmd_pr)
 
-    pb = sub.add_parser("publish", help="plan, local, mark")
+    pb = sub.add_parser("publish", help="plan, local, next, body, page, reconcile, mark")
     pbsub = pb.add_subparsers(dest="action", required=True)
     pp = pbsub.add_parser("plan")
     pp.add_argument("id")
     plc = pbsub.add_parser("local")
     plc.add_argument("id")
+    pn = pbsub.add_parser("next", help="the next Technical Record page to write to Confluence, with its body")
+    pn.add_argument("id")
+    pn.add_argument("app")
+    pbd = pbsub.add_parser("body", help="a page's body again, with its attached diagram images")
+    pbd.add_argument("id")
+    pbd.add_argument("app")
+    pbd.add_argument("key")
+    pbd.add_argument("--media", action="append", help="<name>=<media id>@<collection>, once per diagram image")
+    ppg = pbsub.add_parser("page", help="record the Confluence page a Technical Record page was written to")
+    ppg.add_argument("id")
+    ppg.add_argument("app")
+    ppg.add_argument("key")
+    ppg.add_argument("--page-id", required=True)
+    prc = pbsub.add_parser("reconcile", help="the DEV approved a merged whole-App diagram")
+    prc.add_argument("id")
+    prc.add_argument("app")
+    prc.add_argument("kind", choices=["component", "er"])
+    prc.add_argument("--by", default="ai")
     pm = pbsub.add_parser("mark")
     pm.add_argument("id")
     pm.add_argument("target")

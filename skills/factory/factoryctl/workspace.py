@@ -174,7 +174,7 @@ def _from_specs(cfg: cfgmod.Config, specs: list[str]) -> dict[str, dict[str, Any
 
 
 def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] | None, write: list[str],
-            page_id: str = "") -> dict:
+            root: str = "") -> dict:
     prefix = prefix or next((a["prefix"] for a in cfg.apps if a["name"] == app), app.lower() + "-")
     if cfg.get("workspace", "git_host") == "github":
         candidates = {c["name"]: c for c in discover(cfg, prefix)}
@@ -192,10 +192,12 @@ def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] |
         raise FactoryError(f"--write names repos that are not being added: {bad_write}")
     if not chosen:
         raise FactoryError(f"no repos found with prefix '{prefix}'")
-    if page_id and not page_id.isdigit():
-        raise FactoryError(f"--page-id must be a Confluence page ID (digits), got {page_id!r}")
+    page_id = cfgmod.page_id(root) if root else ""
+    if root and not page_id:
+        raise FactoryError(f"--root must be a Confluence page link or ID: the root of the App's Technical Record, "
+                           f"got {root!r}")
     if page_id and any(a["name"] == app for a in cfg.apps):
-        raise FactoryError(f"App {app} already exists: set its confluence_page_id in {cfgmod.CONFIG_NAME}")
+        raise FactoryError(f"App {app} already exists: set its confluence_root in {cfgmod.CONFIG_NAME}")
     if not gitutil.is_repo(cfg.root):
         raise FactoryError("the Factory Workspace must be a git repo before repos can be added (git init)")
 
@@ -217,8 +219,8 @@ def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] |
 
     blocks = []
     if not any(a["name"] == app for a in cfg.apps):
-        page = f'"{page_id}"' if page_id else '""   # required for Confluence App pages'
-        blocks.append(f'[[apps]]\nname = "{app}"\nprefix = "{prefix}"\nconfluence_page_id = {page}\n')
+        page = f'"{page_id}"' if page_id else '""   # the root page of its Technical Record: required for Confluence'
+        blocks.append(f'[[apps]]\nname = "{app}"\nprefix = "{prefix}"\nconfluence_root = {page}\n')
     added_repos = [r for r in chosen if r not in cfg.repos]
     for r in added_repos:
         mode = "write" if r in write else "read"
@@ -237,7 +239,7 @@ def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] |
     off_base = {r: candidates[r]["branch"] for r in added if not candidates[r]["on_base"]}
     return {"app": app, "prefix": prefix, "repos": chosen, "write": write, "submodules_added": added,
             "config_repos_added": added_repos, "not_on_base_branch": off_base, "base_branch": base,
-            "next": "fill in gate commands for write repos" + ("" if page_id else " and confluence_page_id")
+            "next": "fill in gate commands for write repos" + ("" if page_id else " and confluence_root")
                     + ", run 'factoryctl config check', then commit .gitmodules, the new repos and factory.toml"}
 
 
