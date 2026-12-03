@@ -1,5 +1,5 @@
 ---
-status: accepted, its Intent Trail part superseded by ADR-0006, amended by ADR-0008 (Reopen moves the Jira status)
+status: accepted, its Intent Trail part superseded by ADR-0006, amended by ADR-0008 (Reopen moves the Jira status), its App page part superseded by ADR-0009 (the Technical Record)
 ---
 
 # Jira and Confluence are the permanent record; the repo holds only code and Design Artifacts
