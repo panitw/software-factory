@@ -17,7 +17,7 @@ You now have:
 
 ```text
 /tmp/factory-demo/
-  demo-workspace/        Factory Workspace: factory.toml, stories/PAY-{1,2,3}.md, tech-gov/, published/PAY.md
+  demo-workspace/        Factory Workspace: factory.toml, stories/PAY-{1,2,3}.md, tech-gov/, published/PAY/index.md
     pay-api/             App PAY, write repo (Python, stdlib unittest), a submodule
     pay-config/          App PAY, read repo, a submodule
   remotes/               bare repos standing in for the team's Git server (origin of each submodule)
@@ -59,7 +59,7 @@ Each Intent's trail is in `.software-factory/intents/<ID>/`, and the helper comm
 Then it **drives PAY-1** without stopping:
 
 1. **Scope:** no Complexity rule fires (it adds a field to an existing endpoint, with one outcome), so PAY-1 is Simple. Nobody is asked.
-2. **Impact Analysis:** reads `published/PAY.md`, the stand-in for the App's Confluence page, and the `pay-api` code. It writes `impact.md`, with citations such as `src/pay/payments.py:5`.
+2. **Impact Analysis:** reads `published/PAY/`, the local stand-in for the App's **Technical Record** in Confluence, and the `pay-api` code. In a fresh demo it holds only the root page, `index.md`: the team's own overview of the App, which the factory reads and never writes. The Architecture, ER diagram, API and Intent pages appear beside it at the first Publish. It writes `impact.md`, with citations such as `src/pay/payments.py:5`.
 3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, with its **Boundaries** (Always / Never), then the Design Artifacts:
    - `design/api/pay-api/openapi.json`, the whole updated spec
    - no diagram: the reference is computed inside one endpoint that answers on its own, so no diagram trigger fires, and `## Diagrams` in `solution.md` says so (PAY-2 and PAY-3 below have diagrams). Try adding an unlisted `design/state-payment.mmd` and running `factoryctl plan check PAY-1`: it's refused
@@ -75,7 +75,7 @@ It stops with **PAY-1 waiting for you to approve the solution**, and PAY-2 waiti
 Things to try first:
 - **Approve without review:** `factoryctl intent advance PAY-1 solution-approved --by dev` is refused while the last review isn't a pass.
 - **Ask for a change:** `/factory PAY-1 add an example value to the reference in the OpenAPI spec`. The design is edited and reviewed again. The helper refuses to approve a design that changed after its last passing review.
-- **No App page:** in a fresh demo, delete `published/PAY.md` before starting. Design writes `design/app-PAY.md`, an overview generated from the code, and Publish later adds it to the page as a draft.
+- **No overview:** in a fresh demo, delete `published/PAY/index.md` before starting. Design writes `design/app-PAY.md`, an overview generated from the code, and Publish adds it to `architecture.md` as a draft. It also writes a placeholder `index.md` for the team to fill in, and never touches that file again.
 
 Then approve:
 
@@ -151,7 +151,27 @@ Now run any `/factory` command, for example:
 Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged, so `/factory` offers to publish it. Say `yes`. Publish then:
 - writes `delivery.md`
 - writes `stories/PAY-1.delivery.md` beside the Source Issue
-- updates `published/PAY.md`, the stand-in for the App's Confluence page. The factory-owned sections PAY-1 has items for (API spec, Architecture decisions, Change log; the diagram sections appear once an Intent has a diagram, as PAY-2 and PAY-3 do) are added below the human-written text, which stays unchanged.
+- records the delivery in the App's ledger, `.software-factory/technical-record/PAY.json`, and commits it (`git log -1 -- .software-factory/technical-record`)
+- writes PAY's Technical Record beside the root page, which stays unchanged:
+
+  ```text
+  published/PAY/
+    index.md                    the root page: yours, never written
+    architecture.md             architecture decisions and the change log (PAY-1 has no diagram)
+    er-diagram.md               no ER diagram yet
+    apis/index.md               the services
+    apis/pay-api/index.md       pay-api's paths, read from its merged api/openapi.json
+    apis/pay-api/payments-id.md GET /payments/{id}: the spec slice
+    intents/index.md
+    intents/PAY-1.md            summary, the API change ("GET /payments/{id} (pay-api, changed)"), decisions
+  ```
+
+Every page but `index.md` opens with a banner saying the factory regenerates it. With `publish.target = "confluence"` the same pages are created under the App's root page instead, titled `PAY · Architecture`, `PAY · pay-api /payments/{id}` and so on.
+
+Things to try:
+- **Your page is yours.** Add a line to `published/PAY/index.md`. Later Publishes leave it as you wrote it.
+- **Only changed pages are written.** When PAY-2 publishes (section 7), it writes its own Intent page, the new refund path's page, and the pages that list them or show its state diagram. `apis/pay-api/payments-id.md` is rewritten only if PAY-2's spec changed that path: the ledger records each page's digest, and a page that matches it is skipped.
+- **The spec is read from the merge.** The path pages come from `pay-api`'s `api/openapi.json` at `origin/main`, not from PAY-1's copy in `design/`. A path someone adds outside the factory appears at the next Publish; one they remove keeps its page, titled `[DELETED] …`, with a banner naming the Intent that published the removal.
 
 `/factory status` now shows PAY-1 as `published`. **That is the full loop, from a markdown Story to a published record.**
 
@@ -210,12 +230,20 @@ Things to watch:
 
 Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`. The helper marks PAY-3 `published` after the last child.
 
-**Two Intents on one App page.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, with the new dependency highlighted, as well as the sequence diagram of the email call. It starts from the component diagram already on `published/PAY.md`, if PAY-1 or PAY-2 left one, and redraws it whole. After PAY-3.1 and PAY-3.2 have both published, `published/PAY.md` shows:
-- **one** item under Component diagrams, `**PAY** (as of PAY-3.2)`, because component and data-model diagrams are replaced per App
-- one item per Intent under Sequence and Activity diagrams for the Intents that have them (`PAY-3.2/…`; PAY-3.1 is one endpoint answering on its own, so it has none), because flows accumulate
-- under State diagrams, one item per entity, replaced by the latest Intent that changed it
+**Two Intents in one Technical Record.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, as well as the sequence diagram of the email call. The component diagram is the **whole App after the change**: design starts from the current one in `published/PAY/architecture.md`, if an earlier Intent left one, and adds the new dependency, without highlighting it. What it added goes in `design/changes.md`, under `## component-PAY.mmd`. Try deleting that section and running `factoryctl plan check PAY-3.2`: it's refused. If the email is sent while handling one API call, the Diagrams table names it in the API column (`pay-api POST /payments/{id}/receipt/email`, say); `plan check` refuses a method the spec doesn't have.
 
-Each Intent's own diagrams stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).
+After PAY-3.1 and PAY-3.2 have both published, `published/PAY/` shows:
+- `architecture.md`: **one** component diagram, the current one, and state diagrams one per entity, replaced by the latest Intent that changed it; the change log has a line per delivery
+- `apis/pay-api/`: a page per path of the merged spec, including PAY-3.1's receipt path. A sequence diagram named in the API column appears on its path's page as that method's current sequence diagram
+- `intents/PAY-3.md`, `intents/PAY-3.1.md` and `intents/PAY-3.2.md`: PAY-3.2's page shows its component diagram with its What changed list, its API changes and its sequence diagram. In Confluence the children's pages sit under PAY-3's
+
+Each Intent's own diagrams also stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).
+
+**What the demo doesn't show on its own.** Two cases need a teammate, and the demo has one DEV:
+- **A diagram conflict.** If another Intent publishes a new component or ER diagram after PAY-3.2's design read it, `publish plan` stops and names it. Accept then writes one diagram holding both changes to `reconciled/component-PAY.mmd`, shows it to you, and only on your yes runs `factoryctl publish reconcile PAY-3.2 PAY component --by dev`.
+- **A workspace behind its upstream.** With a shared workspace, `publish plan` refuses while a teammate's commits aren't pulled, since the App-wide pages are rebuilt from every published trail.
+
+Unit tests cover the helper's side of both; how accept merges two diagrams is skill behaviour, which no unit test proves.
 
 ## 9. Reopen PAY-1
 
@@ -241,7 +269,7 @@ It confirms once: "I'll reopen PAY-1. OK?" A markdown Source Issue gets no statu
 - **You approve it,** always: a reopened Intent's solution needs the DEV even with `confirm_solution = false`.
 - **Build runs on a new branch,** `feature/PAY-1-…-r1`, from `origin/main`. Only the new tasks are implemented. The lenses read `## Reopen 1` and check that the diff resolves it.
 - **The Review Pack** has a **Reopen** part under For DEV / BA: the report, the decision and what it is now, what changed, and the earlier delivery. It is the page to show the auditor.
-- **Accept, merge the `-r1` branch and push** as in sections 5 and 6, and say yes to Publish. `published/PAY.md` replaces the PAY-1 items this cycle changed (its decision; its spec only if design changed it) and keeps **two** PAY-1 lines in Change log: the first delivery, and `PAY-1 · <date> · … (reopen 1: GET /payments/{id} fails …) · …`. `stories/PAY-1.delivery.md` is rewritten with a Reopen row. Change history stays in the trail: it appears on neither.
+- **Accept, merge the `-r1` branch and push** as in sections 5 and 6, and say yes to Publish. `published/PAY/intents/PAY-1.md` is regenerated with a section per delivery cycle, carrying what this cycle changed (its decision; its API change only if design changed the spec), and the change log in `architecture.md` keeps **two** PAY-1 lines: the first delivery, and `PAY-1 · <date> · … (reopen 1: GET /payments/{id} fails …) · …`. `stories/PAY-1.delivery.md` is rewritten with a Reopen row. Change history stays in the trail: it appears on neither.
 
 Things to try:
 - **A missing change-history row.** Before design proposes the corrected solution, remove the row it added to `solution.md`, and run `factoryctl intent advance PAY-1 solution-proposed`. The helper refuses and names `solution.md`. This check is the helper's, not the AI's.
@@ -249,7 +277,7 @@ Things to try:
 - **A business correction is not a Reopen.** Try `/factory PAY-1 reopen` with "the reference should use the order date, not the payment date". That changes what the PO asked for, so `/factory` says the PO raises a new Story, and reopens nothing.
 - **Too early.** Start PAY-2 if it isn't yet (`/factory stories/PAY-2.md`). While it waits for answers or approval, `factoryctl intent reopen PAY-2 --by x --reason y --decision z` is refused: only a merged or published Intent is reopened.
 - **A second Reopen** of the same Intent works the same way, on `-r2` branches, with rows for Reopen 2.
-- **A Child Intent.** Once PAY-3 is `published` (section 8), reopen PAY-3.1. PAY-3 goes back to `broken-down`, and is `published` again when PAY-3.1 is. `factoryctl intent reopen PAY-3 …` is refused: a parent has no code of its own. PAY-3.2 merged after PAY-3.1 and added an endpoint to the spec: PAY-3.1's old copy in `design/api/` doesn't have it. If the correction leaves the spec alone, Publish doesn't republish that copy; if it changes the spec, design starts from the merged one, so the page keeps PAY-3.2's endpoint either way.
+- **A Child Intent.** Once PAY-3 is `published` (section 8), reopen PAY-3.1. PAY-3 goes back to `broken-down`, and is `published` again when PAY-3.1 is. `factoryctl intent reopen PAY-3 …` is refused: a parent has no code of its own. PAY-3.2 merged after PAY-3.1 and added an endpoint to the spec: PAY-3.1's old copy in `design/api/` doesn't have it. The API pages are read from the merged spec, so they keep PAY-3.2's endpoint either way. If the correction changes the spec, design starts from the merged one, so PAY-3.1's own Intent page shows only its correction.
 
 **What the offline demo can't show.** With a Jira Source Issue, the confirmation also says "move <KEY> to `<jira_reopen_status>` and comment: '…'", and on yes the factory makes that one status change and the comment through the Atlassian MCP (ADR-0008). The demo has no Jira, so that part isn't exercised here. Unit tests cover the helper's side (`[sources] jira_reopen_status` in `config check`); the MCP calls themselves are skill behaviour, which no unit test proves.
 
