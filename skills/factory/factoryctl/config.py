@@ -33,7 +33,7 @@ SECTIONS: dict[str, dict[str, type]] = {
         "gate_timeout_seconds": int,
         "max_file_bytes": int,
     },
-    "publish": {"target": str, "diagrams": str, "local_dir": str},
+    "publish": {"target": str, "diagrams": str, "local_dir": str, "mermaid_extension": str},
 }
 CHOICES = {
     ("workspace", "git_host"): {"github", "none"},
@@ -51,11 +51,22 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "readiness": {"checklist": "default"},
     "loop": {"confirm_solution": True, "max_review_rounds": 2, "code_review": "auto"},
     "gates": {},
-    "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published"},
+    "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published", "mermaid_extension": ""},
 }
 # The gate kind that validates a repo's API spec (api_spec), required wherever one is set.
 API_SPEC_GATE = "api-spec"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+PAGE_ID_RE = re.compile(r"^\d+$")
+PAGE_URL_RE = re.compile(r"/pages/(?:[^/]*/)*?(\d+)(?:[/?#]|$)|[?&]pageId=(\d+)")
+
+
+def page_id(value: str) -> str:
+    """The Confluence page ID in a page ID or a page link; "" when there is none."""
+    value = value.strip()
+    if PAGE_ID_RE.match(value):
+        return value
+    m = PAGE_URL_RE.search(value) if value.startswith(("http://", "https://")) else None
+    return (m.group(1) or m.group(2)) if m else ""
 # Paths counted as tests when sizing a diff; [repos.<name>] tests replaces them for one repo.
 DEFAULT_TEST_GLOBS = ["tests/**", "test/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*_test.go",
                       "**/*.test.*", "**/*.spec.*", "**/__tests__/**", "src/test/**"]
@@ -109,6 +120,10 @@ class Config:
 
     def app_of(self, repo: str) -> str:
         return self.repo(repo)["app"]
+
+    def root_page(self, app: str) -> str:
+        """The page ID of the App's Technical Record root (ADR-0009)."""
+        return next((page_id(a["confluence_root"]) for a in self.apps if a["name"] == app), "")
 
     @property
     def checklist(self) -> Path:
@@ -167,6 +182,10 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
         errors.append("workspace.branch_pattern must contain {key} and may only use {key} and {slug}")
     if data["workspace"]["git_host"] == "github" and not data["workspace"]["git_org"]:
         errors.append("workspace.git_org is required when git_host = 'github'")
+    if (data["publish"]["target"] == "confluence" and data["publish"]["diagrams"] == "mermaid-macro"
+            and not data["publish"]["mermaid_extension"].strip()):
+        errors.append("publish.mermaid_extension is required when diagrams = 'mermaid-macro' and target = 'confluence': "
+                      "the extension key of the site's Mermaid app (/factory init finds it), or use diagrams = 'image'")
     if not safe_relative(data["publish"]["local_dir"]):
         errors.append("publish.local_dir must be a relative path inside the workspace")
     if type(data["loop"]["max_review_rounds"]) is int and data["loop"]["max_review_rounds"] < 1:
@@ -185,7 +204,10 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
     for app in apps:
         name = app.get("name", "")
         for key in app:
-            if key not in ("name", "prefix", "confluence_page_id"):
+            if key == "confluence_page_id":
+                errors.append(f"apps.confluence_page_id (app '{name}') was replaced by confluence_root in v2.1: set it "
+                              "to the page that is the root of the App's Technical Record, as a link or an ID (ADR-0009)")
+            elif key not in ("name", "prefix", "confluence_root"):
                 errors.append(f"unknown key apps.{key} (app '{name}')")
         if not isinstance(name, str) or not NAME_RE.match(name):
             errors.append(f"app name '{name}' is invalid")
@@ -194,9 +216,15 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"app '{name}' is defined twice")
         app_names.add(name)
         app.setdefault("prefix", name.lower() + "-")
-        app.setdefault("confluence_page_id", "")
-        if data["publish"]["target"] == "confluence" and not str(app["confluence_page_id"]).strip():
-            errors.append(f"app '{name}' needs confluence_page_id when publish.target = 'confluence'")
+        app.setdefault("confluence_root", "")
+        root = app["confluence_root"]
+        if not isinstance(root, str):
+            errors.append(f"apps.confluence_root (app '{name}') must be a string: a page link or ID")
+        elif root.strip() and not page_id(root):
+            errors.append(f"apps.confluence_root (app '{name}') must be a Confluence page link or ID, not {root!r}")
+        elif data["publish"]["target"] == "confluence" and not root.strip():
+            errors.append(f"app '{name}' needs confluence_root, the root page of its Technical Record, when "
+                          "publish.target = 'confluence'")
     data["apps"] = apps
 
     repos = raw.get("repos", {})

@@ -1,25 +1,19 @@
-"""Publish bookkeeping and the deterministic local publish target (spec §9 factory-accept)."""
+"""Publish bookkeeping (spec §9 factory-accept): the targets of one Publish, each affected App's Technical Record
+(ADR-0009), and the deterministic local target.
+
+A Publish has a target per Source Issue record (Jira, or a local delivery file) and a target per affected App. For an
+App, `plan` applies this delivery to the App's ledger and renders the App's pages; the stage then writes them one at
+a time (`next`, then `page`), and `mark` accepts the App only when every page is written."""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 from typing import Any
 
-from .trail import (DIAGRAM_KINDS, Trail, change_history_problems, cycle, latest_reopen, short_reason,
-                    without_history)
+from . import commits, gitutil, techrecord
+from .techrecord import APP_DIAGRAMS
+from .trail import Trail, _first_statement, change_history_problems, cycle, without_history
 from .util import FactoryError, now, read_json, today, write_json, write_text
-
-SECTIONS = [
-    ("app-overview", "App overview (draft, generated from code)"),
-    ("api-spec", "API spec"),
-    ("sequence-diagrams", "Sequence diagrams"),
-    ("state-diagrams", "State diagrams"),
-    ("activity-diagrams", "Activity diagrams"),
-    ("component-diagrams", "Component diagrams"),
-    ("data-model", "Data model"),
-    ("architecture-decisions", "Architecture decisions"),
-    ("changelog", "Change log"),
-]
 
 
 def _root_trail(trail: Trail) -> Trail:
@@ -41,17 +35,62 @@ def targets(trail: Trail) -> list[str]:
         src = Path(root["source"])
         suffix = "delivery.md" if state["id"] == root["id"] else f"{state['id']}.delivery.md"
         out.append(f"record:{src.with_name(f'{src.stem}.{suffix}').as_posix()}")
-    apps = sorted({cfg.app_of(name) for name in state["repos"]})
-    for app in apps:
-        if cfg.get("publish", "target") == "confluence":
-            out.append(f"confluence:{app}")
-        else:
-            out.append(f"local:{cfg.get('publish', 'local_dir')}/{app}.md")
+    kind = "confluence" if cfg.get("publish", "target") == "confluence" else "local"
+    out += [f"{kind}:{app}" for app in techrecord.apps_of(cfg, state)]
+    return out
+
+
+def _app_targets(record: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """(target, kind, App) for each App target still to be written."""
+    out = []
+    for target, info in record["targets"].items():
+        kind, _, app = target.partition(":")
+        if kind in ("confluence", "local") and info["status"] != "ok":
+            out.append((target, kind, app))
+    return out
+
+
+def workspace_behind(cfg) -> int | None:
+    """Commits the workspace's upstream has and this clone doesn't, after a fetch; None without an upstream."""
+    root = cfg.root
+    if not gitutil.is_repo(root) or not gitutil.ok(root, "rev-parse", "--verify", "--quiet", "@{u}"):
+        return None
+    if not gitutil.ok(root, "fetch", "--quiet"):
+        commits.WARNINGS.append("could not fetch the workspace, so whether it is behind its upstream is from the "
+                                "last fetch")
+    out = gitutil.git(root, "rev-list", "--count", "HEAD..@{u}", check=False).strip()
+    return int(out) if out.isdigit() else None
+
+
+def conflicts(trail: Trail, app: str, ledger: dict[str, Any], record: dict[str, Any]) -> list[str]:
+    """Whole-App diagrams that another Intent published after this Intent's design read them: publishing this
+    Intent's copy would drop that change, so the DEV approves a merge of both first."""
+    state = trail.load()
+    iid = state["id"]
+    read = (state.get("read_diagrams") or {}).get(app)
+    if read is None:
+        return []  # designed before the factory recorded what design read
+    changed = techrecord._changed(trail, state)
+    out = []
+    for kind in APP_DIAGRAMS:
+        mine = [p for p, k, s in techrecord.diagrams(trail) if k == kind and s == app and changed(p)]
+        current = ledger["current"].get(kind)
+        if not mine or not current or current["intent"] == iid or current["digest"] == read.get(kind):
+            continue
+        merged = record.get("reconciled", {}).get(app, {}).get(kind)
+        if merged and merged["based_on"] == current["digest"]:
+            continue
+        out.append(f"{app} {kind} diagram: {current['intent']} published a change to it on {current['date']}, after "
+                   f"this Intent's design read it. Write both changes into one whole-App diagram at "
+                   f"intents/{iid}/reconciled/{kind}-{app}.mmd, show it to the DEV, and on their yes run "
+                   f"'factoryctl publish reconcile {iid} {app} {kind} --by dev'")
     return out
 
 
 def plan(trail: Trail) -> dict[str, Any]:
+    cfg = trail.cfg
     state = trail.load()
+    iid = state["id"]
     if state["state"] not in ("merged", "published"):
         raise FactoryError(f"Publish happens after every PR has merged (state is '{state['state']}')")
     delivery = trail.file("delivery.md")
@@ -59,14 +98,151 @@ def plan(trail: Trail) -> dict[str, Any]:
         raise FactoryError("delivery.md (the Delivery Record) must be written before Publish")
     problems = change_history_problems(trail, state)
     if problems:
-        raise FactoryError(f"{state['id']}: cannot publish:\n  - " + "\n  - ".join(problems))
+        raise FactoryError(f"{iid}: cannot publish:\n  - " + "\n  - ".join(problems))
+    behind = workspace_behind(cfg)
+    if behind:
+        raise FactoryError(f"{iid}: the workspace is {behind} commit{'s' if behind != 1 else ''} behind its upstream: "
+                           "pull it first, so this Publish builds on what teammates have published")
     this_cycle = [f for f in trail.findings() if f.get("cycle", 0) == cycle(state)]  # earlier ones went with their delivery
     write_text(delivery, with_deferred_work(delivery.read_text(encoding="utf-8"), this_cycle))
     record = read_json(trail.file("publish.json"), {"targets": {}})
-    for target in targets(trail):
+    wanted = targets(trail)
+    record["targets"] = {t: info for t, info in record["targets"].items() if t in wanted or info["status"] == "ok"}
+    for target in wanted:
         record["targets"].setdefault(target, {"status": "pending"})
+    date = record.setdefault("dates", {}).setdefault(str(cycle(state)), today())
+    ledgers = {app: techrecord.load_ledger(cfg, app, skip=iid) for _, _, app in _app_targets(record)}
+    problems = [p for app, ledger in ledgers.items() for p in conflicts(trail, app, ledger, record)]
+    if problems:
+        write_json(trail.file("publish.json"), record)
+        raise FactoryError(f"{iid}: cannot publish yet:\n  - " + "\n  - ".join(problems))
+    pages: dict[str, list[dict[str, Any]]] = {}
+    for target, kind, app in _app_targets(record):
+        ledger = ledgers[app]
+        techrecord.apply_delivery(trail, ledger, app, date, reconciled=record.get("reconciled", {}).get(app))
+        merged = {}
+        for repo in sorted(r for r, info in cfg.repos.items() if info["app"] == app and info.get("api_spec")):
+            merged[repo] = techrecord.merged_spec(cfg, repo, state)
+            if merged[repo]:
+                techrecord.update_api(ledger, merged[repo], iid, date)
+        built = techrecord.build(trail, app, ledger, merged)
+        techrecord.save_ledger(cfg, app, ledger)
+        techrecord.save_manifest(cfg, iid, app, kind, built)
+        written = ledger["pages"][kind]
+        pages[app] = [{"key": p.key, "title": p.title, "parent": p.parent,
+                       "action": "unchanged" if written.get(p.key, {}).get("digest") == p.digest else "write"}
+                      for p in built]
+        record["targets"][target]["pages"] = sum(1 for p in pages[app] if p["action"] == "write")
     write_json(trail.file("publish.json"), record)
-    return record
+    commits.commit_paths(cfg, [techrecord.ledger_file(cfg, app) for app in ledgers],
+                         f"{iid}: Technical Record of {', '.join(sorted(ledgers))} planned" if ledgers else "")
+    return {**record, "pages": pages}
+
+
+def _pending(trail: Trail, app: str, kind: str) -> list[techrecord.Page]:
+    cfg = trail.cfg
+    ledger = techrecord.load_ledger(cfg, app)
+    written = ledger["pages"][kind]
+    return [p for p in techrecord.load_manifest(cfg, trail.id, app) if written.get(p.key, {}).get("digest") != p.digest]
+
+
+def _ledgers(cfg) -> Any:
+    cache: dict[str, dict[str, Any]] = {}
+
+    def get(app: str) -> dict[str, Any]:
+        if app not in cache:
+            cache[app] = techrecord.load_ledger(cfg, app)
+        return cache[app]
+    return get
+
+
+def _confluence_target(trail: Trail, app: str) -> None:
+    record = read_json(trail.file("publish.json"), {"targets": {}})
+    if f"confluence:{app}" not in record["targets"]:
+        raise FactoryError(f"{trail.id} has no Publish target confluence:{app} (run 'factoryctl publish plan {trail.id}')")
+
+
+def next_page(trail: Trail, app: str) -> dict[str, Any]:
+    """The next page the stage writes to Confluence, parents first: its title, its parent's page ID, the page ID to
+    update (none: find it under the parent by its exact title, or create it), and the body to send."""
+    cfg = trail.cfg
+    _confluence_target(trail, app)
+    pending = _pending(trail, app, "confluence")
+    if not pending:
+        return {"done": True, "app": app,
+                "next": f"factoryctl publish mark {trail.id} confluence:{app} ok"}
+    page = pending[0]
+    ledgers = _ledgers(cfg)
+    written = ledgers(app)["pages"]["confluence"]
+    parent_id = cfg.root_page(app) if page.parent == "" else written.get(page.parent, {}).get("id")
+    if not parent_id:
+        raise FactoryError(f"the parent of {page.key} ({page.parent}) has no page yet; write it first")
+    out = {"done": False, "app": app, "key": page.key, "title": page.title, "parent_id": parent_id,
+           "page_id": written.get(page.key, {}).get("id"), "remaining": len(pending),
+           "html": techrecord.confluence_html(cfg, page, ledgers)}
+    if cfg.get("publish", "diagrams") == "image":
+        out["diagrams"] = [{"name": f"diagram-{n}.png",
+                            "source": str(techrecord.diagram_source(cfg, trail.id, app, page.key, n).relative_to(cfg.root))}
+                           for n in range(1, len(page.diagrams) + 1)]
+    return out
+
+
+def body(trail: Trail, app: str, key: str, media: dict[str, tuple[str, str]]) -> str:
+    """A page's body again, with the attached diagram images (publish.diagrams = image)."""
+    page = next((p for p in techrecord.load_manifest(trail.cfg, trail.id, app) if p.key == key), None)
+    if page is None:
+        raise FactoryError(f"no page {key!r} in the Publish plan of {trail.id} for {app}")
+    missing = [f"diagram-{n}.png" for n in range(1, len(page.diagrams) + 1) if f"diagram-{n}.png" not in media]
+    if missing and trail.cfg.get("publish", "diagrams") == "image":
+        raise FactoryError(f"attach and pass --media for {', '.join(missing)}")
+    return techrecord.confluence_html(trail.cfg, page, _ledgers(trail.cfg), media)
+
+
+def record_page(trail: Trail, app: str, key: str, page_id: str) -> dict[str, Any]:
+    """Record that the page with `key` was written to Confluence page `page_id` (created, adopted or updated)."""
+    cfg = trail.cfg
+    _confluence_target(trail, app)
+    if not re.fullmatch(r"\d+", page_id or ""):
+        raise FactoryError(f"--page-id must be a Confluence page ID (digits), got {page_id!r}")
+    page = next((p for p in techrecord.load_manifest(cfg, trail.id, app) if p.key == key), None)
+    if page is None:
+        raise FactoryError(f"no page {key!r} in the Publish plan of {trail.id} for {app}")
+    ledger = techrecord.load_ledger(cfg, app)
+    taken = next((k for k, v in ledger["pages"]["confluence"].items() if v["id"] == page_id and k != key), None)
+    if taken:
+        raise FactoryError(f"page {page_id} is already the page of {taken!r}; a page holds one part of the Technical Record")
+    ledger["pages"]["confluence"][key] = {"id": page_id, "title": page.title, "digest": page.digest,
+                                          "intent": trail.id, "at": now()}
+    techrecord.save_ledger(cfg, app, ledger)
+    commits.commit_paths(cfg, [techrecord.ledger_file(cfg, app)], f"{trail.id}: {app} page {page.title}")
+    left = len(_pending(trail, app, "confluence"))
+    return {"key": key, "page_id": page_id, "remaining": left,
+            "next": f"factoryctl publish next {trail.id} {app}" if left else
+                    f"factoryctl publish mark {trail.id} confluence:{app} ok"}
+
+
+def reconcile(trail: Trail, app: str, kind: str, by: str) -> dict[str, Any]:
+    """The DEV approved a whole-App diagram that merges this Intent's change with another Intent's published since."""
+    cfg = trail.cfg
+    if kind not in APP_DIAGRAMS:
+        raise FactoryError(f"only the whole-App diagrams are reconciled: {', '.join(APP_DIAGRAMS)}")
+    if by != "dev":
+        raise FactoryError("the DEV approves the merged diagram (--by dev)")
+    path = techrecord.reconciled_file(trail, kind, app)
+    if not path.is_file():
+        raise FactoryError(f"write the merged diagram to {path.relative_to(cfg.root)} first")
+    text = path.read_text(encoding="utf-8")
+    if kind == "er" and _first_statement(text) != "erDiagram":
+        raise FactoryError(f"{path.name} is an ER diagram, so it must be a Mermaid erDiagram")
+    current = techrecord.load_ledger(cfg, app, skip=trail.id)["current"].get(kind)
+    if not current or current["intent"] == trail.id:
+        raise FactoryError(f"no other Intent has published {app}'s {kind} diagram: there is nothing to merge")
+    record = read_json(trail.file("publish.json"), {"targets": {}})
+    record.setdefault("reconciled", {}).setdefault(app, {})[kind] = {
+        "with": current["intent"], "based_on": current["digest"], "digest": techrecord.digest(text), "at": now()}
+    write_json(trail.file("publish.json"), record)
+    commits.commit_trails(cfg, [trail.id], f"{trail.id}: {app} {kind} diagram merged with {current['intent']}'s")
+    return {"app": app, "kind": kind, "with": current["intent"]}
 
 
 def mark(trail: Trail, target: str, status: str, detail: str = "") -> dict[str, Any]:
@@ -75,7 +251,14 @@ def mark(trail: Trail, target: str, status: str, detail: str = "") -> dict[str, 
     record = read_json(trail.file("publish.json"))
     if not record or target not in record["targets"]:
         raise FactoryError(f"unknown Publish target '{target}' (run publish plan first)")
-    record["targets"][target] = {"status": status, "detail": detail, "at": now()}
+    kind, _, app = target.partition(":")
+    if status == "ok" and kind in ("confluence", "local"):
+        left = _pending(trail, app, kind)
+        if left:
+            raise FactoryError(f"{target} has {len(left)} page{'s' if len(left) != 1 else ''} not written yet, such as "
+                               f"{left[0].title!r}: 'factoryctl publish next {trail.id} {app}' gives the next one")
+    record["targets"][target] = {**{k: v for k, v in record["targets"][target].items() if k == "pages"},
+                                 "status": status, "detail": detail, "at": now()}
     write_json(trail.file("publish.json"), record)
     if all(t["status"] == "ok" for t in record["targets"].values()) and trail.load()["state"] == "merged":
         trail.advance("published", "dev", "every Publish target written", internal=True)
@@ -83,94 +266,53 @@ def mark(trail: Trail, target: str, status: str, detail: str = "") -> dict[str, 
     return record
 
 
+ROOT_PAGE = ("The App's own page: people write its overview here, and the factory never changes this file. "
+             "The Technical Record is beside it: [Architecture](architecture.md), [ER diagram](er-diagram.md), "
+             "[APIs](apis/index.md) and [Intents](intents/index.md).\n")
+
+
 def publish_local(trail: Trail) -> dict[str, Any]:
-    """Write the record:/local: targets; Jira and Confluence are written by the host agent."""
+    """Write the record: and local: targets; Jira and Confluence are written by the host agent."""
     record = plan(trail)
     cfg = trail.cfg
-    state = trail.load()
-    done = {}
-    for target, info in record["targets"].items():
+    done: dict[str, str] = {}
+    for target, info in list(record["targets"].items()):
         if info["status"] == "ok":
             continue
         kind, _, where = target.partition(":")
         if kind == "record":
             dest = cfg.root / where
             write_text(dest, without_history(trail.file("delivery.md").read_text(encoding="utf-8")).rstrip("\n") + "\n")
+            done[target] = str(dest.relative_to(cfg.root))
         elif kind == "local":
-            app = Path(where).stem
-            dest = cfg.root / where
-            write_text(dest, update_page(dest.read_text(encoding="utf-8") if dest.exists() else f"# {app}\n",
-                                         app_sections(trail, app)))
+            done[target] = write_local(trail, where)
         else:
             continue
-        done[target] = str(dest.relative_to(cfg.root))
         record = mark(trail, target, "ok", done[target])
     return {"written": done, "state": trail.load()["state"], "targets": record["targets"]}
 
 
-def app_sections(trail: Trail, app: str) -> dict[str, dict[str, str]]:
-    """Items per factory-owned section, keyed so republishing replaces rather than duplicates."""
+def write_local(trail: Trail, app: str) -> str:
+    """Write the App's pages under <local_dir>/<APP>/, only those that changed; the root index.md is created once and
+    then belongs to people."""
     cfg = trail.cfg
-    state = trail.load()
-    design = trail.file("design")
-    items: dict[str, dict[str, str]] = {key: {} for key, _ in SECTIONS}
-    reopen = latest_reopen(state)
-    before = reopen.get("design", {}) if reopen else {}
-    now_digests = trail.design_digests()
-
-    def changed(path: Path) -> bool:
-        """After a Reopen, only what this cycle changed is republished: an unchanged copy may be older than the page."""
-        rel = path.relative_to(trail.dir).as_posix()
-        return not reopen or before.get(rel) != now_digests.get(rel)
-
-    def text_of(path: Path) -> str:
-        return without_history(path.read_text(encoding="utf-8")).strip("\n")
-    draft = design / f"app-{app}.md"
-    if draft.is_file() and changed(draft):  # written by design only when the App had no page to read
-        items["app-overview"][app] = f"**{app}** (draft by {state['id']}; replace with a written overview)\n\n{text_of(draft)}"
-    api_dir = design / "api"
-    if api_dir.is_dir():
-        for path in sorted(p for p in api_dir.rglob("*") if p.is_file()):
-            rel = path.relative_to(api_dir)
-            repo = rel.parts[0]
-            if repo in cfg.repos and cfg.app_of(repo) == app and changed(path):
-                lang = "yaml" if path.suffix in (".yaml", ".yml") else "json" if path.suffix == ".json" else ""
-                items["api-spec"][rel.as_posix()] = f"**{rel.as_posix()}**\n\n```{lang}\n{path.read_text(encoding='utf-8').rstrip()}\n```"
-    for path in sorted(design.glob("*.mmd")) if design.is_dir() else []:
-        kind = next((k for k in DIAGRAM_KINDS.values() if path.name.startswith(k["prefix"])), None)
-        if kind is None or not changed(path):
+    folder = cfg.root / cfg.get("publish", "local_dir") / app
+    root = folder / "index.md"
+    if not root.exists():
+        write_text(root, f"# {app}\n\n{ROOT_PAGE}")
+    ledger = techrecord.load_ledger(cfg, app)
+    ledgers = _ledgers(cfg)
+    for page in techrecord.load_manifest(cfg, trail.id, app):
+        dest = folder / page.local
+        known = ledger["pages"]["local"].get(page.key, {})
+        if known.get("digest") == page.digest and dest.exists():
             continue
-        subject = path.stem[len(kind["prefix"]):]
-        diagram = f"```mermaid\n{path.read_text(encoding='utf-8').rstrip()}\n```"
-        if kind["key"] == "intent":  # flows accumulate, one item per Intent
-            key = f"{state['id']}/{path.name}"
-            items[kind["section"]][key] = f"**{key}**\n\n{diagram}"
-        elif kind["key"] == "subject" and subject or kind["key"] == "app" and subject == app:  # the current one
-            items[kind["section"]][subject] = f"**{subject}** (as of {state['id']})\n\n{diagram}"
-    decisions = design / "decisions.md"
-    if decisions.is_file() and changed(decisions):
-        items["architecture-decisions"][state["id"]] = f"**{state['id']}**: {state['title']}\n\n{nested(text_of(decisions))}"
-    prs = ", ".join(info.get("pr", "") for info in state["repos"].values() if info.get("pr"))
-    if reopen:  # a line per delivery: the earlier ones stay in the log
-        items["changelog"][f"{state['id']}/reopen-{reopen['n']}"] = \
-            f"- {state['id']} · {today()} · {state['title']} (reopen {reopen['n']}: {short_reason(reopen, 160)}) · {prs}"
-    else:
-        items["changelog"][state["id"]] = f"- {state['id']} · {today()} · {state['title']} · {prs}"
-    return items
-
-
-def nested(text: str) -> str:
-    """A design file's text set inside a factory-owned section: its top '# ' heading dropped and every other heading
-    one level deeper, so the page's own level-2 headings stay the factory's sections."""
-    lines = text.strip("\n").splitlines()
-    if lines and lines[0].startswith("# "):
-        lines = lines[1:]
-    out, fenced = [], False
-    for ln in lines:
-        if ln.lstrip().startswith("```"):
-            fenced = not fenced
-        out.append("#" + ln if not fenced and re.match(r"#{2,5} ", ln) else ln)  # never inside a code block
-    return "\n".join(out).strip("\n")
+        write_text(dest, techrecord.local_markdown(page, app, ledgers))
+        ledger["pages"]["local"][page.key] = {"id": dest.relative_to(cfg.root).as_posix(), "title": page.title,
+                                              "digest": page.digest, "intent": trail.id, "at": now()}
+    techrecord.save_ledger(cfg, app, ledger)
+    commits.commit_paths(cfg, [techrecord.ledger_file(cfg, app)], f"{trail.id}: {app} Technical Record written")
+    return folder.relative_to(cfg.root).as_posix() + "/"
 
 
 DEFERRED_BEGIN, DEFERRED_END = "<!-- factory:begin deferred-work -->", "<!-- factory:end deferred-work -->"
@@ -198,23 +340,3 @@ def with_deferred_work(text: str, findings: list[dict[str, Any]]) -> str:
         start, stop = text.index(DEFERRED_BEGIN), text.index(DEFERRED_END) + len(DEFERRED_END)
         return text[:start] + block + text[stop:]
     return text.rstrip("\n") + f"\n\n## Deferred Work\n\n{block}\n"
-
-
-ITEM_RE = re.compile(r"<!-- factory:item (.+?) -->\n(.*?)\n<!-- /factory:item -->", re.S)
-
-
-def update_page(text: str, sections: dict[str, dict[str, str]]) -> str:
-    """Replace only factory-owned items; everything outside the markers is left as it was."""
-    for key, heading in SECTIONS:
-        begin, end = f"<!-- factory:begin {key} -->", f"<!-- factory:end {key} -->"
-        if begin not in text:
-            if not sections.get(key):
-                continue  # don't add an empty section the page never had
-            text = text.rstrip("\n") + f"\n\n## {heading}\n\n{begin}\n{end}\n"
-        start = text.index(begin) + len(begin)
-        stop = text.index(end, start)
-        existing = {m.group(1): m.group(2) for m in ITEM_RE.finditer(text[start:stop])}
-        existing.update(sections.get(key, {}))
-        body = "\n".join(f"<!-- factory:item {k} -->\n{v}\n<!-- /factory:item -->" for k, v in existing.items())
-        text = text[:start] + ("\n" + body + "\n" if body else "\n") + text[stop:]
-    return text

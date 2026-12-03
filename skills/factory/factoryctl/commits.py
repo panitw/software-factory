@@ -26,7 +26,7 @@ def secret_matches(cfg: "Config", folders: list[Path]) -> list[str]:
     patterns = [re.compile(p) for p in cfg.gate_rules()["secret_patterns"]]
     found = []
     for folder in folders:
-        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        for path in [folder] if folder.is_file() else sorted(p for p in folder.rglob("*") if p.is_file()):
             try:
                 text = path.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
@@ -40,33 +40,37 @@ def secret_matches(cfg: "Config", folders: list[Path]) -> list[str]:
 
 def commit_trails(cfg: "Config", ids: list[str], message: str) -> None:
     """Commit the trails of `ids` in the workspace repo, leaving anything else staged as it was."""
-    root = cfg.root
-    if not gitutil.is_repo(root):
-        return
     folders = [cfg.factory_dir / "intents" / i for i in ids if (cfg.factory_dir / "intents" / i).is_dir()]
-    if not folders:
+    commit_paths(cfg, folders, message)
+
+
+def commit_paths(cfg: "Config", paths: list[Path], message: str) -> None:
+    """Commit these workspace files and folders (Intent Trails, Technical Record ledgers), and nothing else."""
+    root = cfg.root
+    paths = [p for p in paths if p.exists()]
+    if not paths or not message or not gitutil.is_repo(root):
         return
-    rels = [f.relative_to(root).as_posix() for f in folders]
-    ignored = [r for r in rels if _git(root, "check-ignore", "-q", r + "/").returncode == 0]
+    rels = [p.relative_to(root).as_posix() for p in paths]
+    ignored = [r for r in rels if _git(root, "check-ignore", "-q", r + ("/" if (root / r).is_dir() else "")).returncode == 0]
     if ignored:
         WARNINGS.append(f"not committed: {', '.join(ignored)} is gitignored by an older factory block in "
                         ".gitignore; run /factory init (factoryctl workspace init) to commit Intent Trails")
         return
     try:
-        secrets = secret_matches(cfg, folders)
+        secrets = secret_matches(cfg, paths)
     except FactoryError as exc:
         WARNINGS.append(f"not committed: cannot read the Gate Rules' secret patterns ({exc})")
         return
     if secrets:
-        WARNINGS.append("not committed, because a trail file holds a secret: " + "; ".join(secrets) +
-                        ". Remove it; the next transition commits the trail")
+        WARNINGS.append("not committed, because a file holds a secret: " + "; ".join(secrets) +
+                        ". Remove it; the next transition commits it")
         return
     added = _git(root, "add", "-A", "--", *rels)
     if added.returncode != 0:
         WARNINGS.append(f"not committed: git add failed: {added.stderr.strip()[:300]}")
         return
     if _git(root, "diff", "--cached", "--quiet", "--", *rels).returncode == 0:
-        return  # nothing new in the trail
+        return  # nothing new
     done = _git(root, "commit", "--quiet", "--only", "-m", message, "--", *rels)
     if done.returncode != 0:
         WARNINGS.append(f"not committed: git commit failed: {(done.stderr or done.stdout).strip()[:300]}")

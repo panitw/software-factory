@@ -136,14 +136,18 @@ _Avoid_: Iteration, round
 The working and audit record of one **Intent**'s journey through the **Development Loop**: its analysis, solution, **Development Tasks**, **Findings** and **Verdicts**. It is kept in the **Factory Workspace** after **Publish**.
 
 **Design Artifact**:
-A lasting design output of an **Intent**, such as an API spec, a diagram or an architecture decision; its permanent home is the affected **App**'s page.
+A lasting design output of an **Intent**, such as an API spec, a diagram or an architecture decision; its permanent home is the affected **App**'s **Technical Record**.
 _Avoid_: Design doc
 
 **Delivery Record**:
 The permanent summary of an accepted **Intent**, written to its **Story**.
 
+**Technical Record**:
+The tree of pages under one **App**'s chosen root page that shows the App as built: its current architecture, its current ER diagram, a page per API path, and a page per **Intent** that changed it. The factory regenerates every page below the root; the root page and its text belong to people.
+_Avoid_: Tech spec, App page, design docs
+
 **Publish**:
-The final step of the **Development Loop**: writing the **Delivery Record** to the **Story** and the **Design Artifacts** to each affected **App**'s page, after the code has merged.
+The final step of the **Development Loop**: writing the **Delivery Record** to the **Story** and the **Design Artifacts** to each affected **App**'s **Technical Record**, after the code has merged.
 _Avoid_: Sync, export
 
 ## Knowledge
@@ -153,7 +157,7 @@ Enterprise-wide technology governance: architecture standards, security rules an
 _Avoid_: Standards doc, guidelines
 
 **App**:
-A business application owned by the factory's teams, made up of one or more repositories that share the App's name as a prefix (App VRM → `vrm-*`); each App has its own Confluence page.
+A business application owned by the factory's teams, made up of one or more repositories that share the App's name as a prefix (App VRM → `vrm-*`); each App has its own **Technical Record**.
 _Avoid_: Component, application, service, system
 
 **Base Branch**:
@@ -161,7 +165,7 @@ The branch of an **App** repository that an **Intent**'s work starts from and it
 _Avoid_: Default branch (the hosting service's setting, which may differ), main branch, target branch
 
 **Existing Apps KB**:
-The description of each **App**'s purpose, structure and integrations, used for impact analysis.
+The description of each **App**'s purpose, structure and integrations, used for impact analysis; it is read from the App's **Technical Record**.
 _Avoid_: System docs, app catalogue
 
 **Gate Rules**:

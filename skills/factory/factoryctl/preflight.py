@@ -286,7 +286,8 @@ def _knowledge(r: Report, cfg: cfgmod.Config) -> None:
         exists = (cfg.root / rel).is_dir()
         r.add("knowledge", "app-pages", exists,
               f"{rel}/" if exists else f"{rel}/ doesn't exist yet: design writes an App overview from the code",
-              f"put each App's page at {rel}/<APP>.md, or let Publish create them", required=False)
+              f"write each App's overview at {rel}/<APP>/index.md, the root of its Technical Record, or let Publish "
+              "create the rest", required=False)
 
 
 def atlassian_needed(cfg: cfgmod.Config) -> dict[str, bool]:
@@ -298,7 +299,7 @@ def atlassian_needed(cfg: cfgmod.Config) -> dict[str, bool]:
 def _atlassian(r: Report, cfg: cfgmod.Config) -> None:
     need = atlassian_needed(cfg)
     if not (need["jira"] or need["confluence"]):
-        r.skip("atlassian", "atlassian", "markdown Source Issues and local App pages: no Jira or Confluence")
+        r.skip("atlassian", "atlassian", "markdown Source Issues and local Technical Records: no Jira or Confluence")
         return
     uses = " and ".join(k.capitalize() for k, v in need.items() if v)
     site = cfg.get("sources", "atlassian_site")
@@ -314,15 +315,17 @@ def _atlassian(r: Report, cfg: cfgmod.Config) -> None:
         r.agent("jira-ac-field", f"Jira has a field named '{field}'",
                 "fix [sources] jira_ac_field, or remove it to read ACs from the description")
     if need["confluence"]:
-        missing = [a["name"] for a in cfg.apps if not str(a["confluence_page_id"]).strip()]
-        r.add("atlassian", "confluence-pages", not missing,
-              "every App has a confluence_page_id" if not missing else f"no confluence_page_id for {', '.join(missing)}",
+        missing = [a["name"] for a in cfg.apps if not cfg.root_page(a["name"])]
+        r.add("atlassian", "confluence-roots", not missing,
+              "every App has the root page of its Technical Record" if not missing
+              else f"no confluence_root for {', '.join(missing)}",
               "run /factory init to choose each App's page")
         for app in cfg.apps:
-            if str(app["confluence_page_id"]).strip():
-                r.agent(f"confluence-page:{app['name']}",
-                        f"Confluence page {app['confluence_page_id']} ({app['name']}) is readable",
-                        f"fix confluence_page_id for {app['name']}, or ask for access to the page")
+            if cfg.root_page(app["name"]):
+                r.agent(f"confluence-root:{app['name']}",
+                        f"Confluence page {cfg.root_page(app['name'])}, the root of {app['name']}'s Technical Record, "
+                        "is readable",
+                        f"fix confluence_root for {app['name']}, or ask for access to the page")
     r.notes.append("write access to Jira and Confluence is not checked: it is first used at Publish")
 
 

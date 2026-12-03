@@ -173,6 +173,8 @@ class Trail:
         if settles:
             self._settle_escalation(state, to, note.strip())
         state.update(record or {})
+        if to == "solution-proposed":
+            state["read_diagrams"] = self.read_diagrams()
         if to == "solution-approved":
             state["plan_fingerprint"] = self.plan_fingerprint()
             state["content_fingerprint"] = self.content_fingerprint()
@@ -239,6 +241,15 @@ class Trail:
         if parent and parent.load()["state"] == "published":
             parent.advance("broken-down", "ai", f"Child Intent {self.id} reopened", internal=True)
         return state
+
+    def read_diagrams(self) -> dict[str, dict[str, str | None]]:
+        """The digest of each planned App's current component and ER diagram in its Technical Record, as design
+        proposes the solution: Publish compares them, to find another Intent's change made since (ADR-0009)."""
+        from . import techrecord  # techrecord builds on this module
+        plan = read_json(self.file("plan.json"), {})
+        repos = [e.get("name") for e in plan.get("repos", []) if isinstance(e, dict)] if isinstance(plan, dict) else []
+        apps = sorted({self.cfg.app_of(r) for r in repos if r in self.cfg.repos})
+        return techrecord.read_digests(self.cfg, apps)
 
     def branch(self, state: dict[str, Any]) -> str:
         """The Intent branch of this cycle: a reopened cycle's gets -r<n>, as the merged branch may still exist."""
@@ -638,38 +649,115 @@ class Trail:
         return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self)
 
 
-# The diagram kinds of a Technical Solution: their file prefix, App page section, and what keys an item there
-# ("intent": one per Intent, so they accumulate; "subject": the entity in state-<entity>.mmd; "app": one per App).
+# The diagram kinds of a Technical Solution and their file prefixes. Scope says where a diagram lives in the Technical
+# Record: "intent" diagrams only on the Intent's page (a sequence diagram tied to an API method also on that path's
+# page); "subject" is the entity in state-<entity>.mmd, the current one on the Architecture page; "app" is the whole
+# App's diagram, named for the App, and the current one on the Architecture or ER diagram page.
+# "data model" (data-<APP>.mmd) is the name the ER diagram had before v2.1, still read in older trails.
 DIAGRAM_KINDS = {
-    "sequence": {"prefix": "sequence-", "section": "sequence-diagrams", "key": "intent"},
-    "activity": {"prefix": "activity-", "section": "activity-diagrams", "key": "intent"},
-    "state": {"prefix": "state-", "section": "state-diagrams", "key": "subject"},
-    "component": {"prefix": "component-", "section": "component-diagrams", "key": "app"},
-    "data model": {"prefix": "data-", "section": "data-model", "key": "app"},
+    "sequence": {"prefix": "sequence-", "scope": "intent"},
+    "activity": {"prefix": "activity-", "scope": "intent"},
+    "state": {"prefix": "state-", "scope": "subject"},
+    "component": {"prefix": "component-", "scope": "app"},
+    "er": {"prefix": "er-", "scope": "app"},
+    "data model": {"prefix": "data-", "scope": "app", "same_as": "er"},
 }
+HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE")
+API_CELL_RE = re.compile(r"^(\S+)\s+([A-Za-z]+)\s+(/\S*)$")
+NO_API = {"", "-", "–", "—", "none", "n/a"}
+
+
+def diagram_kind(name: str) -> tuple[str, str]:
+    """(kind, subject) of a diagram file name, with 'data model' read as 'er'; ("", "") when no kind matches."""
+    for kind, info in DIAGRAM_KINDS.items():
+        if name.startswith(info["prefix"]) and name.endswith(".mmd"):
+            return info.get("same_as", kind), name[len(info["prefix"]):-len(".mmd")]
+    return "", ""
+
+
+def _first_statement(text: str) -> str:
+    """The first line of a Mermaid file that isn't blank, a %% comment or front matter."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    i = 0
+    if lines and lines[0].strip() == "---":
+        i = next((n for n in range(1, len(lines)) if lines[n].strip() == "---"), len(lines)) + 1
+    return next((ln.strip() for ln in lines[i:] if ln.strip() and not ln.strip().startswith("%%")), "")
 
 
 def diagram_problems(t: Trail) -> list[str]:
-    """The diagrams listed under '## Diagrams' in solution.md are exactly the .mmd files in design/,
-    each named for its type. Whether a diagram was required is for Technical Review, not the helper."""
+    """The diagrams listed under '## Diagrams' in solution.md are exactly the .mmd files in design/, each named for
+    its type. A whole-App diagram is named for an App and has a What changed list in design/changes.md; an ER diagram
+    is a Mermaid erDiagram; a diagram tied to an API method is a sequence diagram of a method in that repo's spec.
+    Whether a diagram was required is for Technical Review, not the helper."""
     design = t.file("design")
     files = {f"design/{p.name}" for p in design.glob("*.mmd")} if design.is_dir() else set()
     rows = section_table(t.file("solution.md"), "Diagrams", ("file",)) or []
     if rows and "type" not in rows[0]:
         return ["the Diagrams table in solution.md needs a Type column"]
-    listed = {(r["_first"] if r["_first"].startswith("design/") else f"design/{r['_first']}"): r["type"].lower()
-              for r in rows}
+    listed = {(r["_first"] if r["_first"].startswith("design/") else f"design/{r['_first']}"): r for r in rows}
     problems: list[str] = []
-    for name, kind in listed.items():
+    changes = _changes_sections(design / "changes.md")
+    apps = {a["name"] for a in t.cfg.apps}
+    for name, row in listed.items():
+        kind = row["type"].lower()
         if name not in files:
             problems.append(f"{name} is listed under Diagrams but missing from the trail")
-        prefix = DIAGRAM_KINDS[kind]["prefix"] if kind in DIAGRAM_KINDS else None
-        if prefix is None:
-            problems.append(f"{name} has type {kind!r}; the types are {', '.join(DIAGRAM_KINDS)}")
-        elif not Path(name).name.startswith(prefix):
-            problems.append(f"{name} is a {kind} diagram, so its file name starts with '{prefix}'")
+        info = DIAGRAM_KINDS.get(kind)
+        if info is None:
+            problems.append(f"{name} has type {kind!r}; the types are {', '.join(k for k in DIAGRAM_KINDS if k != 'data model')}")
+            continue
+        file = Path(name).name
+        if not file.startswith(info["prefix"]):
+            problems.append(f"{name} is a {kind} diagram, so its file name starts with '{info['prefix']}'")
+            continue
+        subject = file[len(info["prefix"]):-len(".mmd")]
+        if info["scope"] == "app":
+            if subject not in apps:
+                problems.append(f"{name} is the whole App's {kind} diagram, so it is named for an App in factory.toml "
+                                f"({info['prefix']}<APP>.mmd), not {subject!r}")
+            if not changes.get(file):
+                problems.append(f"{name} needs its What changed list under '## {file}' in design/changes.md: what this "
+                                "Intent added, changed or removed in the whole App's diagram")
+        if info.get("same_as", kind) == "er" and name in files and _first_statement(
+                (design / file).read_text(encoding="utf-8")) != "erDiagram":
+            problems.append(f"{name} is an ER diagram, so it must be a Mermaid erDiagram")
+        api = row.get("api", "").strip("` ")
+        if api.lower() not in NO_API:
+            problems += _api_cell_problems(t, name, kind, api)
     problems += [f"{name} is not listed under '## Diagrams' in solution.md" for name in sorted(files - set(listed))]
     return problems
+
+
+def _changes_sections(path: Path) -> dict[str, str]:
+    text = without_history(path.read_text(encoding="utf-8")) if path.is_file() else ""
+    return {m.group(1).strip("` "): m.group(2).strip()
+            for m in re.finditer(r"^##\s+(.+?)\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)}
+
+
+def _api_cell_problems(t: Trail, name: str, kind: str, api: str) -> list[str]:
+    from . import openapi  # only here: openapi is used for this one check
+    if kind != "sequence":
+        return [f"{name} is a {kind} diagram; only a sequence diagram is tied to an API method"]
+    m = API_CELL_RE.match(api)
+    if not m:
+        return [f"{name}: the API column is '<repo> <METHOD> <path>', such as 'pay-api POST /payments', not {api!r}"]
+    repo, method, path = m.group(1), m.group(2).upper(), m.group(3)
+    spec = t.cfg.repos.get(repo, {}).get("api_spec")
+    if repo not in t.cfg.repos or not spec:
+        return [f"{name}: {repo!r} is not a repo with an api_spec in factory.toml"]
+    if method not in HTTP_METHODS:
+        return [f"{name}: {method!r} is not an HTTP method"]
+    copy = t.file("design") / "api" / repo / Path(spec).name
+    source = copy if copy.is_file() else t.cfg.repo_path(repo) / spec
+    if not source.is_file():
+        return [f"{name}: {repo} has no {spec} to check {method} {path} against"]
+    paths = openapi.parse(source.read_text(encoding="utf-8"), spec).paths
+    if paths is None:
+        return []  # a spec the helper can't read: Technical Review checks the method
+    if method.lower() not in (paths.get(path).methods if path in paths else {}):
+        where = "this Intent's copy of " if copy.is_file() else ""
+        return [f"{name}: {method} {path} is not in {where}{repo}'s {spec}"]
+    return []
 
 
 def coverage_problems(t: Trail, changes: dict[str, list[str]]) -> list[str]:

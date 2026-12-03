@@ -1,4 +1,4 @@
-{{No top-level heading: Publish places this under the page's "App overview (draft, generated from code)" section. Cite a repo/path:line for each claim.}}
+{{No top-level heading: Publish places this under "App overview (draft)" on the App's Architecture page, until people write the App's overview on its root page. Cite a repo/path:line for each claim.}}
 
 ### Purpose
 
