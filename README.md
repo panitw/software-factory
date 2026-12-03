@@ -1,4 +1,4 @@
-# Software Factory v2.0: the Development Loop as agent skills
+# Software Factory v2.1: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v2.0-development-loop.md](docs/spec/v2.0-development-loop.md).
+- **Design:** [docs/spec/v2.1-development-loop.md](docs/spec/v2.1-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -72,10 +72,10 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 - **Stops** for the DEV to approve the split.
 
 **3. Design: what exactly will change?**
-- **Impact Analysis** reads each affected App's Confluence page and code, and records the commit each repo was read at.
+- **Impact Analysis** reads each affected App's Technical Record and code, and records the commit each repo was read at.
 - **The Technical Solution** (`solution.md`) is written against the organisation's Tech Gov knowledge base. It includes:
   - **Boundaries:** the Always and Never rules that build must follow
-  - **Design Artifacts** in `design/`: the API spec, and Mermaid diagrams (sequence, state, activity, component, data model), each required when its trigger fires
+  - **Design Artifacts** in `design/`: the API spec, and Mermaid diagrams (sequence, state, activity, component, ER), each required when its trigger fires. Component and ER diagrams show the whole App after the change, with a list of what changed
 - **Development Tasks** (`plan.json`) are ordered tasks, each naming its repos, files, action and the `AC-n` it serves. The plan also lists the allowed paths and any approved dependency changes.
 - **AI Technical Review** checks the solution against the Tech Gov rules, preferably in a fresh context, for up to `max_review_rounds` rounds.
 - **Stops** for the DEV to approve the solution.
@@ -113,13 +113,19 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 
 **6. Publish: keep the record.** Once every PR has merged and the DEV says yes:
 - **In Jira:** it adds the Delivery Record as a comment on the issue, and never edits the description.
-- **In Confluence:** it updates the factory-owned sections of each App's page: API spec, diagrams, architecture decisions and change log.
-- **Without Jira and Confluence,** it writes the same content to local files.
+- **In Confluence:** it updates each App's **Technical Record**, a tree of pages under a root page the team chooses for the App when it is added ([ADR-0009](docs/adr/0009-technical-record-replaces-the-app-page.md)):
+  - **Architecture:** the current component diagram, state diagrams, architecture decisions and change log
+  - **ER diagram:** the App's current ER diagram
+  - **APIs:** a page per service, and under it a page per API path with all its methods and their sequence diagrams, read from the merged spec
+  - **Intents:** a page per Intent, with its component, ER, sequence and API changes
+
+  The factory owns every page below the root and writes only the ones that changed. The root page belongs to people. Nothing is ever deleted: a removed API path keeps its page, marked `[DELETED]`.
+- **Without Jira and Confluence,** it writes the same pages as local Markdown files.
 
 **Reopen: correct a delivered Intent.** Someone outside the loop, such as UAT, an auditor or a production user, may find that a technical decision behind a merged or published Intent was wrong. The DEV runs `/factory PAY-123 reopen`, with no new Story:
 - **It asks** what is wrong, which decision it was and who found it.
 - **The same Intent goes back to design.** The earlier delivery is kept in the trail, and every document the correction changes records it in a `## Change history` table, which the helper checks.
-- **The DEV approves the corrected solution,** and it is built on new `-r<n>` branches, reviewed and published again. The App page's change log gets a reopen line.
+- **The DEV approves the corrected solution,** and it is built on new `-r<n>` branches, reviewed and published again. The Intent's page gets a section for the new delivery, and the change log a reopen line.
 - **In Jira, on the DEV's yes,** the issue moves to `jira_reopen_status` (such as "In Progress") and gets a comment ([ADR-0008](docs/adr/0008-reopen-moves-the-jira-status.md)).
 
 A wrong business decision isn't a Reopen: the PO corrects it as a new Story ([ADR-0007](docs/adr/0007-reopen-keeps-the-same-intent.md)).
@@ -289,7 +295,7 @@ factoryctl status [ID]              # each Intent's state and what it waits on
 - **Gate Rules come from the organisation's Tech Gov KB.** A workspace can tighten them, never loosen them.
 - **The approved plan is frozen.** After the DEV approves the Technical Solution, any change to the repos, paths, dependencies or Development Tasks in `plan.json` fails the Quality Gate.
 - **The DEV gives the Output Review Verdict** (accept or reject), after agreeing it with the PO, BA and QA outside the factory.
-- **Publish happens only after merge.** It writes the Delivery Record to Jira, and updates only the factory-owned sections of each App's Confluence page ([ADR-0003](docs/adr/0003-jira-and-confluence-are-the-record.md)).
+- **Publish happens only after merge.** It writes the Delivery Record to Jira, and regenerates the pages of each App's Technical Record below the root page, never the root itself ([ADR-0003](docs/adr/0003-jira-and-confluence-are-the-record.md), [ADR-0009](docs/adr/0009-technical-record-replaces-the-app-page.md)).
 - **No credentials are stored.** Jira and Confluence are reached only through the agent's Atlassian MCP.
 - **Code runs on the developer's machine.** There's no Docker sandbox, so turning on your agent's own sandbox is recommended.
 

@@ -14,9 +14,9 @@ The commit each repo was read at: after `git -C <repo> fetch origin <Base Branch
 |---|---|---|---|
 | {{APP}} | {{repo}} | {{write / read}} | {{what changes, or "none"}} |
 
-## App pages read
+## Technical Record read
 
-- {{APP}}: {{Confluence page id, or publish.local_dir/APP.md}}, {{last change-log entry, or "no page: draft written to design/app-APP.md"}}
+- {{APP}}: {{root page id and the pages read, or publish.local_dir/APP/}}, {{last change-log entry, or "no overview on the root: draft written to design/app-APP.md"}}
 
 ## Existing behaviour this builds on
 

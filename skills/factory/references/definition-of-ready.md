@@ -23,7 +23,7 @@ An **Intent** passes Intent Verification only when every item below is `OK`, `AS
 | 1 | Goal / user value | Who needs what, and why, fits in 1–2 sentences | Summary, description or Background, parent Epic | BLOCKER |
 | 2 | Acceptance criteria | Each criterion is an observable, testable business statement the PO would recognise. No "works properly". The precise inputs and outcomes go in the Edge-Case Matrix | Acceptance criteria field or section, comments | BLOCKER |
 | 3 | Scope boundary | What's in and what's explicitly out is clear. No "etc." hiding work | Description, linked issues | CLARIFY (BLOCKER if an AC depends on it) |
-| 4 | Target system | It's known which Apps and repos change | Components and labels, the App pages, a code search | CLARIFY; the code usually settles it |
+| 4 | Target system | It's known which Apps and repos change | Components and labels, the Technical Records, a code search | CLARIFY; the code usually settles it |
 | 5 | API contract | For API work: method, path, request and response fields with types, error codes, auth, or a pointer to an OpenAPI spec | Attachments, the repo's existing OpenAPI files | BLOCKER for new or changed public endpoints |
 | 6 | Data | The source and target of every field are known (table and column, or upstream system). Schema changes are identified | DB migration repo, existing models | BLOCKER if a schema change or data source is unknown |
 | 7 | Business rules & validation | Calculations, thresholds, statuses and validation rules are written down, with examples | Business logic section, description, BRS, comments | BLOCKER |
