@@ -12,6 +12,96 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
 
+## Install
+
+Inside your Factory Workspace (a new or existing git repo):
+
+```bash
+npx skills add panitw/software-factory
+```
+
+This installs every skill in `skills/` into the workspace and registers the short `/factory` command. It works with any agent that supports `SKILL.md` skills. Commit the install (`.agents/skills/`, `.claude/skills/`, `skills-lock.json`), so everyone who clones the workspace has `/factory` at the same version. Upgrade with `npx skills update -p`.
+
+Other options for Claude Code:
+- **As a plugin:** `/plugin install software-factory --marketplace panitw/software-factory`. Plugin skills are namespaced, so the command becomes `/software-factory:factory`.
+- **Without installing:** `claude --plugin-dir /path/to/software-factory`.
+
+**Requirements:**
+- Python 3.11 or newer, standard library only
+- git
+- `gh`, when the workspace uses GitHub
+- the official Atlassian MCP connected in your agent, when the workspace uses Jira or Confluence
+
+`/factory init` checks all of these.
+
+## Getting started: `/factory init`
+
+`/factory init` is the one command to remember. To join a team that already has a workspace:
+
+```bash
+git clone --recurse-submodules <workspace-repo>
+code <workspace-folder>          # open the folder itself: the App repos are inside it
+> /factory init
+```
+
+Everyone runs `/factory init` once on their own machine, and can run it again at any time to re-check. It never overwrites anything.
+
+1. **Basic checks:**
+   - Python 3.11 or newer
+   - git
+   - `git config user.name` and `user.email`
+   - the folder is a git repo
+2. **Set up what's missing:**
+   - **The first run for a workspace,** usually by the tech lead, creates `factory.toml` and goes through the settings one group at a time, including the Base Branch that work starts from, such as `develop`. The Atlassian site, the Jira acceptance-criteria field and each App's Technical Record root page are chosen from what the MCP finds. Then it adds the Apps.
+   - **Every run** clones any App repo that's missing and puts each clean repo on its Base Branch, up to date with `origin`. A repo with uncommitted changes, or in the middle of an Intent, is left alone and reported.
+   - **Test and lint gates.** Every repo the factory changes needs them, or its changes could never pass the Quality Gate. This covers a `read` repo that an Intent's plan will change. For each repo without them, init asks "May I set up test and lint for `<repo>`?":
+     - **If the repo has its own tooling,** init adds gates that run it.
+     - **If it has none,** init adds a minimal setup on a local `factory/gates` branch, for you to review and merge.
+3. **Checks that depend on the configuration:**
+   - each repo is cloned, has its Base Branch, and is checked out on it
+   - the gate commands' tools are installed
+   - the Tech Gov KB can be read
+   - `gh` is signed in and can see the org
+   - the Atlassian MCP is signed in, can reach the site, and can read each App's root page
+
+Each check is reported as ✓ passed, ✗ must fix, ! warning, or – not needed, with a one-line fix. A check is required only when the configuration needs it.
+
+`--deep` also runs each write repo's tests and lint once on its base branch.
+
+## Usage
+
+Run `/factory` inside a Factory Workspace:
+
+```
+/factory init [--deep]                 check this machine and workspace, and set up what's missing
+/factory add-app PAY                   add an App's repos
+/factory PAY-123 [PAY-124 …]           start or resume (Story paths work too: stories/PAY-1.md)
+/factory epic PAY-100                  every issue in the epic, in Jira rank order
+/factory PAY-123 <reply>               answer questions, approve, or ask for changes ("approved")
+/factory PAY-123 accept | reject: <reason>
+/factory PAY-123 publish
+/factory PAY-123 reopen                a technical decision proved wrong after delivery
+/factory status
+```
+
+- **Plain language works too.** If a request is ambiguous, the factory asks first.
+- **It keeps going** until an Intent waits on a person, then says who it waits on and what comes next.
+- **Every call checks** whether accepted PRs have merged, and offers to publish them.
+
+## Try the demo
+
+The demo runs offline: no Jira, Confluence or GitHub.
+
+```bash
+examples/demo/setup.sh /tmp/factory-demo
+cd /tmp/factory-demo/demo-workspace
+claude
+> /factory init --deep
+> /factory stories/PAY-1.md stories/PAY-2.md
+```
+
+[docs/walkthrough.md](docs/walkthrough.md) takes the demo Stories from a markdown file to `published`. It is a manual walkthrough of the skills, not automated proof that the AI behaves correctly.
+
 ## How it works
 
 The factory carries each Source Issue through the Development Loop as an **Intent**. Three ideas hold it together:
@@ -164,96 +254,6 @@ A wrong business decision isn't a Reopen: the PO corrects it as a new Story ([AD
 | Stage skills: `factory-intake`, `factory-scope`, `factory-design`, `factory-build`, `factory-accept` | ✅ |
 | Offline demo of the whole loop | ✅ |
 
-## Install
-
-Inside your Factory Workspace (a new or existing git repo):
-
-```bash
-npx skills add panitw/software-factory
-```
-
-This installs every skill in `skills/` into the workspace and registers the short `/factory` command. It works with any agent that supports `SKILL.md` skills. Commit the install (`.agents/skills/`, `.claude/skills/`, `skills-lock.json`), so everyone who clones the workspace has `/factory` at the same version. Upgrade with `npx skills update -p`.
-
-Other options for Claude Code:
-- **As a plugin:** `/plugin install software-factory --marketplace panitw/software-factory`. Plugin skills are namespaced, so the command becomes `/software-factory:factory`.
-- **Without installing:** `claude --plugin-dir /path/to/software-factory`.
-
-**Requirements:**
-- Python 3.11 or newer, standard library only
-- git
-- `gh`, when the workspace uses GitHub
-- the official Atlassian MCP connected in your agent, when the workspace uses Jira or Confluence
-
-`/factory init` checks all of these.
-
-## Try the demo
-
-The demo runs offline: no Jira, Confluence or GitHub.
-
-```bash
-examples/demo/setup.sh /tmp/factory-demo
-cd /tmp/factory-demo/demo-workspace
-claude
-> /factory init --deep
-> /factory stories/PAY-1.md stories/PAY-2.md
-```
-
-[docs/walkthrough.md](docs/walkthrough.md) takes the demo Stories from a markdown file to `published`. It is a manual walkthrough of the skills, not automated proof that the AI behaves correctly.
-
-## Usage
-
-Run `/factory` inside a Factory Workspace:
-
-```
-/factory init [--deep]                 check this machine and workspace, and set up what's missing
-/factory add-app PAY                   add an App's repos
-/factory PAY-123 [PAY-124 …]           start or resume (Story paths work too: stories/PAY-1.md)
-/factory epic PAY-100                  every issue in the epic, in Jira rank order
-/factory PAY-123 <reply>               answer questions, approve, or ask for changes ("approved")
-/factory PAY-123 accept | reject: <reason>
-/factory PAY-123 publish
-/factory PAY-123 reopen                a technical decision proved wrong after delivery
-/factory status
-```
-
-- **Plain language works too.** If a request is ambiguous, the factory asks first.
-- **It keeps going** until an Intent waits on a person, then says who it waits on and what comes next.
-- **Every call checks** whether accepted PRs have merged, and offers to publish them.
-
-## Getting started: `/factory init`
-
-`/factory init` is the one command to remember. To join a team that already has a workspace:
-
-```bash
-git clone --recurse-submodules <workspace-repo>
-code <workspace-folder>          # open the folder itself: the App repos are inside it
-> /factory init
-```
-
-Everyone runs `/factory init` once on their own machine, and can run it again at any time to re-check. It never overwrites anything.
-
-1. **Basic checks:**
-   - Python 3.11 or newer
-   - git
-   - `git config user.name` and `user.email`
-   - the folder is a git repo
-2. **Set up what's missing:**
-   - **The first run for a workspace,** usually by the tech lead, creates `factory.toml` and goes through the settings one group at a time, including the Base Branch that work starts from, such as `develop`. The Atlassian site, the Jira acceptance-criteria field and each App's Confluence page are chosen from what the MCP finds. Then it adds the Apps.
-   - **Every run** clones any App repo that's missing and puts each clean repo on its Base Branch, up to date with `origin`. A repo with uncommitted changes, or in the middle of an Intent, is left alone and reported.
-   - **Test and lint gates.** Every repo the factory changes needs them, or its changes could never pass the Quality Gate. This covers a `read` repo that an Intent's plan will change. For each repo without them, init asks "May I set up test and lint for `<repo>`?":
-     - **If the repo has its own tooling,** init adds gates that run it.
-     - **If it has none,** init adds a minimal setup on a local `factory/gates` branch, for you to review and merge.
-3. **Checks that depend on the configuration:**
-   - each repo is cloned, has its Base Branch, and is checked out on it
-   - the gate commands' tools are installed
-   - the Tech Gov KB can be read
-   - `gh` is signed in and can see the org
-   - the Atlassian MCP is signed in, can reach the site, and can read each App's page
-
-Each check is reported as ✓ passed, ✗ must fix, ! warning, or – not needed, with a one-line fix. A check is required only when the configuration needs it.
-
-`--deep` also runs each write repo's tests and lint once on its base branch.
-
 ## Factory Workspace
 
 The factory runs from a **Factory Workspace**: a git repo that the team commits and shares. Each App repo is a git submodule at its top level ([ADR-0005](docs/adr/0005-app-repos-are-submodules-of-the-workspace.md)).
@@ -265,6 +265,7 @@ pay-workspace/
   .software-factory/
     factory.toml                  committed configuration: Apps, repos and write mode, gate commands, KBs, publish
     intents/<ID>/                 Intent Trails: working and audit record, committed by the helper (ADR-0006)
+    technical-record/<APP>.json   each App's Technical Record ledger, committed by the helper (ADR-0009)
     cache/                        KB clones (gitignored)
   .agents/skills/  .claude/skills/  skills-lock.json    the committed skill install
 ```
@@ -316,7 +317,6 @@ Since v0.4 the factory adopts several concepts from BMAD-Method's build skill. T
 | triage and its routes | Triage |
 | `deferred-work.md` | Deferred Work, offered to the PO as candidate Stories |
 | Matrix Test Audit | the `coverage` check of the Quality Gate |
-
 
 ## Repository layout
 
