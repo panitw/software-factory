@@ -112,6 +112,10 @@ _Avoid_: Tech debt, backlog item, follow-up
 **Repair Round**:
 One pass of code review, issue fixing and **Quality Gate** without a human; after a configured number of failed rounds the **Intent** is handed to a developer.
 
+**Escalation**:
+A stop during design or build at which the factory hands the DEV a decision it may not make itself: a **Technical Review** question, a review or repair cap reached, or an intent gap or flawed **Technical Solution** found in build. Each one is a round of the **Intent**'s escalation record, with the DEV's answer.
+_Avoid_: Question (alone), blocker
+
 **Output Review**:
 The human acceptance of an **Intent**, given by the developer running the factory after they have agreed the outcome with PO, BA and QA outside the factory.
 
