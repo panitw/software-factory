@@ -206,6 +206,15 @@ def run_gate(trail: Trail) -> dict[str, Any]:
     if passed:
         trail.advance("gate-passed", "ai", f"Quality Gate round {number} passed", internal=True)
     elif state["repair_rounds"] >= rules["max_repair_rounds"]:
+        trail.cap_round(
+            "build", "repair-cap",
+            f"The automatic checks still fail after {state['repair_rounds']} rounds of fixes, so the factory stopped "
+            "instead of trying again. A person needs to decide how to go on.",
+            "Read the problems below, then decide and answer with your decision:\n\n"
+            "- (a) say how to fix them (or fix them yourself), and build resumes;\n"
+            "- (b) the Technical Solution can't work as designed: say what is wrong, and design redoes it.",
+            "Open Blocking Findings:\n\n" + "\n".join(f"- {f['id']} {f['text']}" for f in trail.open_blocking())
+            + f"\n\nGate results: gates/round-{number:02d}.json")
         trail.advance("escalated", "ai", f"{state['repair_rounds']} failed Repair Rounds", internal=True)
     record["state"] = trail.load()["state"]
     return record

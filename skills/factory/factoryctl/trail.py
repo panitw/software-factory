@@ -8,9 +8,9 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import commits, erd, frontmatter, gitutil, mapping
+from . import commits, erd, escalations, frontmatter, gitutil, mapping
 from .config import Config, missing_gate_kinds
-from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, write_json
+from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, today, write_json
 
 STATES = [
     "gathered", "needs-enrichment", "verified", "broken-down", "analysed", "solution-proposed",
@@ -52,8 +52,9 @@ PARENT_ONLY_RULES = ("new-integration", "new-data-store")
 DEPENDENCY_MET = ("merged", "published")
 # Reopen (ADR-0007) takes an Intent whose code has merged back to design.
 REOPENABLE = ("merged", "published")
-# Trail markdown files without a change history: the Source Issue snapshot, and the append-only review rounds.
-UNANNOTATED = ("source.md", "tech-review.md")
+# Trail markdown files without a change history: the Source Issue snapshot, and the append-only rounds of the
+# Technical Review and of the escalations.
+UNANNOTATED = ("source.md", "tech-review.md", escalations.FILE)
 # What a Reopen clears, so the next cycle is reviewed, approved, built and judged afresh.
 CYCLE_KEYS = ("plan_fingerprint", "content_fingerprint", "reviewed_digest", "review_depth", "reviewed_trees",
               "drift_found", "drift_accepted", "escalation")
@@ -160,7 +161,7 @@ class Trail:
             raise FactoryError(f"{self.id}: cannot move to '{to}':\n  - " + "\n  - ".join(problems))
         redesign = (frm, to) == ("solution-approved", "solution-proposed")
         settles = frm == "escalated" and state.get("escalation")  # the DEV's answer to a Triage escalation
-        if (redesign or settles) and not note.strip():
+        if (redesign or frm == "escalated") and not note.strip():
             raise FactoryError(f"{self.id}: record the DEV's decision with --note "
                                + ("(why the design is redone)" if redesign else "(the answer to the escalation)"))
         if frm == "escalated" or redesign:
@@ -170,6 +171,7 @@ class Trail:
         if redesign:
             for key in ("plan_fingerprint", "content_fingerprint"):
                 state.pop(key, None)  # the approval is withdrawn: review and approve again (drift_found stays for design)
+        legacy = self._legacy_round(state) if frm == "escalated" else None  # read before settling pops `escalation`
         if settles:
             self._settle_escalation(state, to, note.strip())
         state.update(record or {})
@@ -184,6 +186,8 @@ class Trail:
             rows = breakdown_rows(self)
             state["children"] = self._create_children(state, rows)
             state["breakdown"] = rows  # the approved split; breakdown.md is only its readable copy from here on
+        if frm == "escalated":  # last, once nothing above can refuse: a retry must not answer twice
+            self._answer_escalation(state, legacy, note.strip())
         state["state"] = to
         state["history"].append({"from": frm, "to": to, "by": by, "at": now(), "note": note})
         self.save(state)
@@ -323,6 +327,8 @@ class Trail:
         if written <= len(reviews):
             raise FactoryError(f"{self.id}: append round {len(reviews) + 1} to tech-review.md ('## Round {len(reviews) + 1} · …') "
                                "before recording it")
+        if result == "question":
+            self._check_round("question")
         digest = self.solution_digest()
         if result != "question" and state.get("last_review") == "fail" and state.get("reviewed_digest") == digest:
             raise FactoryError(f"{self.id}: the last review failed and solution.md, plan.json and design/ are unchanged; "
@@ -339,6 +345,14 @@ class Trail:
         if result == "question":
             return self.advance("escalated", "ai", f"Technical Review question: {note}", internal=True)
         if result == "fail" and state["review_rounds"] >= cap:
+            self.cap_round("design", "review-cap",
+                           f"The automatic design review asked for changes {cap} times in a row, so the factory stopped "
+                           "instead of trying again. A person needs to decide how the design goes on.",
+                           "Read the last round of tech-review.md, then decide and answer with your decision:\n\n"
+                           "- (a) the review is right: say what the design must change, and design revises it;\n"
+                           "- (b) the review is wrong: say why the design stands, and it is reviewed again with your answer.",
+                           f"Last review: {note.strip() or '(no note)'}\n\nMust change before it can pass:\n\n"
+                           + (escalations.must_change(path) or "(not stated in tech-review.md)"))
             return self.advance("escalated", "ai", f"Technical Review failed {cap} rounds: {note}", internal=True)
         return state
 
@@ -443,6 +457,48 @@ class Trail:
         write_json(self.file("findings.json"), items)
         state.setdefault("escalations", []).append({**escalation, "resolution": note, "resumed_to": to, "resolved_at": now()})
 
+    # --- attachments -----------------------------------------------------
+    def attachments(self) -> list[dict[str, Any]]:
+        """The files the Source Issue attached, as intake saved them: kept out of git (ADR-0011), so source.md
+        records each one's name, size and SHA-256, which tell whether a later copy is the same file."""
+        self.load()
+        folder = self.file("attachments")
+        files = sorted(p for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else []
+        return [{"name": p.relative_to(folder).as_posix(), "size": p.stat().st_size,
+                 "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in files]
+
+    # --- escalations.md --------------------------------------------------
+    def _check_round(self, kind: str) -> None:
+        problems = escalations.round_problems(self.file(escalations.FILE), kind)
+        if problems:
+            raise FactoryError(f"{self.id}: cannot escalate:\n  - " + "\n  - ".join(problems))
+
+    def cap_round(self, stage: str, kind: str, what: str, ask: str, detail: str) -> int:
+        """The round a cap forces: the helper writes it, as no AI chose to stop."""
+        return escalations.append_round(self.file(escalations.FILE), self.load()["title"], today(), stage, kind,
+                                        what, ask, detail)
+
+    def _legacy_round(self, state: dict[str, Any]) -> dict[str, str] | None:
+        """For an Intent escalated before v2.3 (no open round in escalations.md), the round to write from what
+        state.json recorded; None when the round is there."""
+        if escalations.open_round(self.file(escalations.FILE)) is not None:
+            return None
+        last = next((h for h in reversed(state.get("history", [])) if h["to"] == "escalated"), {})
+        return {"stage": escalations.STAGES.get(last.get("from", ""), "build"),
+                "kind": f"{escalation_kind(state) or 'question'} {escalations.LEGACY}",
+                "what": "This Intent stopped before escalations.md existed, so this round was written when the DEV "
+                        f"answered. The factory recorded: {last.get('note') or '(no note)'}",
+                "ask": state["escalation"]["ask"] if state.get("escalation")
+                else waiting_on(None, state).removeprefix("DEV: ")}
+
+    def _answer_escalation(self, state: dict[str, Any], legacy: dict[str, str] | None, note: str) -> None:
+        """Append the DEV's answer to the open round of escalations.md, writing the legacy round first."""
+        path = self.file(escalations.FILE)
+        if legacy:
+            escalations.append_round(path, state["title"], today(), legacy["stage"], legacy["kind"], legacy["what"],
+                                     legacy["ask"])
+        escalations.append_answer(path, gitutil.user_name(self.cfg.root), today(), note)
+
     def escalate_groups(self, groups: list[str], ask: str) -> dict[str, Any]:
         """Take the root-cause groups Triage routed to the DEV (intent gaps or a flawed Technical Solution) to
         'escalated' together, without spending Repair Rounds on what no fix can solve."""
@@ -474,6 +530,7 @@ class Trail:
         route = "bad-plan" if "bad-plan" in routes else "intent-gap"  # a flawed solution outweighs a question
         note = f"Triage {', '.join(f'{g} ({r})' for g, r in zip(groups, routes))}: {ask}; " + \
             "; ".join(f"{f['id']} {f['text'][:120]}" for f in pending)
+        self._check_round(route)
         escalation = {"groups": groups, "route": route, "ask": ask,
                       "findings": [f["id"] for f in pending], "at": now()}
         return self.advance("escalated", "ai", note, internal=True, record={"escalation": escalation})
@@ -1209,8 +1266,32 @@ def breakdown_problems(t: Trail) -> list[str]:
     return problems
 
 
-def waiting_on(cfg: Config, state: dict[str, Any]) -> str:
+def escalation_kind(state: dict[str, Any]) -> str | None:
+    """What made an escalated Intent stop: a Triage route, a Technical Review question, or a cap."""
+    if state.get("escalation"):
+        return state["escalation"]["route"]
+    note = next((h.get("note", "") for h in reversed(state.get("history", [])) if h["to"] == "escalated"), "")
+    if note.startswith("Technical Review question"):
+        return "question"
+    if note.startswith("Technical Review failed"):
+        return "review-cap"
+    if note.endswith("failed Repair Rounds"):
+        return "repair-cap"
+    return None
+
+
+WAITING_ESCALATED = {"question": "a Technical Review question", "review-cap": "the design review cap",
+                     "repair-cap": "the repair cap"}
+
+
+def waiting_on(cfg: Config | None, state: dict[str, Any]) -> str:
     s = state["state"]
+    current = (escalations.open_round(Trail(cfg, state["id"]).file(escalations.FILE))
+               if s == "escalated" and cfg is not None and state.get("id") else None)
+    if current is not None:
+        kind = escalation_kind(state)
+        what = state["escalation"]["ask"] if state.get("escalation") else WAITING_ESCALATED.get(kind or "", "a decision")
+        return f"DEV: {what} ({escalations.FILE}, round {current.n})"
     if s == "escalated" and state.get("escalation"):
         return f"DEV: {state['escalation']['ask']}"
     if s == "escalated":

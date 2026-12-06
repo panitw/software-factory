@@ -109,10 +109,15 @@ Lenses over-report by design. Triage decides what each Finding is, and the helpe
    - **A problem only an input the contract rules out could trigger** (a type the signature forbids, a value the API spec or the validation at the boundary rejects) isn't real: record it `false`, citing the contract. But data that is already stored, or comes from another system, is reachable whatever the rule says it should be: a problem it triggers is an `intent-gap`.
    - **When unsure between `bad-plan` and `patch`, choose `bad-plan`.** A patch that quietly works around the design is the failure Triage exists to prevent.
    - **Two readings are an `intent-gap` only when they behave differently in a way the PO or QA would notice:** a different result, error, state or message for some input. When both readings produce the same behaviour, the Finding isn't real: record it `false`, with a note saying both readings behave the same, and why.
-   - **A Finding that re-raises something already settled** (an answer in `## Answers` of `intent.md`, or an earlier escalation's resolution) is `false`: cite the answer in the note.
+   - **A Finding that re-raises something already settled** (an answer in `## Answers` of `intent.md`, or the answer to an earlier round of `escalations.md`) is `false`: cite the answer in the note.
    - **A reject reason is never `false`.** It is the DEV's decision after agreeing it with PO, BA and QA; the helper refuses to mark it false. If one looks met already, route it `intent-gap` and ask the DEV what they meant.
    - **A fix that would change approved content** (an `AC-n`, a matrix row, a Boundary, a diagram, the Goal or Out of scope) is `intent-gap` or `bad-plan`, never `patch`: build can't change locked content.
-4. **Escalate the `intent-gap` and `bad-plan` groups at once, together**, before fixing anything: `factoryctl finding escalate <ID> --group <one> --group <two> --ask "<…>"`, every such group in one command (the Intent can't be escalated twice). When there are several, number the questions in `--ask`. For an intent gap, `--ask` is the question with its options and their consequences; for a bad plan, what in the Technical Solution doesn't work and what should be redone. The helper stores it in the trail, and `status` shows it as what the Intent waits on, so another session can pick it up. The Intent goes to `escalated` without spending a Repair Round. Then go to step 6.
+4. **Escalate the `intent-gap` and `bad-plan` groups at once, together**, before fixing anything. Every such group goes in one escalation, because the Intent can't be escalated twice.
+   1. **Write the round first.** Append a round to `escalations.md` in the trail, from `../factory/templates/escalations.md`, as `../factory/references/writing-for-people.md` says. Its heading is `## Round <n> · <date> · build · <type>`, where the type is `bad-plan` when any group is one, otherwise `intent-gap`.
+      - `### What happened`: what was being built and what was found, in business terms, for a reader who starts here.
+      - A `### For <role>` section for each role whose decision is needed. An intent gap usually goes to the PO or QA, through the DEV: give the question, its options with what each one does, and the one you propose. A bad plan goes to the DEV: say what in the Technical Solution doesn't work, and what should be redone. When there are several, number the questions.
+      - `### Technical detail (for DEV)`: each group's Findings with their evidence. This is the only place for code references.
+   2. **Escalate:** `factoryctl finding escalate <ID> --group <one> --group <two> --ask "<one-line summary>"`. The helper refuses it unless the round is there, unanswered, headed with the type, with a `### What happened` and at least one `### For <role>`. `status` shows the summary and the round, so another session can pick it up. The Intent goes to `escalated` without spending a Repair Round. Then go to step 6.
 
 Re-check Findings from a reject Verdict (`output-review`) and from the gate the same way. A gate Finding about locked content is a `bad-plan` or an `intent-gap` group.
 
@@ -152,13 +157,12 @@ Re-check Findings from a reject Verdict (`output-review`) and from the gate the 
 ### 6. Hand back
 
 - **`gate-passed`:** tell the DEV the gate passed. Report the Development Tasks done, the commits per repo, and the number of advisory Findings. Then continue with `factory-accept` to prepare the Review Pack.
-- **`escalated`:** say why, and stop.
-  - **From Triage** (`escalation` in `state.json`): an `intent-gap` comes with its question and options; a `bad-plan` with what in the solution doesn't work and why. List the group's Findings.
-  - **From the repair cap:** the open Findings and what was tried.
+- **`escalated`:** say why, point the DEV to the round in `escalations.md`, and stop. Its `### For <role>` sections can be forwarded to each role as they are.
+  - **From Triage** (`escalation` in `state.json`): you wrote the round in step 4.
+  - **From the repair cap:** the helper wrote the round, with a plain `### What happened`, the DEV's options, and the open Findings under `### Technical detail (for DEV)`. Complete it before you report. Add what each Repair Round tried, and what you think the cause is, under `### Technical detail (for DEV)`. When part of the decision belongs to another role, add a `### For <role>` section for it, above `### Technical detail`.
 
-  The DEV's answer decides where the Intent goes, and the note is required: the helper resolves the escalated group's Findings with it, so they no longer block the gate.
-  Either way, record the answer as a numbered row of `## Answers` in `intent.md` (Answers is never locked).
-  - **The answer needs no new behaviour** (it says the current code or an existing row is right, or picks a reading the matrix already covers): `factoryctl intent advance <ID> building --by dev --note "<answer>"`. If the code still has to change to match the answer, record a new Finding quoting it (`--source code-review`), triage it `patch`, and have it fixed (step 5).
+  The DEV's answer decides where the Intent goes, and the note is required. The helper appends it to the round in `escalations.md`, with who and the date. After a Triage escalation, it also resolves the escalated group's Findings with it, so they no longer block the gate. `## Answers` in `intent.md` keeps only the answers that change the Intent, and design records those when the Intent goes back to it.
+  - **The answer needs no new behaviour** (it says the current code or an existing row is right, or picks a reading the matrix already covers): `factoryctl intent advance <ID> building --by dev --note "<answer>"`. It needs no row in `## Answers`. If the code still has to change to match the answer, record a new Finding quoting it (`--source code-review`), triage it `patch`, and have it fixed (step 5).
   - **The answer adds or changes behaviour** (a new `AC-n` or Edge-Case Matrix row, a different outcome for a row): that changes approved content, so it can't be built in `building`. Resume to design instead: `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`. Design adds the row and its tasks, and a new approval locks them.
   - **A bad plan:** `… solution-proposed --by dev --note "<what to redo>"`.
 

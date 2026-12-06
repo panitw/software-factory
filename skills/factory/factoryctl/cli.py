@@ -66,7 +66,8 @@ def cmd_config(a: argparse.Namespace) -> Any:
     notes = []
     for entry in cfg.get("knowledge", "tech_gov"):
         if entry["kind"] == "skill":
-            notes.append(f"Tech Gov KB skill '{entry['name']}' must be installed in the host agent")
+            notes.append(f"Tech Gov KB skill '{entry['name']}' must be installed in the host agent"
+                         + (f", from {entry['source']}" if entry.get("source") else ""))
         else:
             path = cfgmod.resolve_location(cfg, entry, a.refresh)
             if not path.exists():
@@ -78,9 +79,11 @@ def cmd_config(a: argparse.Namespace) -> Any:
     missing = [r for r in cfg.repos if not gitutil.is_repo(cfg.repo_path(r))]
     if missing:
         notes.append(f"not cloned yet: {missing} (factoryctl workspace checkout)")
-    lines = [f"config OK: {cfg.root / cfgmod.FACTORY_DIR / cfgmod.CONFIG_NAME}", "effective Gate Rules:"]
+    language = cfg.get("workspace", "language")
+    lines = [f"config OK: {cfg.root / cfgmod.FACTORY_DIR / cfgmod.CONFIG_NAME}",
+             f"Language of what people read: {language}", "effective Gate Rules:"]
     lines += [f"  {k} = {v}" for k, v in rules.items()] + notes
-    return {"message": "\n".join(lines), "gate_rules": rules, "notes": notes}
+    return {"message": "\n".join(lines), "gate_rules": rules, "notes": notes, "language": language}
 
 
 def cmd_preflight(a: argparse.Namespace) -> Any:
@@ -127,6 +130,10 @@ def cmd_intent(a: argparse.Namespace) -> Any:
         state = t.set_complexity(a.complexity, rules, a.note or "")
         fired = f" ({', '.join(rules)})" if rules else ""
         return {"message": f"{a.id} complexity = {a.complexity}{fired}", **state}
+    if a.action == "attachments":
+        items = t.attachments()
+        lines = [f"{x['name']}  {x['size']} bytes  sha256 {x['sha256']}" for x in items]
+        return {"message": "\n".join(lines) or f"no attachments in {t.file('attachments')}", "attachments": items}
     if a.action == "reopen":
         state = t.reopen(a.by or "", a.reason or "", a.decision or "", gitutil.user_name(cfg.root))
         n = state["reopens"][-1]["n"]
@@ -305,7 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id", nargs="?")
     s.set_defaults(func=cmd_status)
 
-    i = sub.add_parser("intent", help="new, set, advance, reopen")
+    i = sub.add_parser("intent", help="new, set, advance, reopen, attachments")
     isub = i.add_subparsers(dest="action", required=True)
     n = isub.add_parser("new")
     n.add_argument("id")
@@ -322,6 +329,8 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("state", choices=STATES)
     ad.add_argument("--by", default="ai", choices=["ai", "dev"])
     ad.add_argument("--note")
+    at = isub.add_parser("attachments", help="name, size and SHA-256 of each file the Source Issue attached (ADR-0011)")
+    at.add_argument("id")
     ro = isub.add_parser("reopen", help="send a merged or published Intent back to design (ADR-0007)")
     ro.add_argument("id")
     ro.add_argument("--by", help="required: who found the problem, such as 'UAT, Somchai'")
