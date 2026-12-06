@@ -10,10 +10,12 @@ Each reader starts from the file in front of them, often forwarded on its own. W
 
 ## Language
 
-Write them in the workspace's language: `factoryctl config check` reports it as "Language of what people read" (`[workspace] language` in `factory.toml`, English by default).
+Write them in the workspace's language: `factoryctl config check` reports it as "Language of what people read" (`[workspace] language` in `factory.toml`, English by default). Mostly is enough: readers know their field's English terms, so don't translate a term, a name or a quote.
 
 - Keep the headings in English, exactly as the template has them: the helper and the other stages read them.
 - Keep names as they are: Intent IDs, `AC-n`, `EC-n`, field and table names, codes and error codes.
+- Keep English terms the team uses, such as Task, contract or retry, when a translation would be less clear.
+- Quote an acceptance criterion or a Source Issue sentence as it was written, in its own language; don't translate the quote.
 - Every other trail file stays in English.
 
 ## Plain terms

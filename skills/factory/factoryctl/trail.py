@@ -391,9 +391,11 @@ class Trail:
             return self.advance("escalated", "ai", f"Technical Review question: {note}", internal=True)
         if result == "fail" and state["review_rounds"] >= cap:
             self.cap_round("design", "review-cap",
-                           f"The automatic design review asked for changes {cap} times in a row, so the factory stopped "
-                           "instead of trying again. A person needs to decide how the design goes on.",
-                           "Read the last round of tech-review.md, then decide and answer with your decision:\n\n"
+                           f"The automatic design review asked for changes {cap} time{'s' if cap != 1 else ''} in a "
+                           "row, so the factory stopped instead of trying again. A person needs to decide how the "
+                           "design goes on.",
+                           "Read what the review asks for, under Technical detail below, then decide and answer with "
+                           "your decision:\n\n"
                            "- (a) the review is right: say what the design must change, and design revises it;\n"
                            "- (b) the review is wrong: say why the design stands, and it is reviewed again with your answer.",
                            f"Last review: {note.strip() or '(no note)'}\n\nMust change before it can pass:\n\n"
@@ -525,8 +527,8 @@ class Trail:
 
     def cap_round(self, stage: str, kind: str, what: str, ask: str, detail: str) -> int:
         """The round a cap forces: the helper writes it, as no AI chose to stop."""
-        return escalations.append_round(self.file(escalations.FILE), self.load()["title"], today(), stage, kind,
-                                        what, ask, detail)
+        return escalations.append_round(self.file(escalations.FILE), self.id, self.load()["title"], today(), stage,
+                                        kind, what, ask, detail, draft=True)
 
     def _legacy_round(self, state: dict[str, Any]) -> dict[str, str] | None:
         """For an Intent escalated before v2.3 (no open round in escalations.md), the round to write from what
@@ -545,8 +547,8 @@ class Trail:
         """Append the DEV's answer to the open round of escalations.md, writing the legacy round first."""
         path = self.file(escalations.FILE)
         if legacy:
-            escalations.append_round(path, state["title"], today(), legacy["stage"], legacy["kind"], legacy["what"],
-                                     legacy["ask"])
+            escalations.append_round(path, self.id, state["title"], today(), legacy["stage"], legacy["kind"],
+                                     legacy["what"], legacy["ask"])
         escalations.append_answer(path, gitutil.user_name(self.cfg.root), today(), note)
 
     def escalate_groups(self, groups: list[str], ask: str) -> dict[str, Any]:
@@ -558,6 +560,9 @@ class Trail:
         if not ask:
             raise FactoryError("finding escalate needs --ask: the question for the DEV, with options (an intent gap), "
                                "or what in the Technical Solution doesn't work and what to redo (a bad plan)")
+        if len(ask) > escalations.ASK_LIMIT:
+            commits.WARNINGS.append(f"--ask is {len(ask)} characters: status shows it on one line, so keep it to one "
+                                    f"short line (about {escalations.ASK_LIMIT}); the detail belongs in the round")
         state = self.load()
         if state["state"] != "building":
             raise FactoryError(f"{self.id}: Triage escalates from 'building'; the Intent is not in 'building' "
@@ -838,7 +843,26 @@ def diagram_problems(t: Trail) -> list[str]:
         if api.lower() not in NO_API:
             problems += _api_cell_problems(t, name, kind, api)
     problems += [f"{name} is not listed under '## Diagrams' in solution.md" for name in sorted(files - set(listed))]
+    for name in sorted(files):
+        problems += semicolon_problems(name, (design / Path(name).name).read_text(encoding="utf-8"))
     return problems
+
+
+def semicolon_problems(name: str, text: str) -> list[str]:
+    """In a sequence or state diagram, a ';' in the text after ':' ends the Mermaid statement, so the rest of the
+    line breaks the diagram (v2.5). A ';' inside quotes is text."""
+    kind = _first_statement(text)
+    if not (kind.startswith("sequenceDiagram") or kind.startswith("stateDiagram")):
+        return []
+    out = []
+    for n, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+        if line.strip().startswith("%%") or ":" not in line:
+            continue
+        after = re.sub(r'"[^"]*"', "", line.split(":", 1)[1])
+        if re.search(r";\s*\S", after):
+            out.append(f"{name} line {n}: ';' ends a Mermaid statement, so the text after it breaks the diagram: "
+                       "write ',' or 'then' instead")
+    return out
 
 
 def _changes_sections(path: Path) -> dict[str, str]:

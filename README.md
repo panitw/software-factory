@@ -1,4 +1,4 @@
-# Software Factory v2.4: the Development Loop as agent skills
+# Software Factory v2.5: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v2.4-development-loop.md](docs/spec/v2.4-development-loop.md).
+- **Design:** [docs/spec/v2.5-development-loop.md](docs/spec/v2.5-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -234,7 +234,7 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 - **Without Jira and Confluence,** it writes the same pages as local Markdown files.
 - **Then the Intent Branch merges.** The factory opens the workspace pull request for the Intent's branch, and people merge it.
 
-**Each Intent has its own branch** ([ADR-0012](docs/adr/0012-each-intent-has-its-own-branch.md)). Starting an Intent creates its **Intent Branch** in the workspace from the Base Branch. It has the same name as the branches its code gets in the App repos, and the Intent's documents are committed only there. Several DEVs can share one workspace, each in their own clone or worktree, each on their own Intents. The factory refuses to start an Intent that is already under way: passing an unfinished one to someone else is a **Handover**, `/factory` runs `intent checkout`, and they continue on the same branch. Each Intent reads only what has merged into the Base Branch. `status` lists the other Intents in progress, by branch name. A branch that falls behind the Base Branch is rebased and checked again before it merges: the Quality Gate requires each App branch to contain the latest Base Branch, and Publish requires the same of the Intent Branch.
+**Each Intent has its own branch** ([ADR-0012](docs/adr/0012-each-intent-has-its-own-branch.md)). Starting an Intent creates its **Intent Branch** in the workspace from the Base Branch. It has the same name as the branches its code gets in the App repos, and the Intent's documents are committed only there. Several DEVs can share one workspace, each in their own clone or worktree, each on their own Intents. The factory refuses to start an Intent that is already under way: passing an unfinished one to someone else is a **Handover**, `/factory` runs `intent checkout`, and they continue on the same branch. An Intent started before v2.4 gets its branch the first time someone starts it, and `/factory` then offers to tidy its files: a hand-kept translation such as `questions.th.md` is merged into the file itself, and what people still read is brought into the current format. Each Intent reads only what has merged into the Base Branch. `status` lists the other Intents in progress, by branch name. A branch that falls behind the Base Branch is rebased and checked again before it merges: the Quality Gate requires each App branch to contain the latest Base Branch, and Publish requires the same of the Intent Branch.
 
 **Reopen: correct a delivered Intent.** Someone outside the loop, such as UAT, an auditor or a production user, may find that a technical decision behind a merged or published Intent was wrong. The DEV runs `/factory PAY-123 reopen`, with no new Story:
 - **It asks** what is wrong, which decision it was and who found it.

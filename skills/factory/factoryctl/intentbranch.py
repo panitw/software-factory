@@ -343,11 +343,52 @@ def checkout(cfg: "Config", iid: str, worktree: str | None = None) -> dict[str, 
         from . import commits
         commits.commit_trails(here_cfg, [iid], f"{iid}: Intent Branch {name}")
     result: dict[str, Any] = {"branch": name, "root": str(here_cfg.root), "created": bool(created), "repos": {}}
+    if created:  # an Intent started before v2.4 (or a Child Intent): what the DEV may have tidied (v2.5)
+        result["migration"] = migration(here_cfg, iid, state)
     if target is not None:
         result["submodules"] = workspace.checkout(here_cfg)
     for repo, info in (state.get("repos") or {}).items():
         result["repos"][repo] = _repo_checkout(here_cfg.repo_path(repo), info["branch"])
     return result
+
+
+def migration(cfg: "Config", iid: str, state: dict[str, Any]) -> dict[str, Any]:
+    """What an Intent started before v2.4 may need tidying, for the DEV to decide (v2.5): copies of a trail file in
+    the workspace's language beside the file itself (questions.th.md beside questions.md), and the files people still
+    read, which the stage can bring into the current format. Only this Intent is looked at."""
+    from . import escalations
+
+    folder = cfg.factory_dir / "intents" / iid
+    lang = cfg.get("workspace", "language")
+    copies = [{"copy": p.name, "of": p.name[:-len(f".{lang}.md")] + ".md",
+               "of_exists": (folder / (p.name[:-len(f".{lang}.md")] + ".md")).exists()}
+              for p in sorted(folder.glob(f"*.{lang}.md"))]
+    read = []
+    s = state["state"]
+    if s in ("gathered", "needs-enrichment") and (folder / "questions.md").exists():
+        read.append("questions.md: the open questions")
+    current = escalations.open_round(folder / escalations.FILE) if s == "escalated" else None
+    if current is not None:
+        read.append(f"{escalations.FILE}: round {current.n}, not answered yet")
+    if s in ("gate-passed", "in-review") and (folder / "review.md").exists():
+        read.append("review.md: the Review Pack, before the Verdict")
+    return {"language": lang, "copies": copies, "people_files": read}
+
+
+def commit_migration(cfg: "Config", iid: str) -> list[str]:
+    """Commit the tidying of an Intent's trail at migration at once (v2.5), so it isn't left uncommitted on the
+    Intent Branch. Returns the files committed."""
+    from . import commits
+
+    folder = f"{INTENTS}/{iid}"
+    changed = [line[3:].strip().strip('"').removeprefix(folder + "/")
+               for line in _run(cfg.root, "status", "--porcelain", "--untracked-files=all", "--", folder).stdout.splitlines()
+               if line.strip()]
+    if not changed:
+        raise FactoryError(f"{iid}: nothing in its trail has changed since the last commit, so there is no migration "
+                           "to commit")
+    commits.commit_trails(cfg, [iid], f"{iid}: tidied at migration ({', '.join(sorted(changed))})")
+    return sorted(changed)
 
 
 def _repo_checkout(path: Path, branch: str) -> str:

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import commits, gates, gitutil, intentbranch, preflight, prs, publish, review, workspace
+from . import commits, escalations, gates, gitutil, intentbranch, preflight, prs, publish, review, workspace
 from .trail import COMPLEXITY_RULES, LOCKED_CHANGE, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
@@ -100,6 +100,15 @@ def _waiting_on(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
     return waiting_on(cfg, s)
 
 
+def _draft_note(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
+    """A warning while an escalated Intent's open round is still the helper's draft (v2.5)."""
+    if s["state"] != "escalated":
+        return ""
+    draft = escalations.draft_round(cfg.factory_dir / "intents" / s["id"] / escalations.FILE)
+    return (f"\n! {s['id']}: round {draft.n} of escalations.md is still the helper's draft: the stage rewrites its "
+            "What happened and For DEV for people before the DEV answers") if draft else ""
+
+
 def cmd_status(a: argparse.Namespace) -> Any:
     cfg = _cfg()
     if a.id:
@@ -110,13 +119,15 @@ def cmd_status(a: argparse.Namespace) -> Any:
         state["locked_changes"] = t.locked_changes(state)
         ahead = commits.unpushed(cfg)
         locked = "".join("\n! " + LOCKED_CHANGE.format(part=part) for part in state["locked_changes"])
-        return {"message": _status_line(state) + locked + commits.unpushed_note(ahead) + intentbranch.unpushed_note(cfg),
+        return {"message": _status_line(state) + locked + _draft_note(cfg, state) + commits.unpushed_note(ahead)
+                + intentbranch.unpushed_note(cfg),
                 **state, "trail_unpushed": ahead}
     items = all_intents(cfg)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)
     ahead = commits.unpushed(cfg)
-    msg = ("\n".join(_status_line(s) for s in items) or "no Intents yet") + commits.unpushed_note(ahead)
+    msg = ("\n".join(_status_line(s) for s in items) or "no Intents yet") + "".join(_draft_note(cfg, s) for s in items)
+    msg += commits.unpushed_note(ahead)
     msg += intentbranch.unpushed_note(cfg)
     others = intentbranch.in_progress(cfg)
     if others:
@@ -144,7 +155,15 @@ def cmd_intent(a: argparse.Namespace) -> Any:
         lines = [f"{a.id}: the workspace is on {'the new ' if result['created'] else ''}Intent Branch "
                  f"{result['branch']}{where}"]
         lines += [f"  {k}: {v}" for k, v in result.get("repos", {}).items()]
+        found = result.get("migration") or {}
+        if found.get("copies") or found.get("people_files"):
+            lines.append(f"to tidy, if the DEV agrees (language {found['language']}):")
+            lines += [f"  {c['copy']}: a copy of {c['of']} in {found['language']}" for c in found["copies"]]
+            lines += [f"  {f}" for f in found["people_files"]]
         return {"message": "\n".join(lines), **result}
+    if a.action == "migrate":
+        changed = intentbranch.commit_migration(cfg, a.id)
+        return {"message": f"{a.id}: committed the tidied trail: {', '.join(changed)}", "committed": changed}
     if a.action == "attachments":
         items = t.attachments()
         lines = [f"{x['name']}  {x['size']} bytes  sha256 {x['sha256']}" for x in items]
@@ -303,7 +322,7 @@ def cmd_publish(a: argparse.Namespace) -> Any:
 
 # Commands that record something for one Intent: they run only on its Intent Branch (ADR-0012), checked before
 # they do anything, so nothing half-done is left on another Intent's branch.
-GUARDED = {("intent", "set"), ("intent", "advance"), ("diff", None), ("review", None), ("tech-review", None),
+GUARDED = {("intent", "set"), ("intent", "advance"), ("intent", "migrate"), ("diff", None), ("review", None), ("tech-review", None),
            ("branch", None), ("gate", None), ("finding", "add"), ("finding", "resolve"), ("finding", "escalate"),
            ("finding", "triage"), ("verdict", None), ("pr", "open"), ("publish", "plan"),
            ("publish", "local"), ("publish", "next"), ("publish", "page"), ("publish", "reconcile"), ("publish", "mark")}
@@ -348,7 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id", nargs="?")
     s.set_defaults(func=cmd_status)
 
-    i = sub.add_parser("intent", help="new, checkout, set, advance, reopen, attachments")
+    i = sub.add_parser("intent", help="new, checkout, migrate, set, advance, reopen, attachments")
     isub = i.add_subparsers(dest="action", required=True)
     n = isub.add_parser("new")
     n.add_argument("id")
@@ -369,6 +388,8 @@ def build_parser() -> argparse.ArgumentParser:
                                           "before v2.4 (ADR-0012)")
     co.add_argument("id")
     co.add_argument("--worktree", help="check it out in a new worktree of the workspace at this path")
+    mg = isub.add_parser("migrate", help="commit the tidying of an Intent's trail at migration, at once (v2.5)")
+    mg.add_argument("id")
     at = isub.add_parser("attachments", help="name, size and SHA-256 of each file the Source Issue attached (ADR-0011)")
     at.add_argument("id")
     ro = isub.add_parser("reopen", help="send a merged or published Intent back to design (ADR-0007)")
