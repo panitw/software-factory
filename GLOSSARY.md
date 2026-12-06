@@ -139,6 +139,10 @@ The working and audit record of one **Intent**'s journey through the **Developme
 A lasting design output of an **Intent**, such as an API spec, a diagram or an architecture decision; its permanent home is the affected **App**'s **Technical Record**.
 _Avoid_: Design doc
 
+**Field Mapping**:
+The table that shows, for one API method, which table column each request and response field is read from or written to; a **Design Artifact** that describes the whole method as built, not only the fields an **Intent** changed.
+_Avoid_: API field mapping, data mapping, dev reference
+
 **Delivery Record**:
 The permanent summary of an accepted **Intent**, written to its **Story**.
 
