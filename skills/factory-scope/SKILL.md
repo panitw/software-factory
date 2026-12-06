@@ -15,6 +15,7 @@ The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; 
 - **Decide from `intent.md` and the code.** Read the Intent Trail (`.software-factory/intents/<ID>/`) and the App repos. Don't rely on earlier conversation.
 - **Only the three rules decide.** Effort, story points and how much code changes don't matter on their own.
 - **Use `--by dev` only to record a decision the DEV actually made.**
+- **Sync Jira when the helper says so.** When a `factoryctl` command prints a `jira:` line, move the Source Issue's status now, as `../factory/references/status-sync.md` says (v2.6, ADR-0013). Never move a Jira status any other way.
 
 ## 1. Load
 

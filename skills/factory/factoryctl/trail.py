@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import commits, erd, escalations, frontmatter, gitutil, intentbranch, mapping
+from . import commits, dfd, erd, escalations, frontmatter, gitutil, intentbranch, mapping
 from .config import Config, missing_gate_kinds
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, today, write_json
 
@@ -764,13 +764,15 @@ class Trail:
 
 # The diagram kinds of a Technical Solution and their file prefixes. Scope says where a diagram lives in the Technical
 # Record: "intent" diagrams only on the Intent's page (a sequence diagram tied to an API method also on that path's
-# page); "subject" is the entity in state-<entity>.mmd, the current one on the Architecture page; "app" is the whole
+# page); "subject" is the entity in state-<entity>.mmd, or the business flow in dataflow-<flow>.mmd (v2.6), the
+# current one on the Architecture page; "app" is the whole
 # App's diagram, named for the App, and the current one on the Architecture or ER diagram page.
 # "data model" (data-<APP>.mmd) is the name the ER diagram had before v2.1, still read in older trails.
 DIAGRAM_KINDS = {
     "sequence": {"prefix": "sequence-", "scope": "intent"},
     "activity": {"prefix": "activity-", "scope": "intent"},
     "state": {"prefix": "state-", "scope": "subject"},
+    "data flow": {"prefix": "dataflow-", "scope": "subject"},
     "component": {"prefix": "component-", "scope": "app"},
     "er": {"prefix": "er-", "scope": "app"},
     "data model": {"prefix": "data-", "scope": "app", "same_as": "er"},
@@ -839,6 +841,8 @@ def diagram_problems(t: Trail) -> list[str]:
                 problems.append(f"{name}: the entit{'ies' if len(bare) > 1 else 'y'} {', '.join(bare)} "
                                 f"ha{'ve' if len(bare) > 1 else 's'} no attributes: list every column, with its type, "
                                 "key and meaning, as the App's table and field dictionary")
+        if kind == "data flow" and name in files:
+            problems += dfd.problems(name, (design / file).read_text(encoding="utf-8"))
         api = row.get("api", "").strip("` ")
         if api.lower() not in NO_API:
             problems += _api_cell_problems(t, name, kind, api)

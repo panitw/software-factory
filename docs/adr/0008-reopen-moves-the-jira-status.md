@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR-0013 (Status Sync moves the status forward, when a team turns it on)
 amends: 0003
 ---
 

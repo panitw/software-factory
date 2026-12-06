@@ -1,4 +1,4 @@
-# Software Factory v2.5: the Development Loop as agent skills
+# Software Factory v2.6: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v2.5-development-loop.md](docs/spec/v2.5-development-loop.md).
+- **Design:** [docs/spec/v2.6-development-loop.md](docs/spec/v2.6-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -184,7 +184,7 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 - **Impact Analysis** reads each affected App's Technical Record and code, and records the commit each repo was read at.
 - **The Technical Solution** (`solution.md`) is written against the organisation's Tech Gov knowledge base. It includes:
   - **Boundaries:** the Always and Never rules that build must follow
-  - **Design Artifacts** in `design/`: the API spec, and Mermaid diagrams (sequence, state, activity, component, ER), each required when its trigger fires. Component and ER diagrams show the whole App after the change, with a list of what changed
+  - **Design Artifacts** in `design/`: the API spec, and Mermaid diagrams (sequence, state, data flow, activity, component, ER), each required when its trigger fires. An API flow's branches are drawn in its sequence diagram as `alt`/`else`, and a business flow of two or more steps gets a data flow diagram. Component and ER diagrams show the whole App after the change, with a list of what changed
 - **Development Tasks** (`plan.json`) are ordered tasks, each naming its repos, files, action and the `AC-n` it serves. The plan also lists the allowed paths and any approved dependency changes.
 - **AI Technical Review** checks the solution against the Tech Gov rules, preferably in a fresh context, for up to `max_review_rounds` rounds.
 - **Stops** for the DEV to approve the solution.
@@ -225,7 +225,7 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 **6. Publish: keep the record.** Once every PR has merged and the DEV says yes:
 - **In Jira:** it adds the Delivery Record as a comment on the issue, and never edits the description.
 - **In Confluence:** it updates each App's **Technical Record**, a tree of pages under a root page the team chooses for the App when it is added ([ADR-0009](docs/adr/0009-technical-record-replaces-the-app-page.md)):
-  - **Architecture:** the current component diagram, state diagrams, architecture decisions and change log
+  - **Architecture:** the current component diagram, state and data flow diagrams, architecture decisions and change log
   - **ER diagram:** the App's current ER diagram
   - **APIs:** a page per service, and under it a page per API path with all its methods and their sequence diagrams, read from the merged spec
   - **Intents:** a page per Intent, with its component, ER, sequence and API changes
@@ -243,6 +243,16 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 - **In Jira, on the DEV's yes,** the issue moves to `jira_reopen_status` (such as "In Progress") and gets a comment ([ADR-0008](docs/adr/0008-reopen-moves-the-jira-status.md)).
 
 A wrong business decision isn't a Reopen: the PO corrects it as a new Story ([ADR-0007](docs/adr/0007-reopen-keeps-the-same-intent.md)).
+
+**Status Sync: Jira follows the Intent** ([ADR-0013](docs/adr/0013-status-sync-moves-the-jira-status-forward.md)). It is off unless a team turns it on. To turn it on, map Intent states to your workflow's statuses in `factory.toml`:
+
+```toml
+[sources.jira_status]
+order = ["Backlog", "Requirement Analysis", "Ready for Dev", "In Progress", "CODE REVIEW", "Done"]
+map = { gathered = "Requirement Analysis", verified = "Ready for Dev", solution-approved = "In Progress", in-review = "CODE REVIEW" }
+```
+
+When an Intent reaches a mapped state, the factory moves its Jira issue forward through each status in turn. It adds one comment for each sync. It never moves an issue back, and if someone has moved the issue on already, it leaves it there and tells the DEV. A split Story follows its least advanced Child Intent.
 
 ### Where people decide
 

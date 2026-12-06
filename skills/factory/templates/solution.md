@@ -49,7 +49,7 @@ Rules the implementation must follow inside the planned repos and paths. Code Re
 
 ## Diagrams
 
-One row per `.mmd` file in `design/`, and no others; the helper checks both directions. Each file is named for its type (`sequence-`, `state-`, `activity-`, `component-`, `er-`). A component or ER diagram is the whole App's diagram after this change, named for the App (`component-<APP>.mmd`, `er-<APP>.mmd`), with its What changed list in `design/changes.md`. **API** ties a sequence diagram to the API method it shows, as `<repo> <METHOD> <path>`; leave it empty for a flow that isn't one call. Write "None: no trigger fires" when none is required.
+One row per `.mmd` file in `design/`, and no others; the helper checks both directions. Each file is named for its type: `sequence-`, `state-`, `dataflow-` (type `data flow`), `activity-`, `component-`, `er-`. A component or ER diagram is the whole App's diagram after this change, named for the App (`component-<APP>.mmd`, `er-<APP>.mmd`), with its What changed list in `design/changes.md`. **API** ties a sequence diagram to the API method it shows, as `<repo> <METHOD> <path>`; leave it empty for a flow that isn't one call. Write "None: no trigger fires" when none is required.
 
 | File | Type | Required because | Covers | API |
 |---|---|---|---|---|
