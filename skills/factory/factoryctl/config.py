@@ -21,7 +21,8 @@ NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 SECTIONS: dict[str, dict[str, type]] = {
     "workspace": {"name": str, "git_host": str, "git_org": str, "base_branch": str,
                   "branch_pattern": str, "language": str},
-    "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str, "jira_reopen_status": str},
+    "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str, "jira_reopen_status": str,
+                "jira_status": dict},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
     "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int, "code_review": str},
@@ -46,7 +47,8 @@ CHOICES = {
 DEFAULTS: dict[str, dict[str, Any]] = {
     "workspace": {"git_host": "none", "git_org": "", "base_branch": "",
                   "branch_pattern": "feature/{key}-{slug}", "language": "en"},
-    "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": "", "jira_reopen_status": ""},
+    "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": "", "jira_reopen_status": "",
+                "jira_status": {}},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},
     "loop": {"confirm_solution": True, "max_review_rounds": 2, "code_review": "auto"},
@@ -192,6 +194,9 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
                       "the extension key of the site's Mermaid app (/factory init finds it), or use diagrams = 'image'")
     if not safe_relative(data["publish"]["local_dir"]):
         errors.append("publish.local_dir must be a relative path inside the workspace")
+    if data["sources"]["jira_status"]:
+        from .jirasync import config_problems  # here: jirasync reads the lifecycle, which needs this module
+        errors.extend(config_problems(data["sources"]["jira_status"]))
     if type(data["loop"]["max_review_rounds"]) is int and data["loop"]["max_review_rounds"] < 1:
         errors.append("loop.max_review_rounds must be at least 1")
 

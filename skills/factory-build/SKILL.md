@@ -24,6 +24,7 @@ The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; 
 - **Never edit these:** `.software-factory/factory.toml`, Gate Rules, `state.json`, `gates/`.
 - **Never resolve a `gate` Finding yourself.** The next `gate run` re-evaluates them.
 - **Stay local.** Never push, open PRs or merge. That happens in `factory-accept`.
+- **Sync Jira when the helper says so.** When a `factoryctl` command prints a `jira:` line, move the Source Issue's status now, as `../factory/references/status-sync.md` says (v2.6, ADR-0013). Never move a Jira status any other way.
 - **Rely on files, not memory.** Everything you need is in the Intent Trail (`.software-factory/intents/<ID>/`). Do not rely on earlier conversation.
 
 ## Steps

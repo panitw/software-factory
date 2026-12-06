@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import commits, escalations, gates, gitutil, intentbranch, preflight, prs, publish, review, workspace
+from . import commits, escalations, gates, gitutil, intentbranch, jirasync, preflight, prs, publish, review, workspace
 from .trail import COMPLEXITY_RULES, LOCKED_CHANGE, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
@@ -109,6 +109,16 @@ def _draft_note(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
             "What happened and For DEV for people before the DEV answers") if draft else ""
 
 
+def _jira_note(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
+    """While Status Sync hasn't moved the Intent's Jira issue to its mapped status (v2.6)."""
+    goal = jirasync.pending(cfg, s)
+    if not goal:
+        return ""
+    last = (s.get("jira_sync") or {}).get("status")
+    now_at = f", and was {last!r} at the last sync" if last else ""
+    return f"\n! {s['id']}: Jira {s.get('source', s['id'])} should be {goal!r}{now_at}: /factory syncs it on its next run"
+
+
 def cmd_status(a: argparse.Namespace) -> Any:
     cfg = _cfg()
     if a.id:
@@ -119,14 +129,15 @@ def cmd_status(a: argparse.Namespace) -> Any:
         state["locked_changes"] = t.locked_changes(state)
         ahead = commits.unpushed(cfg)
         locked = "".join("\n! " + LOCKED_CHANGE.format(part=part) for part in state["locked_changes"])
-        return {"message": _status_line(state) + locked + _draft_note(cfg, state) + commits.unpushed_note(ahead)
-                + intentbranch.unpushed_note(cfg),
+        return {"message": _status_line(state) + locked + _draft_note(cfg, state) + _jira_note(cfg, state)
+                + commits.unpushed_note(ahead) + intentbranch.unpushed_note(cfg),
                 **state, "trail_unpushed": ahead}
     items = all_intents(cfg)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)
     ahead = commits.unpushed(cfg)
     msg = ("\n".join(_status_line(s) for s in items) or "no Intents yet") + "".join(_draft_note(cfg, s) for s in items)
+    msg += "".join(_jira_note(cfg, s) for s in items)
     msg += commits.unpushed_note(ahead)
     msg += intentbranch.unpushed_note(cfg)
     others = intentbranch.in_progress(cfg)
@@ -320,12 +331,31 @@ def cmd_publish(a: argparse.Namespace) -> Any:
     return {"message": f"{a.id} {a.target} = {a.status} → {record['state']}", **record}
 
 
+def cmd_jira(a: argparse.Namespace) -> Any:
+    cfg = _cfg()
+    if a.action == "plan":
+        result = jirasync.plan(cfg, a.id, a.current)
+        if result["action"] == "move":
+            lines = [f"{a.id}: move {result['key']} one status at a time: {' → '.join([a.current, *result['steps']])}",
+                     f"then comment: {result['comment']}",
+                     f"then record: factoryctl jira synced {a.id} --status \"{result['steps'][-1]}\""]
+        else:
+            lines = [f"{a.id}: {result['action']}: {result['reason']}"]
+            if "target" in result:
+                lines.append(f"record: factoryctl jira synced {a.id} --status \"{a.current}\"")
+        return {"message": "\n".join(lines), **result}
+    state = jirasync.record(cfg, a.id, a.status)
+    return {"message": f"{a.id}: Jira {state.get('source', a.id)} is {a.status!r} (target {state['jira_sync']['target']!r})",
+            **state}
+
+
 # Commands that record something for one Intent: they run only on its Intent Branch (ADR-0012), checked before
 # they do anything, so nothing half-done is left on another Intent's branch.
 GUARDED = {("intent", "set"), ("intent", "advance"), ("intent", "migrate"), ("diff", None), ("review", None), ("tech-review", None),
            ("branch", None), ("gate", None), ("finding", "add"), ("finding", "resolve"), ("finding", "escalate"),
            ("finding", "triage"), ("verdict", None), ("pr", "open"), ("publish", "plan"),
-           ("publish", "local"), ("publish", "next"), ("publish", "page"), ("publish", "reconcile"), ("publish", "mark")}
+           ("publish", "local"), ("publish", "next"), ("publish", "page"), ("publish", "reconcile"), ("publish", "mark"),
+           ("jira", "synced")}
 
 
 def _guard(a: argparse.Namespace) -> None:
@@ -510,6 +540,16 @@ def build_parser() -> argparse.ArgumentParser:
     pm.add_argument("status", choices=["ok", "failed"])
     pm.add_argument("--detail")
     pb.set_defaults(func=cmd_publish)
+
+    j = sub.add_parser("jira", help="Status Sync: plan the move of the Intent's Jira issue, record where it is (v2.6)")
+    jsub = j.add_subparsers(dest="action", required=True)
+    jp = jsub.add_parser("plan", help="the statuses to step through from the issue's current status")
+    jp.add_argument("id")
+    jp.add_argument("--current", required=True, help="the issue's status now, as the Atlassian MCP reads it")
+    js = jsub.add_parser("synced", help="record the issue's status after a sync")
+    js.add_argument("id")
+    js.add_argument("--status", required=True)
+    j.set_defaults(func=cmd_jira)
     return p
 
 
@@ -521,6 +561,25 @@ def _replace_unencodable() -> None:
             stream.reconfigure(errors="replace")
         except (AttributeError, ValueError, OSError):
             pass  # not a text stream we can reconfigure
+
+
+def _jira_hint(a: argparse.Namespace) -> str:
+    """The `jira:` line after a command for one Intent, run on its Intent Branch, whose Jira issue should move
+    (v2.6): the stage syncs it at once."""
+    iid = getattr(a, "id", None)
+    if not iid or a.command in ("jira", "status"):
+        return ""
+    try:
+        cfg = _cfg()
+        if not jirasync.enabled(cfg):
+            return ""
+        t = Trail(cfg, iid, anywhere=True)
+        if not t.exists():
+            return ""
+        intentbranch.require(cfg, t.load())
+        return jirasync.hint(cfg, iid)
+    except (FactoryError, cfgmod.ConfigError):
+        return ""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -542,6 +601,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"factoryctl: {error}", file=sys.stderr)
         return exc.exit_code
     code = result.pop("_exit", 0)
+    jira = _jira_hint(args)
+    if jira:
+        result["jira"] = jira
+        result["message"] = result.get("message", "ok") + "\n" + jira
     if commits.WARNINGS:
         result["warnings"] = list(commits.WARNINGS)
         result["message"] = result.get("message", "ok") + "".join(f"\n! {w}" for w in commits.WARNINGS)

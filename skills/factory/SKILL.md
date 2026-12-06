@@ -21,7 +21,9 @@ Paths in this file are relative to this skill's folder:
 - **Stage skills make the decisions.** You choose which stage to run; the stage and the helper do the work. Never call `intent advance`, `verdict` or `publish mark` yourself, except as a stage skill says.
 - **A stage's "stop" ends that stage, not your turn.** When a stage reports and stops without waiting on a person, carry on as step 8 says.
 - **Use `--by dev` only for a decision the DEV made in this conversation, in their words.**
-- **Never change a Jira issue's description or workflow status,** with one exception: at Reopen, the move to `[sources] jira_reopen_status` on the DEV's yes (step 9, ADR-0008). The factory never moves a status forward.
+- **Never change a Jira issue's description.** Its workflow status moves only two ways:
+  - **Status Sync** (v2.6, ADR-0013): when a team sets `[sources.jira_status]`, every `factoryctl` command whose Intent should move prints a `jira:` line. You, and every stage, sync it at once as `references/status-sync.md` says, before going on. `factoryctl status` shows an issue left behind: sync it when you next work on that Intent. Without `[sources.jira_status]`, the factory never moves a status forward.
+  - **Reopen:** the move to `[sources] jira_reopen_status` on the DEV's yes (step 9, ADR-0008).
 - **Setup problems point to init.** If a command fails because of the machine or the workspace (a missing tool, `gh` or the Atlassian MCP not signed in, a repo not cloned, a configuration error), say what failed and suggest `/factory init`, which checks everything and says how to fix it. Don't run those checks on every call.
 
 ## 1. Find the workspace

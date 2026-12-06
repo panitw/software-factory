@@ -2817,6 +2817,140 @@ class TrialFixTests(TempCase):
         self.assertNotIn("migration", result)
 
 
+DFD = ("%% covers: AC-1\nflowchart LR\n    officer[Branch officer]\n    p1((1. Submit request))\n"
+       "    d1[(D1 Tasks)]\n    officer -->|request| p1\n    p1 -->|new task| d1\n"
+       "    d1 -- open tasks --> p2((\"2. Review\"))\n    p2 -->|decision| officer\n")
+STATUS_SYNC = textwrap.dedent("""\
+    [sources]
+    tracker = "jira"
+    jira_reopen_status = "In Progress"
+
+    [sources.jira_status]
+    order = ["Backlog", "Requirement Analysis", "Ready for Dev", "In Progress", "CODE REVIEW", "Done"]
+    map = { gathered = "Requirement Analysis", verified = "Ready for Dev", solution-approved = "In Progress", in-review = "CODE REVIEW" }
+    """)
+
+
+class DataFlowDiagramTests(TempCase):
+    """v2.6: data flow diagrams, checked by plan check and published as the current diagram of each flow."""
+
+    def test_the_dfd_shapes_and_rules(self):
+        from factoryctl import dfd
+        self.assertEqual(dfd.problems("design/dataflow-task.mmd", DFD), [])
+        bad = ("flowchart LR\n  a[A] --> p1((Submit))\n  p1 -->|x| d1[(D1 T)]\n  a -->|y| d1\n  d1 --- a\n"
+               "  q{choice} -->|z| p1\n  a & d1 -->|w| p1\n  p1 -->|v| ghost\n")
+        found = "\n".join(dfd.problems("f", bad))
+        for part in ("f line 2: the flow from a to p1 has no label", "f line 5: write each data flow as a -->|data| b",
+                     "f line 6: q has a shape a data flow diagram doesn't use", "f line 7: write one data flow per line",
+                     "f: ghost has no shape", "f: the process p1 needs its number",
+                     "f line 4: the flow from a (external entity) to d1 (data store) doesn't pass through a process"):
+            self.assertIn(part, found)
+        self.assertIn("so it is a Mermaid flowchart", dfd.problems("f", "sequenceDiagram\n  A->>B: x\n")[0])
+        self.assertIn("has no process", dfd.problems("f", "flowchart LR\n  a[A]\n")[0])
+
+    def test_plan_check_reads_a_data_flow_diagram(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.plan()
+        w.write("design/dataflow-task.mmd", DFD.replace("p1((1. Submit request))", "p1(Submit request)"))
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS + "| design/dataflow-task.mmd | Data flow | two steps | AC-1 |\n")
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/dataflow-task.mmd line 4: p1 has a shape a data flow diagram doesn't use", error)
+        w.write("design/dataflow-task.mmd", DFD)
+        w.run("plan", "check", "PAY-1")
+        w.write("solution.md", "# Solution\n\n" + DIAGRAMS + "| design/dataflow-task.mmd | DFD | two steps | AC-1 |\n")
+        self.assertIn("the types are sequence, activity, state, data flow", w.run("plan", "check", "PAY-1", ok=False)["error"])
+
+    def test_the_current_data_flow_diagram_of_each_flow_is_on_the_architecture_page(self):
+        w = Workspace(self.tmp)
+        record = TechnicalRecordTests()
+        record.deliver(w, "PAY-1", {"dataflow-task.mmd": DFD})
+        record.publish(w, "PAY-1")
+        record.deliver(w, "PAY-2", {"dataflow-task.mmd": DFD.replace("new task", "task v2")})
+        record.publish(w, "PAY-2")
+        architecture = record.page(w, "architecture.md")
+        section = architecture[architecture.index("## Data flow diagrams"):architecture.index("## Architecture decisions")]
+        self.assertIn("### task", section)
+        self.assertIn("task v2", section)
+        self.assertNotIn("|new task|", section)  # one current diagram per flow
+        self.assertIn("|new task|", record.page(w, "intents/PAY-1.md"))
+        self.assertIn("## Data flow diagrams", record.page(w, "intents/PAY-2.md"))
+
+
+class StatusSyncTests(TempCase):
+    """v2.6, ADR-0013: Status Sync moves a Jira Source Issue's status forward to the status mapped to its state."""
+
+    def verified(self, w: Workspace, iid: str = "PAY-1") -> dict:
+        created = w.run("intent", "new", iid, "--kind", "story", "--title", "Retry payment")  # a Jira key
+        w.write("source.md", "story", iid)
+        w.write("intent.md", intent_md(iid, acs=("AC-1", "AC-2")), iid)
+        w.write("readiness.md", READY, iid)
+        return created
+
+    def test_the_map_is_checked(self):
+        w = Workspace(self.tmp, knowledge=STATUS_SYNC.replace("verified = \"Ready for Dev\"", "verified = \"Backlog\"")
+                      .replace("in-review = \"CODE REVIEW\"", "in-review = \"Testing\", escalated = \"Blocked\""))
+        error = w.run("config", "check", ok=False)["error"]
+        self.assertIn("sources.jira_status.map.verified = 'Backlog' comes before gathered's status", error)
+        self.assertIn("sources.jira_status.map.in-review = 'Testing' is not a status in sources.jira_status.order", error)
+        self.assertIn("sources.jira_status.map.escalated: escalated can't be mapped", error)
+        w = Workspace(self.tmp / "ok", knowledge=STATUS_SYNC)
+        w.run("config", "check")
+
+    def test_each_state_change_moves_the_issue_forward_once(self):
+        w = Workspace(self.tmp, knowledge=STATUS_SYNC)
+        created = self.verified(w)
+        self.assertIn("jira: PAY-1 should be 'Requirement Analysis'", created["jira"])
+        move = w.run("jira", "plan", "PAY-1", "--current", "Backlog")
+        self.assertEqual((move["action"], move["steps"]), ("move", ["Requirement Analysis"]))
+        self.assertIn("Moved Backlog → Requirement Analysis", move["comment"])
+        w.run("jira", "synced", "PAY-1", "--status", "Requirement Analysis")
+        self.assertNotIn("jira", w.run("intent", "attachments", "PAY-1"))
+        self.assertIn("should be 'Ready for Dev'", w.run("intent", "advance", "PAY-1", "verified")["jira"])
+        self.assertIn("! PAY-1: Jira PAY-1 should be 'Ready for Dev'", w.run("status")["message"])
+        self.assertEqual(w.run("jira", "plan", "PAY-1", "--current", "Requirement Analysis")["steps"], ["Ready for Dev"])
+        w.run("jira", "synced", "PAY-1", "--status", "Requirement Analysis")  # the transition failed: still pending
+        self.assertIn("was 'Requirement Analysis' at the last sync", w.run("status", "PAY-1")["message"])
+        self.assertEqual(w.run("jira", "plan", "PAY-1", "--current", "Backlog")["steps"],
+                         ["Requirement Analysis", "Ready for Dev"])  # every status in turn, never skipping one
+        ahead = w.run("jira", "plan", "PAY-1", "--current", "CODE REVIEW")
+        self.assertEqual(ahead["action"], "ahead")  # someone moved it on: nothing moves back
+        w.run("jira", "synced", "PAY-1", "--status", "CODE REVIEW")
+        self.assertNotIn("Jira", w.run("status")["message"])  # told once
+        self.assertEqual(w.run("jira", "plan", "PAY-1", "--current", "Cancelled")["action"], "unknown")
+        self.assertEqual(w.run("jira", "plan", "PAY-1", "--current", "CODE REVIEW")["action"], "none")  # it set it
+
+    def test_off_and_markdown_issues_are_never_synced(self):
+        w = Workspace(self.tmp)
+        self.assertNotIn("jira", self.verified(w))
+        self.assertEqual(w.run("jira", "plan", "PAY-1", "--current", "Backlog")["action"], "none")
+        w = Workspace(self.tmp / "md", knowledge=STATUS_SYNC)
+        w.to_verified()  # a markdown Source Issue
+        self.assertEqual(w.run("jira", "plan", "PAY-1", "--current", "Backlog")["action"], "none")
+        w.run("jira", "synced", "PAY-1", "--status", "Backlog", ok=False)
+
+    def test_a_split_story_follows_its_least_advanced_child(self):
+        w = Workspace(self.tmp, knowledge=STATUS_SYNC)
+        self.verified(w)
+        w.write("intent.md", intent_md(acs=("AC-1", "AC-2", "AC-3")))
+        w.run("intent", "advance", "PAY-1", "verified")
+        w.run("jira", "synced", "PAY-1", "--status", "Ready for Dev")
+        w.run("intent", "set", "PAY-1", "--complexity", "complicated", "--rule", "multiple-outcomes")
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", "–"), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        none = w.run("jira", "plan", "PAY-1.1", "--current", "Ready for Dev")
+        self.assertEqual((none["action"], none["target"]), ("none", "Requirement Analysis"))  # where it put it
+
+        def at(iid: str, state: str) -> None:
+            path = w.trail(iid) / "state.json"
+            path.write_text(json.dumps({**json.loads(path.read_text()), "state": state}))
+        at("PAY-1.1", "building")
+        at("PAY-1.2", "verified")
+        self.assertEqual(w.run("jira", "plan", "PAY-1.1", "--current", "Ready for Dev")["action"], "none")
+        at("PAY-1.2", "solution-approved")
+        self.assertEqual(w.run("jira", "plan", "PAY-1.2", "--current", "Ready for Dev")["steps"], ["In Progress"])
+
+
 class IntentBranchTests(TempCase):
     """v2.4 (ADR-0012): each Intent's trail lives on its own branch of the workspace."""
 

@@ -17,6 +17,7 @@ The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; 
 - **Never change code in the App repos.** Design writes only to the trail. Build writes code.
 - **Use `--by dev` only to record a decision the DEV actually made.** Set `approved_by_dev` in `plan.json` only after the DEV has said yes to that specific change.
 - **Rely on files, not memory.** Everything is in the trail. Don't rely on earlier conversation.
+- **Sync Jira when the helper says so.** When a `factoryctl` command prints a `jira:` line, move the Source Issue's status now, as `../factory/references/status-sync.md` says (v2.6, ADR-0013). Never move a Jira status any other way.
 - **After a Reopen, record every change.** Each trail markdown file you change gets a row for that Reopen in its `## Change history` table (`| <n> | <date> | <reported by> | <reason, short> | <what changed in this file> |`). A file without the section gets one at its end. `tech-review.md` is the exception: it is append-only, and its round's `Reopen <n>` line records the Reopen. The helper refuses to move on until every other changed file has its row.
 
 ## 1. Load
@@ -71,9 +72,10 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
 
      | Diagram | File | Required when |
      |---|---|---|
-     | Sequence (`sequenceDiagram`) | `design/sequence-<name>.mmd` | a changed flow crosses two or more components, or an external system. A client calling one endpoint that answers on its own isn't enough |
+     | Sequence (`sequenceDiagram`) | `design/sequence-<name>.mmd` | a changed flow crosses two or more components, or an external system. A client calling one endpoint that answers on its own isn't enough. Draw the flow's branches inside it, as `alt`/`else` (v2.6) |
      | State (`stateDiagram-v2`) | `design/state-<entity>.mmd` | the change adds or changes a status, lifecycle or state field of an entity |
-     | Activity (`flowchart`) | `design/activity-<name>.mmd` | a business rule or AC has three or more decision branches, or is a multi-step process |
+     | Activity (`flowchart`) | `design/activity-<name>.mmd` | a business rule or AC has three or more decision branches, or is a multi-step process, and no sequence diagram of this Intent already draws them. Branches in a flow that has a sequence diagram go in that diagram as `alt`/`else`, never in a separate activity diagram (v2.6) |
+     | Data flow (`flowchart`) | `design/dataflow-<flow>.mmd` | the change adds or changes a business flow of two or more processes, where data passes between people or outside systems and data stores, such as submit, then approve, then pay. One API call is not a business flow: its sequence diagram is enough (v2.6) |
      | Component (`flowchart`) | `design/component-<APP>.mmd` | the change adds, removes or rewires a component: a service, module, queue or external system, or a dependency between them. Draw the components as nodes and their dependencies as edges |
      | ER (`erDiagram`) | `design/er-<APP>.mmd` | a schema changes: a new table, column or relation. Also when the Intent reads or writes the App's tables and its Technical Record has no ER diagram yet, even if the schema doesn't change: then draw it from the code, and its What changed list says "Drawn from the code: nothing changed" |
 
@@ -82,6 +84,13 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they for
      - **A What changed list for each of them** goes in `design/changes.md` (`../factory/templates/changes.md`), under a heading with the file name: what this change added, changed or removed. Don't style the changes inside the diagram: the same diagram is shown as the App's current one.
      - **Every entity of an ER diagram lists all its columns**, as `type name PK|FK|UK "meaning"`: the type, the key when it is one, and a comment giving the column's meaning. A nullable column's comment starts with `null:`, and a code or status column names its allowed values or where they are defined. Columns that repeat across tables, such as audit columns, are listed on each table. The ER diagram is the App's table and field dictionary: never write a separate one. `plan check` refuses an entity with no attributes. An ER diagram published before v2.2 without them gets them for the whole App from the first Intent that writes it; its What changed list says "Attributes filled in from the code".
      - **State diagrams** are also the current one, of their entity: write the whole updated state diagram, starting from the one on the Architecture page.
+     - **Data flow diagrams** are the current one of their business flow, on the Architecture page: write the whole updated flow, starting from the one there. Draw them as a Mermaid `flowchart` with the three DFD shapes only:
+       - an external entity, a person or an outside system: `officer[Branch officer]`
+       - a process, numbered: `p1((1. Submit request))`
+       - a data store: `d1[(D1 Tasks)]`
+       - a data flow, one per line, labelled with the data it carries: `officer -->|request| p1`
+
+       Data reaches or leaves an external entity or a data store only through a process. `plan check` refuses another shape, an edge without a label, an unnumbered process and a flow that skips the process.
      - **A sequence diagram that follows one API method's call** through the system gets that method in the **API** column of the Diagrams table, as `<repo> <METHOD> <path>` (`pay-api POST /payments`). Publish shows it on that path's page as the method's current sequence diagram. A flow that isn't one call, such as a batch job or an event consumer, leaves the column empty and appears only on the Intent's page, like activity diagrams.
      - Draw what the code will do after the change, from the code you read. Don't draw an idealised design.
      - **Every diagram must parse.** In a sequence or state diagram's message or note text, a `;` ends the statement, so write `,` or "then" instead; `plan check` names the line. Quote text with other special characters. When the Mermaid CLI is installed (`mmdc`), render each file once (`mmdc -i <file> -o <tmp>.svg`) and fix what it rejects.

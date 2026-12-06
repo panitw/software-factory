@@ -44,6 +44,10 @@ A Jira issue of type Task, usually under a large **Story**, scoped to a smaller 
 The **Story** or **Jira Task**, from Jira or a markdown file, that one **Intent** is gathered from.
 _Avoid_: Ticket, input
 
+**Status Sync**:
+Moving a Jira **Source Issue**'s workflow status forward to the status the team mapped to its **Intent**'s state, so Jira shows where the Intent is. Teams turn it on; it never moves a status back.
+_Avoid_: Jira automation, status update
+
 **Intent**:
 The development-side contract derived from exactly one **Source Issue** (or from a **Complicated** parent Intent); it may span several **Apps**.
 _Avoid_: Spec, requirement

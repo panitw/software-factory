@@ -13,6 +13,12 @@ language = "en"                          # what people read (questions, escalati
 tracker = "markdown"                     # jira | markdown
 # atlassian_site = "your-site.atlassian.net"  # needed for Jira or Confluence; /factory init helps you choose
 # jira_ac_field = "Acceptance Criteria"  # display name of your Jira acceptance-criteria field, if any
+# jira_reopen_status = "In Progress"     # the status Reopen moves the issue to (ADR-0008); unset: comment only
+
+# Status Sync (ADR-0013): move each Jira Source Issue forward to the status mapped to its Intent's state. Off unless set.
+# [sources.jira_status]
+# order = ["Backlog", "Requirement Analysis", "Ready for Dev", "In Progress", "CODE REVIEW", "Done"]  # the workflow, in order
+# map = { gathered = "Requirement Analysis", verified = "Ready for Dev", solution-approved = "In Progress", in-review = "CODE REVIEW" }
 
 [knowledge]
 tech_gov = [

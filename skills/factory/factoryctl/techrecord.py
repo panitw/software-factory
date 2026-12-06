@@ -1,7 +1,7 @@
 """The Technical Record of an App (ADR-0009): the tree of generated pages under the App's root page.
 
     <root>                              human-owned: the factory never writes it
-    ├── <APP> · Architecture            current component and state diagrams, decisions, change log
+    ├── <APP> · Architecture            current component, state and data flow diagrams, decisions, change log
     ├── <APP> · ER diagram              the current ER diagram
     ├── <APP> · APIs
     │   └── <APP> · <repo>              the whole spec, from the merged Base Branch
@@ -45,7 +45,7 @@ def ledger_file(cfg: Config, app: str) -> Path:
 
 def _empty(app: str) -> dict[str, Any]:
     return {"app": app,
-            "current": {"overview": None, "component": None, "er": None, "state": {}, "sequences": {},
+            "current": {"overview": None, "component": None, "er": None, "state": {}, "dataflow": {}, "sequences": {},
                         "decisions": {}, "changelog": {}, "intents": {}, "api": {},
                         "mappings": {}},
             "pages": {"confluence": {}, "local": {}}}
@@ -192,6 +192,8 @@ def apply_delivery(trail: Trail, ledger: dict[str, Any], app: str, date: str, ev
                 put(cur, kind, _text(path))
         elif kind == "state" and changed(path):
             put(cur["state"], subject, _text(path))
+        elif kind == "data flow" and changed(path):
+            put(cur.setdefault("dataflow", {}), subject, _text(path))
         elif kind == "sequence" and path.name in apis and changed(path):
             repo, method, api_path = apis[path.name]
             if repo in cfg.repos and cfg.app_of(repo) == app:
@@ -451,6 +453,12 @@ def _architecture(app: str, cur: dict[str, Any]) -> str:
             out += [f"### {entity}", "", mermaid(s["text"]), "", _by(app, cur, s), ""]
     else:
         out += ["No state diagrams yet.", ""]
+    out += ["## Data flow diagrams", ""]
+    if cur.get("dataflow"):
+        for flow, s in sorted(cur["dataflow"].items()):
+            out += [f"### {flow}", "", mermaid(s["text"]), "", _by(app, cur, s), ""]
+    else:
+        out += ["No data flow diagrams yet.", ""]
     out += ["## Architecture decisions", ""]
     if cur["decisions"]:
         for iid, d in sorted(cur["decisions"].items(), key=lambda kv: (kv[1]["date"], kv[0])):
@@ -659,7 +667,8 @@ def _intent_page(trail: Trail, app: str, cur: dict[str, Any]) -> str:
                     f"Current: {link(app, path_page_key(repo, api_path), f'{repo} {api_path}')}"]
         for path in flows:
             out += ["", f"### {path.stem[len('sequence-'):]}", "", mermaid(_text(path))]
-    for kind, heading in (("state", "State diagrams"), ("activity", "Activity diagrams")):
+    for kind, heading in (("state", "State diagrams"), ("data flow", "Data flow diagrams"),
+                          ("activity", "Activity diagrams")):
         chosen = [(p, s) for p, k, s in files if k == kind]
         if chosen:
             out += ["", f"## {heading}"]
