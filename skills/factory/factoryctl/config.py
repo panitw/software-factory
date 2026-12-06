@@ -20,7 +20,7 @@ NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 
 SECTIONS: dict[str, dict[str, type]] = {
     "workspace": {"name": str, "git_host": str, "git_org": str, "base_branch": str,
-                  "branch_pattern": str},
+                  "branch_pattern": str, "language": str},
     "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str, "jira_reopen_status": str},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
@@ -45,7 +45,7 @@ CHOICES = {
 }
 DEFAULTS: dict[str, dict[str, Any]] = {
     "workspace": {"git_host": "none", "git_org": "", "base_branch": "",
-                  "branch_pattern": "feature/{key}-{slug}"},
+                  "branch_pattern": "feature/{key}-{slug}", "language": "en"},
     "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": "", "jira_reopen_status": ""},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},
@@ -55,6 +55,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 }
 # The gate kind that validates a repo's API spec (api_spec), required wherever one is set.
 API_SPEC_GATE = "api-spec"
+# The language of what people read (questions, escalations, review packs): a code such as en, th or pt-BR.
+LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 PAGE_ID_RE = re.compile(r"^\d+$")
 PAGE_URL_RE = re.compile(r"/pages/(?:[^/]*/)*?(\d+)(?:[/?#]|$)|[?&]pageId=(\d+)")
@@ -180,6 +182,8 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
     pattern = data["workspace"]["branch_pattern"]
     if "{key}" not in pattern or re.sub(r"\{key\}|\{slug\}", "", pattern).count("{"):
         errors.append("workspace.branch_pattern must contain {key} and may only use {key} and {slug}")
+    if not LANGUAGE_RE.match(data["workspace"]["language"]):
+        errors.append("workspace.language must be a language code, such as en, th or pt-BR")
     if data["workspace"]["git_host"] == "github" and not data["workspace"]["git_org"]:
         errors.append("workspace.git_org is required when git_host = 'github'")
     if (data["publish"]["target"] == "confluence" and data["publish"]["diagrams"] == "mermaid-macro"
@@ -277,10 +281,12 @@ def _check_location(entry: Any, where: str, kinds: set[str], need_file: bool = F
     kind = entry.get("kind")
     if kind not in kinds:
         return [f"{where}.kind must be one of {sorted(kinds)}"]
-    allowed = {"skill": {"kind", "name"}, "git": {"kind", "url", "ref", "path"}, "path": {"kind", "path"}}[kind]
+    allowed = {"skill": {"kind", "name", "source"}, "git": {"kind", "url", "ref", "path"}, "path": {"kind", "path"}}[kind]
     errors = [f"unknown key {where}.{k}" for k in entry if k not in allowed]
     if kind == "skill" and not entry.get("name"):
         errors.append(f"{where}.name is required for a skill")
+    if kind == "skill" and "source" in entry and not isinstance(entry["source"], str):
+        errors.append(f"{where}.source must be a string: where to get the skill (a link or install instructions)")
     if kind == "git" and not entry.get("url"):
         errors.append(f"{where}.url is required for git")
     if kind == "path" and not entry.get("path"):

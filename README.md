@@ -1,4 +1,4 @@
-# Software Factory v2.2: the Development Loop as agent skills
+# Software Factory v2.3: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v2.2-development-loop.md](docs/spec/v2.2-development-loop.md).
+- **Design:** [docs/spec/v2.3-development-loop.md](docs/spec/v2.3-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -206,6 +206,8 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
   - After `max_repair_rounds` failed rounds, the Intent is escalated to the DEV.
 - **Stops** when the gate passes, or when the Intent is escalated.
 
+**Escalations are written for people.** Every stop that hands the DEV a decision (a Technical Review question, a review or repair cap, an intent gap or a flawed solution found in build) is a round of `escalations.md`. It says what happened in plain terms, then gives each role its question with the options and the one proposed; code references go in a technical section for the DEV. The DEV can forward a role's section as it is, and the answer is added to the round. The files people read (`questions.md`, `escalations.md`, the Review Pack and the Delivery Record) are written in the workspace's `language`.
+
 **5. Accept: does it do what was asked?**
 - **The Review Pack** (`review.md`) is written from the trail, with one section per audience:
   - **For PO:** each `AC-n`, with its status and evidence, and any Deferred Work
@@ -346,9 +348,10 @@ skills/                       the shipped bundle (self-contained)
     scripts/factoryctl        helper launcher (Python 3.11+, standard library only)
     factoryctl/               helper package: deterministic, never calls an AI
     templates/                factory.toml and the Intent Trail files (intent.md, readiness.md,
-                              questions.md, breakdown.md, impact.md, solution.md, tech-review.md,
-                              app-overview.md, review.md, delivery.md)
-    references/               definition-of-ready.md, gate-rules.default.toml, lenses/ (Review Lens prompts)
+                              questions.md, breakdown.md, impact.md, solution.md, mapping.md, tech-review.md,
+                              escalations.md, app-overview.md, review.md, delivery.md)
+    references/               definition-of-ready.md, gate-rules.default.toml, writing-for-people.md,
+                              lenses/ (Review Lens prompts)
   factory-intake/  factory-scope/  factory-design/  factory-build/  factory-accept/
 .claude-plugin/               Claude Code plugin and marketplace manifests
 examples/demo/                offline demo: setup.sh, the workspace and App repo sources

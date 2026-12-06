@@ -18,7 +18,7 @@ from . import gitutil
 from .gates import _run_command
 from .trail import DEPENDENCY_MET, Trail, all_intents
 from .util import ConfigError, FactoryError, read_json
-from .workspace import GITIGNORE_LINES, GITIGNORE_REQUIRED, GITMODULES, checkout_status, intent_branches, read_manifest
+from .workspace import GITIGNORE_ATTACHMENTS, GITIGNORE_OFFICE, GITIGNORE_REQUIRED, GITMODULES, checkout_status, intent_branches, read_manifest
 
 TIMEOUT = 30
 SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
@@ -119,11 +119,16 @@ def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
               ".gitignore still ignores Intent Trails, which are now committed (ADR-0006)" if ignored else
               ".gitignore keeps KB caches out of git; Intent Trails are committed")
     r.add("workspace", "gitignore", not missing and not ignored, detail, "run /factory init (factoryctl workspace init)")
-    optional = [ln for ln in GITIGNORE_LINES if ln not in GITIGNORE_REQUIRED and ln not in lines]
-    r.add("workspace", "gitignore-office", not optional,
-          f".gitignore lacks {optional}: an open Office file's lock file (~$Master.xlsx) could be committed into a trail"
-          if optional else ".gitignore keeps Office lock files out of git",
-          "run /factory init (factoryctl workspace init)", required=False)
+    office = GITIGNORE_OFFICE in lines
+    r.add("workspace", "gitignore-office", office,
+          ".gitignore keeps Office lock files out of git" if office else
+          f".gitignore lacks ['{GITIGNORE_OFFICE}']: an open Office file's lock file (~$Master.xlsx) could be committed "
+          "into a trail", "run /factory init (factoryctl workspace init)", required=False)
+    attachments = GITIGNORE_ATTACHMENTS in lines
+    r.add("workspace", "gitignore-attachments", attachments,
+          ".gitignore keeps Source Issue attachments out of git (ADR-0011)" if attachments else
+          f".gitignore lacks ['{GITIGNORE_ATTACHMENTS}']: a Source Issue's attachments could be committed into a trail, "
+          "and they stay out of git (ADR-0011)", "run /factory init (factoryctl workspace init)", required=False)
     _skills(r, here)
 
 
@@ -294,7 +299,8 @@ def _knowledge(r: Report, cfg: cfgmod.Config) -> None:
         cid = f"tech-gov[{idx}]"
         if entry["kind"] == "skill":
             r.agent(f"tech-gov-skill:{entry['name']}", f"the '{entry['name']}' skill is installed in this agent",
-                    f"install the '{entry['name']}' skill in your agent")
+                    f"install the '{entry['name']}' skill in your agent"
+                    + (f", from {entry['source']}" if entry.get("source") else ""))
             continue
         try:
             path = cfgmod.resolve_location(cfg, entry)

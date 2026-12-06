@@ -1,0 +1,100 @@
+"""escalations.md: one round per Escalation, written in plain terms for whoever reads it first, with the DEV's
+answer appended when the Intent leaves 'escalated' (v2.3).
+
+A round the AI chooses (a Technical Review question, a Triage escalation) is written by design or build before
+the helper takes the Intent to 'escalated'; the helper checks it. A round a cap forces (review-cap, repair-cap) is
+written by the helper itself."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+FILE = "escalations.md"
+# The type in a round's heading: what made the factory stop.
+KINDS = ("question", "review-cap", "intent-gap", "bad-plan", "repair-cap")
+STAGES = {"solution-proposed": "design", "building": "build"}
+LEGACY = "(escalated before v2.3)"
+ROUND_RE = re.compile(r"^## Round\b(.*)$", re.M)
+ANSWER_RE = re.compile(r"^\*\*Answer\*\*", re.M)
+
+
+@dataclass
+class Round:
+    n: int
+    heading: str  # the heading text after '## Round'
+    body: str
+
+    @property
+    def kind(self) -> str:
+        return self.heading.split("·")[-1].replace(LEGACY, "").strip()
+
+    @property
+    def answered(self) -> bool:
+        return bool(ANSWER_RE.search(self.body))
+
+    def section(self, title: str) -> str | None:
+        """The text under '### <title>', or None when the round has no such section."""
+        m = re.search(rf"^###\s+{re.escape(title)}\s*$(.*?)(?=^###?\s|\Z)", self.body, re.M | re.S)
+        return m.group(1).strip() if m else None
+
+    def roles(self) -> list[str]:
+        return re.findall(r"^###\s+For\s+(\S.*?)\s*$", self.body, re.M)
+
+
+def rounds(path: Path) -> list[Round]:
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
+    marks = list(ROUND_RE.finditer(text))
+    return [Round(i + 1, m.group(1).strip(), text[m.end():marks[i + 1].start() if i + 1 < len(marks) else len(text)])
+            for i, m in enumerate(marks)]
+
+
+def open_round(path: Path) -> Round | None:
+    """The last round, if it has no answer yet."""
+    found = rounds(path)
+    return found[-1] if found and not found[-1].answered else None
+
+
+def round_problems(path: Path, kind: str) -> list[str]:
+    """What keeps an AI-chosen escalation of `kind` from going ahead: its round, unanswered and last, must say
+    what happened in plain terms and what each role is asked."""
+    current = open_round(path)
+    if current is None:
+        n = len(rounds(path)) + 1
+        return [f"write round {n} of {FILE} first ('## Round {n} · <date> · <stage> · {kind}'): what happened in plain "
+                f"terms under '### What happened', then a '### For <role>' section per role asked"]
+    where = f"round {current.n} of {FILE}"
+    problems = []
+    if current.kind != kind:
+        problems.append(f"{where} is headed for '{current.kind}', but this escalation is '{kind}'" if current.kind in KINDS
+                        else f"{where}: end its heading with ' · {kind}'")
+    if not current.section("What happened"):
+        problems.append(f"{where} needs '### What happened': the situation in plain terms, for a reader who starts here")
+    if not current.roles():
+        problems.append(f"{where} needs a '### For <role>' section: the question for each role, with options")
+    return problems
+
+
+def append_round(path: Path, title: str, date: str, stage: str, kind: str, what: str, ask: str,
+                 detail: str = "") -> int:
+    """Write a round the helper owns (a cap, or one for an Intent escalated before v2.3); its number is returned."""
+    n = len(rounds(path)) + 1
+    text = path.read_text(encoding="utf-8") if path.exists() else f"# Escalations: {title}\n"
+    parts = [f"## Round {n} · {date} · {stage} · {kind}", "### What happened", what.strip(), "### For DEV", ask.strip()]
+    if detail.strip():
+        parts += ["### Technical detail (for DEV)", detail.strip()]
+    path.write_text(text.rstrip("\n") + "\n\n" + "\n\n".join(parts) + "\n", encoding="utf-8")
+    return n
+
+
+def append_answer(path: Path, who: str, date: str, note: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.rstrip("\n") + f"\n\n**Answer** ({who}, {date}): {note.strip()}\n", encoding="utf-8")
+
+
+def must_change(tech_review: Path) -> str:
+    """The last Technical Review round's 'Must change before it can pass' list."""
+    text = tech_review.read_text(encoding="utf-8").replace("\r\n", "\n") if tech_review.exists() else ""
+    last = text.split("\n## Round")[-1]
+    m = re.search(r"^\*\*Must change before it can pass:\*\*(.*?)(?=^\*\*|^#|\Z)", last, re.M | re.S)
+    return m.group(1).strip() if m else ""

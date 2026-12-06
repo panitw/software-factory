@@ -7,6 +7,7 @@ git_host = "none"                        # github | none
 # git_org = "your-org"                   # required for github
 # base_branch = "develop"                # Base Branch add-app gives new repos; else each repo's default branch
 branch_pattern = "feature/{key}-{slug}"
+language = "en"                          # what people read (questions, escalations, Review Pack, Delivery Record)
 
 [sources]
 tracker = "markdown"                     # jira | markdown
@@ -15,7 +16,7 @@ tracker = "markdown"                     # jira | markdown
 
 [knowledge]
 tech_gov = [
-  # { kind = "skill", name = "your-standards-skill" },          # must already be installed
+  # { kind = "skill", name = "your-standards-skill", source = "where to get it" },  # must already be installed
   # { kind = "git", url = "https://example.com/tech-gov.git", ref = "main" },
   # { kind = "path", path = "../tech-gov" },
 ]

@@ -27,4 +27,4 @@ Reviewed: `solution.md`, `plan.json`, `design/` as of this round.
 
 **Notes (don't block):** {{anything build or Output Review should know, or "none"}}
 
-{{Only in a question round, add:}} **Question for the DEV:** {{the decision needed, with options and their consequences}}
+{{Only in a question round, add:}} **Question for the DEV:** see escalations.md, round {{m}}

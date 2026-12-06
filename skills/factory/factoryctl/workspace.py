@@ -18,9 +18,12 @@ from . import gitutil
 from .util import ConfigError, FactoryError, write_text
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
-# The KB caches are local working state; Office lock files (~$Master.xlsx) must never reach a trail.
+# The KB caches are local working state; Office lock files (~$Master.xlsx) must never reach a trail, and neither
+# must the files a Source Issue attaches (ADR-0011: source.md records their hashes and the facts used).
 GITIGNORE_REQUIRED = [".software-factory/cache/"]
-GITIGNORE_LINES = [*GITIGNORE_REQUIRED, "~$*"]
+GITIGNORE_OFFICE = "~$*"
+GITIGNORE_ATTACHMENTS = ".software-factory/intents/*/attachments/"
+GITIGNORE_LINES = [*GITIGNORE_REQUIRED, GITIGNORE_OFFICE, GITIGNORE_ATTACHMENTS]
 # Intent Trails are committed (ADR-0006); older workspaces ignored them, and init removes that line.
 OLD_GITIGNORE_LINES = [".software-factory/intents/"]
 GITMODULES = ".gitmodules"
@@ -85,7 +88,7 @@ def init(root: Path) -> list[str]:
     return created
 
 
-GITIGNORE_COMMENT = ("# Software Factory: KB caches and Office lock files stay out of git "
+GITIGNORE_COMMENT = ("# Software Factory: KB caches, Office lock files and source attachments stay out of git "
                      "(Intent Trails are committed)")
 
 

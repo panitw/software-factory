@@ -39,7 +39,7 @@ Run `factoryctl status <ID> --json`, then go to the step for its state:
 Read `intent.md` (Goal, `AC-n`, Out of scope, Assumptions, Answers) and `readiness.md`. For a Child Intent (it has a `parent`), also read the parent's `breakdown.md`. If it has `depends_on`, read each sibling's `solution.md` and `design/`. Build on what they deliver, and don't redesign it.
 
 Load **every** entry in `factory.toml` `[knowledge] tech_gov`. Together they form the Tech Gov KB:
-- **kind `skill`:** invoke that skill. If it isn't installed, stop and tell the DEV: "Install the `<name>` skill in your agent, then run this again."
+- **kind `skill`:** invoke that skill. If it isn't installed, stop and tell the DEV: "Install the `<name>` skill in your agent, then run this again." When the entry has a `source`, add where to get it: "It is at `<source>`." Install nothing yourself.
 - **kind `path`:** read the files at that path.
 - **kind `git`:** read the clone under `.software-factory/cache/`. If it's missing, run `factoryctl config check --refresh`.
 
@@ -136,10 +136,10 @@ Review as someone who didn't write the solution. If your agent can start a sub-a
 3. Decide the result:
    - **pass:** every check passes, and nothing must change.
    - **fail:** something must change, and you can fix it without a decision from someone else. List it under "Must change".
-   - **question:** it needs a decision that isn't yours. Examples: a trade-off between valid options the AC doesn't settle, an exception to a Tech Gov rule, or a gap intake should have caught. Write the question with options.
-4. Record it: `factoryctl tech-review <ID> pass|fail|question --note "<one line>"`.
+   - **question:** it needs a decision that isn't yours. Examples: a trade-off between valid options the AC doesn't settle, an exception to a Tech Gov rule, or a gap intake should have caught. Write the question in `escalations.md`, not in `tech-review.md`: append a round from `../factory/templates/escalations.md`, headed `## Round <m> · <date> · design · question`, as `../factory/references/writing-for-people.md` says. Give it a plain `### What happened`, and a `### For <role>` section for each role whose decision it is, with the options, what each one does, and the one you propose. The checks behind it go under `### Technical detail (for DEV)`. In the `tech-review.md` round, write `**Question for the DEV:** see escalations.md, round <m>`.
+4. Record it: `factoryctl tech-review <ID> pass|fail|question --note "<one line>"`. The helper refuses a `question` unless its round in `escalations.md` is there, unanswered, with a `### What happened` and at least one `### For <role>`.
    - **fail:** revise `solution.md`, `plan.json` or `design/` to fix every "Must change" item, then review again from step 4.1. The helper refuses a new pass or fail when nothing has changed. After `max_review_rounds` failed rounds in a row it escalates to the DEV, so report and stop. A pass starts the count again.
-   - **question:** the helper escalates at once, even straight after a fail. Show the DEV the question and stop.
+   - **question:** the helper escalates at once, even straight after a fail. Point the DEV to the round in `escalations.md` and stop.
    - **pass:** go to step 5.
 
 ## 5. Approval (state `solution-proposed`, last review `pass`)
@@ -166,16 +166,17 @@ Read .software-factory/intents/<ID>/solution.md. Approve, or tell me what to cha
 
 ## 6. Escalated
 
-The Intent is waiting on the DEV, after a review question or after `max_review_rounds` failed rounds.
+The Intent is waiting on the DEV, after a review question or after `max_review_rounds` failed rounds. Its question is the last round of `escalations.md`.
 
-- **No answer yet:** show the open question, or the last round's "Must change" list, and stop.
-- **The DEV answers:** record the answer verbatim in `tech-review.md` under the round that asked, with who and the date. Then run `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`, which resets the round counter. Revise the solution to follow the answer, and review again from step 4.
+- **After the round cap,** the helper wrote that round, with a plain `### What happened`, the DEV's options, and the last review's "Must change" list. Complete it before you report: when the decision belongs to another role (the PO for a business trade-off, say), add a `### For <role>` section for it, above `### Technical detail`.
+- **No answer yet:** point the DEV to the round, and stop.
+- **The DEV answers:** run `factoryctl intent advance <ID> solution-proposed --by dev --note "<answer>"`. The helper appends the answer to the round in `escalations.md`, with who and the date, and resets the round counter. Start the next round of `tech-review.md` with `DEV decision (<who>, <date>): see escalations.md, round <m>`. When the answer changes the Intent (a new or different outcome), also record it as a numbered row of `## Answers` in `intent.md`. Revise the solution to follow the answer, and review again from step 4.
 
 **Back from approval.** When `branch create` refused on drift and the DEV had the design redone (`solution-approved → solution-proposed`), the approval is withdrawn. Write the DEV's note as the first line of the next round in `tech-review.md`, `DEV redesign (<who>, <date>): <their words>`. Read the drift in that note and in `drift_found` (`factoryctl status <ID> --json`: the moved files per repo; it stays until `branch create` succeeds), and the changes themselves (`git -C <repo> diff <the Read at commit> origin/<Base Branch> -- <file>`). Revise first: update `impact.md` (including `## Read at`, with the new commits, step 2.4) and the solution, tasks and diagrams against the moved code. Re-read the App's Technical Record too, since a merged Intent may have published to it; rebase a whole-file API spec in `design/api/` and each Field Mapping on the merged or published one, keeping this Intent's changes on top; and refresh every `repo/path:line` citation the moved code made stale, in `impact.md`, `design/decisions.md` and the matrix. A changed API spec needs a Development Task that copies it into the repo, even if the earlier copy task is `done`. Only then review again from step 4. Reviewing the unchanged design first would only fail.
 
 **Back from build.** An Intent escalated from `building` comes back here when the DEV moves it to `solution-proposed` because approved content has to change: an answer to an intent gap that adds behaviour (a new `AC-n` or matrix row), a reject at Output Review that changes an acceptance criterion, or a fix that needs a new Boundary or diagram. Then edits to the locked content are expected.
-- **Read what was decided.** The DEV's note may be short ("(a)"). The question it answers is in `state.json` `escalations` (the last entry: `ask`, `resolution` and the Findings) and in each Finding's resolution (`factoryctl finding list <ID>`).
-- **Record it.** Write the answer as a numbered row of `## Answers` in `intent.md` (role DEV, or the role it came from), and start the next round of `tech-review.md` with `DEV decision (<who>, <date>): <the question> → <the answer>`.
+- **Read what was decided.** The DEV's note may be short ("(a)"). The question it answers is the last round of `escalations.md`, which ends with the answer. The Findings are in each one's resolution (`factoryctl finding list <ID>`).
+- **Record it.** Write the answer as a numbered row of `## Answers` in `intent.md` (role DEV, or the role it came from), and start the next round of `tech-review.md` with `DEV decision (<who>, <date>): <the question> → <the answer> (escalations.md, round <m>)`.
 - **Change the design.** Make the change in `intent.md` (a new row with Origin `answer <n>`), `solution.md` or `design/`. Development Tasks already `done` stay as they are; change the ones still `todo`, or add tasks, for the new work. If the API spec in `design/api/` changes, add a task that copies it into the repo again.
 - Review again from step 4. A new approval locks the new content.
 
@@ -197,6 +198,6 @@ A technical decision behind this Intent proved wrong after delivery. Its code ha
 
 ```
 <ID>  analysed → solution-proposed → review round <n>: pass → waiting for your approval
-<ID>  escalated: <the question>      → answer with: /factory <ID> <answer>
+<ID>  escalated: <the question, in one line>  → see escalations.md, round <m>; answer with: /factory <ID> <answer>
 <ID>  solution-approved → continuing to build
 ```

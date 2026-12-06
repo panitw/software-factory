@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -105,6 +107,9 @@ def toml_list(argv: list[str]) -> str:
     return "[" + ", ".join(json.dumps(a) for a in argv) + "]"
 
 
+WHAT = "While building the refund, we found a case the Story doesn't cover: a second refund of the same payment."
+
+
 class Workspace:
     """A Factory Workspace with two App repos as submodules, each from a bare remote."""
 
@@ -179,11 +184,22 @@ class Workspace:
         self.write("plan.json", json.dumps(plan), iid)
 
     def review(self, result: str, iid: str = "PAY-1", ok: bool = True) -> dict:
-        """Append a round to tech-review.md, then record it."""
+        """Append a round to tech-review.md, then record it. A question also gets its round in escalations.md."""
         path = self.trail(iid) / "tech-review.md"
         text = path.read_text() if path.exists() else "# Technical Review\n"
         path.write_text(text + f"\n## Round {text.count('## Round') + 1} · {result}\n")
+        if result == "question":
+            self.escalation("question", iid, stage="design")
         return self.run("tech-review", iid, result, ok=ok)
+
+    def escalation(self, kind: str, iid: str = "PAY-1", stage: str = "build", what: str = WHAT,
+                   roles: str = "### For PO\n\n1. Should a second refund be refused?\n   (a) yes (b) no\n   Proposed: (a)\n") -> None:
+        """Append the round design or build writes to escalations.md before it escalates."""
+        path = self.trail(iid) / "escalations.md"
+        text = path.read_text() if path.exists() else "# Escalations\n"
+        n = len(re.findall(r"^## Round", text, re.M)) + 1
+        section = f"### What happened\n\n{what}\n\n" if what is not None else ""
+        path.write_text(text + f"\n## Round {n} · 2026-12-06 · {stage} · {kind}\n\n{section}{roles}")
 
     def to_verified(self, iid: str = "PAY-1") -> None:
         self.run("intent", "new", iid, "--kind", "story", "--title", "Retry payment", "--source", str(self.source))
@@ -259,10 +275,32 @@ class ConfigTests(TempCase):
         self.assertEqual(before, (w.ws / ".software-factory" / "factory.toml").read_text())
         self.assertIn(".software-factory/cache/", (w.ws / ".gitignore").read_text())
         self.assertIn("~$*", (w.ws / ".gitignore").read_text())  # Office lock files, such as ~$Master.xlsx
-        self.assertNotIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())  # committed (ADR-0006)
+        self.assertNotIn(".software-factory/intents/\n", (w.ws / ".gitignore").read_text())  # committed (ADR-0006)
         with contextlib.chdir(w.ws / "stories"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["workspace", "init"]), 0)
         self.assertFalse((w.ws / "stories" / ".software-factory").exists())
+
+    def test_language_is_reported_for_the_skills(self):
+        self.assertEqual(cfgmod.validate({})["workspace"]["language"], "en")
+        self.assertEqual(cfgmod.validate({"workspace": {"language": "th"}})["workspace"]["language"], "th")
+        with self.assertRaises(ConfigError) as ctx:
+            cfgmod.validate({"workspace": {"language": "Thai!"}})
+        self.assertIn("workspace.language must be a language code", str(ctx.exception))
+        w = Workspace(self.tmp)
+        result = w.run("config", "check")
+        self.assertEqual(result["language"], "en")
+        self.assertIn("Language of what people read: en", result["message"])
+
+    def test_a_tech_gov_skill_names_where_to_get_it(self):
+        cfgmod.validate({"knowledge": {"tech_gov": [{"kind": "skill", "name": "corp", "source": "https://example.com/corp"}]}})
+        with self.assertRaises(ConfigError) as ctx:
+            cfgmod.validate({"knowledge": {"tech_gov": [{"kind": "skill", "name": "corp", "source": 3}]}})
+        self.assertIn("knowledge.tech_gov[0].source must be a string", str(ctx.exception))
+        w = Workspace(self.tmp, knowledge='[knowledge]\ntech_gov = [{ kind = "skill", name = "corp-standards", '
+                                          'source = "https://example.com/corp-standards" }]')
+        check = w.run("preflight")["agent_checks"][0]
+        self.assertIn("install the 'corp-standards' skill in your agent, from https://example.com/corp-standards", check["fix"])
+        self.assertIn("from https://example.com/corp-standards", " ".join(w.run("config", "check")["notes"]))
 
     def test_template_is_valid(self):
         ws = self.tmp / "x-workspace"
@@ -776,7 +814,8 @@ class LifecycleTests(TempCase):
         w.write("solution.md", "s, revised")
         self.assertEqual(w.review("fail")["state"], "escalated")
         w.run("intent", "advance", "PAY-1", "solution-proposed", ok=False)  # needs dev
-        state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev")
+        self.assertIn("--note", w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", ok=False)["error"])
+        state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "keep the service layer")
         self.assertEqual(state["review_rounds"], 0)
 
     def test_read_repo_in_plan_needs_override(self):
@@ -1272,7 +1311,7 @@ class GateTests(TempCase):
         states = [w.run("gate", "run", "PAY-1")["state"] for _ in range(3)]
         self.assertEqual(states, ["building", "building", "escalated"])
         w.run("gate", "run", "PAY-1", ok=False)
-        state = w.run("intent", "advance", "PAY-1", "building", "--by", "dev")
+        state = w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "fixed the flaky test")
         self.assertEqual(state["repair_rounds"], 0)
 
     def test_open_code_review_finding_blocks(self):
@@ -1744,7 +1783,7 @@ class CommittedTrailTests(TempCase):
         self.assertEqual(w.run("workspace", "init")["created"], [".gitignore (Intent Trails are now committed)",
                                                                  ".gitignore (factory block)"])
         text = (w.ws / ".gitignore").read_text()
-        self.assertNotIn(".software-factory/intents/", text)
+        self.assertNotIn(".software-factory/intents/", text.splitlines())  # only the attachments under it stay ignored
         self.assertIn("node_modules/", text)
         self.assertIn(".software-factory/cache/", text)
         self.assertEqual(by_id(w.run("preflight"))["gitignore"]["status"], "ok")
@@ -2261,9 +2300,10 @@ class TriageTests(TempCase):
         gap = self.finding(w, "src/app.py:2 a second refund: 409 or no-op? the matrix doesn't say")
         w.run("finding", "triage", "PAY-1", gap, "--verdict", "real", "--route", "intent-gap", "--group", "refund")
         self.assertIn("--ask", w.run("finding", "escalate", "PAY-1", "--group", "refund", ok=False)["error"])
+        w.escalation("intent-gap")
         state = w.run("finding", "escalate", "PAY-1", "--group", "refund", "--ask", "409, or a no-op?")
         self.assertEqual(state["state"], "escalated")
-        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "DEV: 409, or a no-op?")
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "DEV: 409, or a no-op? (escalations.md, round 1)")
         self.assertEqual((state["repair_rounds"], state["escalation"]["route"]), (0, "intent-gap"))
         self.assertIn(gap, state["history"][-1]["note"])
         w.run("intent", "advance", "PAY-1", "building", "--by", "dev", ok=False)  # the answer is the note
@@ -2282,6 +2322,7 @@ class TriageTests(TempCase):
         two = self.finding(w, "src/app.py:3 refund of a pending payment?")
         w.run("finding", "triage", "PAY-1", one, "--verdict", "real", "--route", "intent-gap", "--group", "second")
         w.run("finding", "triage", "PAY-1", two, "--verdict", "real", "--route", "intent-gap", "--group", "pending")
+        w.escalation("intent-gap")
         state = w.run("finding", "escalate", "PAY-1", "--group", "second", "--group", "pending", "--group", "second",
                       "--ask", "1. 409 or no-op? 2. refund a pending payment?")
         self.assertEqual(state["escalation"]["groups"], ["second", "pending"])
@@ -2294,6 +2335,7 @@ class TriageTests(TempCase):
         w.to_building()
         fid = self.finding(w, "solution.md: DT-1 retries in the wrong layer")
         w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "bad-plan", "--group", " design ")
+        w.escalation("bad-plan")
         self.assertEqual(w.run("finding", "escalate", "PAY-1", "--group", "design", "--ask", "409, or a no-op?")["escalation"]["route"], "bad-plan")
         state = w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "retry in the client")
         self.assertNotIn("escalation", state)
@@ -2313,6 +2355,139 @@ class TriageTests(TempCase):
         w.run("finding", "resolve", "PAY-1", plan)
         self.assertIn("no open real Finding", w.run("finding", "escalate", "PAY-1", "--group", "design", "--ask", "409, or a no-op?", ok=False)["error"])
         w.run("intent", "advance", "PAY-1", "escalated", ok=False)  # only through gate run or finding escalate
+
+
+class EscalationTests(TempCase):
+    """escalations.md: a round per Escalation, in plain terms, with the DEV's answer (v2.3)."""
+
+    def gap(self, w: Workspace) -> None:
+        w.to_building()
+        fid = w.run("finding", "add", "PAY-1", "--severity", "blocking", "--source", "code-review",
+                    "--text", "src/app.py:2 a second refund: 409 or no-op?")["id"]
+        w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "intent-gap", "--group", "refund")
+
+    def escalate(self, w: Workspace, ok: bool = True) -> dict:
+        return w.run("finding", "escalate", "PAY-1", "--group", "refund", "--ask", "409, or a no-op?", ok=ok)
+
+    def rounds(self, w: Workspace) -> str:
+        return (w.trail() / "escalations.md").read_text()
+
+    def test_an_escalation_needs_its_round_written_first(self):
+        w = Workspace(self.tmp)
+        self.gap(w)
+        self.assertIn("write round 1 of escalations.md", self.escalate(w, ok=False)["error"])
+        w.escalation("intent-gap", what=None)
+        self.assertIn("round 1 of escalations.md needs '### What happened'", self.escalate(w, ok=False)["error"])
+        (w.trail() / "escalations.md").unlink()
+        w.escalation("intent-gap", roles="")
+        self.assertIn("round 1 of escalations.md needs a '### For <role>' section", self.escalate(w, ok=False)["error"])
+        (w.trail() / "escalations.md").unlink()
+        w.escalation("bad-plan")
+        self.assertIn("round 1 of escalations.md is headed for 'bad-plan', but this escalation is 'intent-gap'",
+                      self.escalate(w, ok=False)["error"])
+        (w.trail() / "escalations.md").unlink()
+        w.escalation("intent-gap")
+        self.assertEqual(self.escalate(w)["state"], "escalated")
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"], "DEV: 409, or a no-op? (escalations.md, round 1)")
+        w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "PO: refuse it with 409")
+        text = self.rounds(w)
+        self.assertRegex(text, r"\*\*Answer\*\* \(Dev Example, \d{4}-\d\d-\d\d\): PO: refuse it with 409\n$")
+        self.assertIn("### What happened\n\n" + WHAT, text)
+        fid = w.run("finding", "add", "PAY-1", "--severity", "blocking", "--source", "code-review", "--text", "x")["id"]
+        w.run("finding", "triage", "PAY-1", fid, "--verdict", "real", "--route", "intent-gap", "--group", "again")
+        self.assertIn("write round 2 of escalations.md",  # round 1 is answered: the next escalation needs its own
+                      w.run("finding", "escalate", "PAY-1", "--group", "again", "--ask", "?", ok=False)["error"])
+
+    def test_a_technical_review_question_needs_its_round(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.write("tech-review.md", "# Technical Review\n\n## Round 1 · question\n\nQuestion: see escalations.md round 1\n")
+        self.assertIn("write round 1 of escalations.md", w.run("tech-review", "PAY-1", "question", ok=False)["error"])
+        w.escalation("question", stage="design")
+        self.assertEqual(w.run("tech-review", "PAY-1", "question", "--note", "retry or not?")["state"], "escalated")
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"],
+                         "DEV: a Technical Review question (escalations.md, round 1)")
+        w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "retry once")
+        self.assertIn("**Answer** (Dev Example, ", self.rounds(w))
+
+    def test_a_refused_answer_writes_nothing_and_an_old_question_gets_its_round(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.write("tech-review.md", "# Technical Review\n\n## Round 1 · question\n")
+        w.escalation("question", stage="design")
+        w.run("tech-review", "PAY-1", "question", "--note", "retry or not?")
+        (w.trail() / "escalations.md").unlink()  # as for an Intent escalated by v2.2
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"],
+                         "DEV: a Technical Review question or the round cap (see tech-review.md)")
+        w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "retry once", ok=False)
+        self.assertFalse((w.trail() / "escalations.md").exists())
+        w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "retry once")
+        text = self.rounds(w)
+        self.assertRegex(text, r"## Round 1 · \d{4}-\d\d-\d\d · design · question \(escalated before v2\.3\)\n")
+        self.assertIn("The factory recorded: Technical Review question: retry or not?", text)
+        self.assertEqual(text.count("**Answer**"), 1)
+
+    def test_a_cap_writes_its_own_round(self):
+        w = Workspace(self.tmp, test_cmd=FAIL)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        w.run("intent", "advance", "PAY-1", "analysed")
+        w.write("solution.md", "s")
+        w.plan()
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+        w.review("fail")
+        w.write("solution.md", "s, revised")
+        w.write("tech-review.md", (w.trail() / "tech-review.md").read_text() +
+                "\n## Round 2 · fail\n\n**Must change before it can pass:** 1. retry in the client\n")
+        self.assertEqual(w.run("tech-review", "PAY-1", "fail", "--note", "still in the wrong layer")["state"], "escalated")
+        text = self.rounds(w)
+        self.assertRegex(text, r"## Round 1 · \d{4}-\d\d-\d\d · design · review-cap\n")
+        self.assertIn("### What happened\n\nThe automatic design review asked for changes 2 times in a row", text)
+        self.assertIn("### Technical detail (for DEV)", text)
+        self.assertIn("still in the wrong layer", text)
+        self.assertIn("1. retry in the client", text)
+        self.assertEqual(w.run("status", "PAY-1")["waiting_on"],
+                         "DEV: the design review cap (escalations.md, round 1)")
+        w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "keep it in the service")
+        w.review("pass")
+        w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
+        w.run("branch", "create", "PAY-1")
+        w.write("coverage.json", json.dumps({"EC-1": [{"repo": "pay-api", "file": "tests/test_app.py", "test": "test_run"}]}))
+        w.change("src/app.py", "def run():\n    return 2\n")
+        for _ in range(3):
+            w.run("gate", "run", "PAY-1")
+        self.assertEqual(w.run("status", "PAY-1")["state"], "escalated")
+        text = self.rounds(w)
+        self.assertRegex(text, r"## Round 2 · \d{4}-\d\d-\d\d · build · repair-cap\n")
+        self.assertIn("The automatic checks still fail after 3 rounds of fixes", text)
+        self.assertIn("[repo-gates]", text)  # the open Blocking Findings, for the DEV
+        w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "fix the test command")
+        self.assertEqual(self.rounds(w).count("**Answer**"), 2)
+
+    def test_an_intent_escalated_before_v2_3_gets_its_round_when_answered(self):
+        w = Workspace(self.tmp)
+        self.gap(w)
+        w.escalation("intent-gap")
+        self.escalate(w)
+        (w.trail() / "escalations.md").unlink()  # as for an Intent escalated by v2.2
+        w.run("intent", "advance", "PAY-1", "building", "--by", "dev", "--note", "PO: 409")
+        text = self.rounds(w)
+        self.assertRegex(text, r"## Round 1 · \d{4}-\d\d-\d\d · build · intent-gap \(escalated before v2\.3\)\n")
+        self.assertIn("409, or a no-op?", text)
+        self.assertIn("**Answer** (Dev Example, ", text)
 
 
 class ApiSpecTests(TempCase):
@@ -2387,6 +2562,37 @@ class DemoTests(TempCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         again = subprocess.run([str(ROOT / "examples" / "demo" / "setup.sh"), str(target)], capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)  # refuses a non-empty folder
+
+
+class AttachmentTests(TempCase):
+    """Source Issue attachments stay out of git; source.md records their hashes (ADR-0011)."""
+
+    def test_source_attachments_stay_out_of_git_and_are_hashed(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        self.assertEqual(w.run("intent", "attachments", "PAY-1")["attachments"], [])
+        folder = w.trail() / "attachments"
+        (folder / "sheets").mkdir(parents=True)
+        (folder / "Master.xlsx").write_bytes(b"PK\x03\x04 master")
+        (folder / "sheets" / "rates.csv").write_text("a,b\n")
+        result = w.run("intent", "attachments", "PAY-1")
+        self.assertEqual([(a["name"], a["size"]) for a in result["attachments"]],
+                         [("Master.xlsx", 11), ("sheets/rates.csv", 4)])
+        self.assertEqual(result["attachments"][0]["sha256"], hashlib.sha256(b"PK\x03\x04 master").hexdigest())
+        self.assertIn("Master.xlsx  11 bytes  sha256 ", result["message"])
+        self.assertEqual(git(w.ws, "status", "--porcelain", "--ignored", "--", str(folder)).strip(),
+                         "!! .software-factory/intents/PAY-1/attachments/")
+        self.assertIn("not found", w.run("intent", "attachments", "PAY-9", ok=False)["error"])
+
+    def test_preflight_warns_until_source_attachments_are_ignored(self):
+        w = Workspace(self.tmp)
+        gitignore = w.ws / ".gitignore"
+        gitignore.write_text(gitignore.read_text().replace(".software-factory/intents/*/attachments/\n", ""))
+        checks = by_id(w.run("preflight"))
+        self.assertEqual(checks["gitignore-attachments"]["status"], "warn")
+        self.assertIn("ADR-0011", checks["gitignore-attachments"]["detail"])
+        self.assertEqual(w.run("workspace", "init")["created"], [".gitignore (factory block)"])
+        self.assertEqual(by_id(w.run("preflight"))["gitignore-attachments"]["status"], "ok")
 
 
 class WindowsTests(TempCase):

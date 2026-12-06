@@ -89,11 +89,11 @@ Put Child Intents under their parent. Then stop. `status` itself changes nothing
 5. **Report** (below).
 
 **First-run setup.** Go through `factory.toml` with the DEV one group at a time. Ask for each value, and write only what they confirm. Where the Atlassian MCP can list the options, show them and let the DEV choose. If it isn't connected yet, ask the DEV to type the value; step 3 then reports the sign-in.
-- **`[workspace]`:** `name`, `git_host`, `git_org` and `base_branch`: the Base Branch that work starts from and PRs merge into, such as `develop`. `add-app` gives it to every repo that has that branch; leave it out to use each repo's default branch.
+- **`[workspace]`:** `name`, `git_host`, `git_org` and `base_branch`: the Base Branch that work starts from and PRs merge into, such as `develop`. `add-app` gives it to every repo that has that branch; leave it out to use each repo's default branch. Also `language`: the language of what people read (questions, escalations, the Review Pack and the Delivery Record), as a code such as `en` or `th`; English when left out.
 - **`[sources]`:** `tracker`. When Jira or Confluence is used (tracker `jira`, `existing_apps = "confluence"` or `publish.target = "confluence"`):
   - **`atlassian_site`:** list the sites with `getAccessibleAtlassianResources`, and write the host the DEV picks, such as `example.atlassian.net`.
   - **`jira_ac_field`** (tracker `jira`): show the Jira fields with "acceptance" in their name, plus "none: the acceptance criteria are in the description". Write the chosen display name, or leave the key out.
-- **`[knowledge]`:** the Tech Gov KB entries, `existing_apps` and, if the organisation has them, `gate_rules`.
+- **`[knowledge]`:** the Tech Gov KB entries, `existing_apps` and, if the organisation has them, `gate_rules`. For a `skill` entry, ask where a DEV gets the skill, and write it as `source` (a link or a line of instructions), so the next DEV who lacks it can install it.
 - **`[publish]`:** `target` (where each App's Technical Record is written), `diagrams` and `local_dir`. With `target = "confluence"` and `diagrams = "mermaid-macro"`, also `mermaid_extension`, the extension key of the site's Mermaid app. Find it: search Confluence for a page with a Mermaid diagram (`text ~ "sequenceDiagram"`, in the App's space first), read it as HTML, and take the `data-extension-key` of the extension titled "Mermaid diagram". Show the DEV the key and the page it came from. The helper draws a diagram the way that app takes one: an extension whose only parameter is `guestParams.index`, the n-th Mermaid code block on the page. If no page has one, or the site's app keeps its diagram another way, use `diagrams = "image"`.
 - **Apps:** ask which Apps this workspace works on, and do `add-app` (below) for each one.
 
@@ -160,8 +160,8 @@ Run `factoryctl status <ID> --json` and pass the DEV's words, verbatim, to the s
 | `needs-enrichment` | answers to `questions.md` | `factory-intake`, section B |
 | `verified`, complicated, with `breakdown.md` | breakdown approval or changes | `factory-scope`, step 4 |
 | `solution-proposed`, last review `pass` | solution approval or changes | `factory-design`, step 5 |
-| `escalated`, last escalation from `solution-proposed` | a review question or the round cap | `factory-design`, step 6 |
-| `escalated`, last escalation from `building` | a Triage question or flawed solution (`escalation.ask` in the state, which `status` shows), or the repair cap | `factory-build`, step 6 (Hand back) |
+| `escalated`, last escalation from `solution-proposed` | a review question or the round cap: the last round of `escalations.md`, which `status` names | `factory-design`, step 6 |
+| `escalated`, last escalation from `building` | a Triage question or flawed solution, or the repair cap: the last round of `escalations.md`, which `status` names | `factory-build`, step 6 (Hand back) |
 | `solution-approved`, `branch create` refused on drift | continue, or have the design redone | `factory-build`, step 2 (Drift) |
 | `in-review` | `accept` or `reject: <reason>` | `factory-accept` |
 | `merged` | the DEV's yes to Publish | `factory-accept`, Publish. Tell it the DEV's message already says yes, so it doesn't ask again |

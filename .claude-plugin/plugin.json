@@ -1,6 +1,6 @@
 {
   "name": "software-factory",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "description": "Software Factory Development Loop: Jira/markdown Source Issue -> Intent -> design -> build with a deterministic Quality Gate -> Output Review -> PRs -> publish to Jira and Confluence.",
   "author": {
     "name": "Panit Wechasil"
