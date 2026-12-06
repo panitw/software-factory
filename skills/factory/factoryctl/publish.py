@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import commits, gitutil, techrecord
+from . import commits, gitutil, mapping, techrecord
 from .techrecord import APP_DIAGRAMS
 from .trail import Trail, _first_statement, change_history_problems, cycle, without_history
 from .util import FactoryError, now, read_json, today, write_json, write_text
@@ -84,6 +84,20 @@ def conflicts(trail: Trail, app: str, ledger: dict[str, Any], record: dict[str, 
                    f"this Intent's design read it. Write both changes into one whole-App diagram at "
                    f"intents/{iid}/reconciled/{kind}-{app}.mmd, show it to the DEV, and on their yes run "
                    f"'factoryctl publish reconcile {iid} {app} {kind} --by dev'")
+    read_mappings = read.get("mappings")
+    if read_mappings is None:
+        return out  # designed before the factory recorded the Field Mappings design read
+    for path, key in techrecord.mappings(trail, app):
+        current = (ledger["current"].get("mappings") or {}).get(key)
+        if not changed(path) or not current or current["intent"] == iid or current["digest"] == read_mappings.get(key):
+            continue
+        merged = record.get("reconciled", {}).get(app, {}).get(path.stem)
+        if merged and merged["based_on"] == current["digest"]:
+            continue
+        out.append(f"{app} Field Mapping of {key}: {current['intent']} published a change to it on {current['date']}, "
+                   f"after this Intent's design read it. Write both changes into one Field Mapping of the whole method "
+                   f"at intents/{iid}/reconciled/{path.name}, show it to the DEV, and on their yes run "
+                   f"'factoryctl publish reconcile {iid} {app} {path.stem} --by dev'")
     return out
 
 
@@ -222,26 +236,42 @@ def record_page(trail: Trail, app: str, key: str, page_id: str) -> dict[str, Any
 
 
 def reconcile(trail: Trail, app: str, kind: str, by: str) -> dict[str, Any]:
-    """The DEV approved a whole-App diagram that merges this Intent's change with another Intent's published since."""
+    """The DEV approved a whole-App diagram, or a method's Field Mapping (kind: the file's stem, mapping-<name>), that
+    merges this Intent's change with another Intent's published since."""
     cfg = trail.cfg
-    if kind not in APP_DIAGRAMS:
-        raise FactoryError(f"only the whole-App diagrams are reconciled: {', '.join(APP_DIAGRAMS)}")
+    is_mapping = kind.startswith("mapping-")
+    if kind not in APP_DIAGRAMS and not is_mapping:
+        raise FactoryError(f"only the whole-App diagrams ({', '.join(APP_DIAGRAMS)}) and Field Mappings (mapping-<name>) "
+                           "are reconciled")
     if by != "dev":
-        raise FactoryError("the DEV approves the merged diagram (--by dev)")
-    path = techrecord.reconciled_file(trail, kind, app)
+        raise FactoryError(f"the DEV approves the merged {'Field Mapping' if is_mapping else 'diagram'} (--by dev)")
+    ledger = techrecord.load_ledger(cfg, app, skip=trail.id)["current"]
+    if is_mapping:
+        keys = {p.stem: key for p, key in techrecord.mappings(trail, app)}
+        if kind not in keys:
+            raise FactoryError(f"{trail.id} has no Field Mapping {kind}.md listed for a method of {app}")
+        path = trail.file("reconciled") / f"{kind}.md"
+        what = f"{app}'s Field Mapping of {keys[kind]}"
+        current = (ledger.get("mappings") or {}).get(keys[kind])
+    else:
+        path = techrecord.reconciled_file(trail, kind, app)
+        what = f"{app}'s {kind} diagram"
+        current = ledger.get(kind)
     if not path.is_file():
-        raise FactoryError(f"write the merged diagram to {path.relative_to(cfg.root)} first")
+        raise FactoryError(f"write the merged {'Field Mapping' if is_mapping else 'diagram'} to "
+                           f"{path.relative_to(cfg.root)} first")
     text = path.read_text(encoding="utf-8")
     if kind == "er" and _first_statement(text) != "erDiagram":
         raise FactoryError(f"{path.name} is an ER diagram, so it must be a Mermaid erDiagram")
-    current = techrecord.load_ledger(cfg, app, skip=trail.id)["current"].get(kind)
+    if is_mapping and mapping.rows(text) is None:
+        raise FactoryError(f"{path.name} needs a table whose first column is Field: | Field | Column | Rule | AC |")
     if not current or current["intent"] == trail.id:
-        raise FactoryError(f"no other Intent has published {app}'s {kind} diagram: there is nothing to merge")
+        raise FactoryError(f"no other Intent has published {what}: there is nothing to merge")
     record = read_json(trail.file("publish.json"), {"targets": {}})
     record.setdefault("reconciled", {}).setdefault(app, {})[kind] = {
         "with": current["intent"], "based_on": current["digest"], "digest": techrecord.digest(text), "at": now()}
     write_json(trail.file("publish.json"), record)
-    commits.commit_trails(cfg, [trail.id], f"{trail.id}: {app} {kind} diagram merged with {current['intent']}'s")
+    commits.commit_trails(cfg, [trail.id], f"{trail.id}: {what} merged with {current['intent']}'s")
     return {"app": app, "kind": kind, "with": current["intent"]}
 
 

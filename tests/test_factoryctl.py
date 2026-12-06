@@ -1069,6 +1069,12 @@ class DiagramTests(TempCase):
         w.run("intent", "advance", "PAY-1", "solution-proposed")
 
 
+MAPPINGS = "## Field Mappings\n\n| File | API | Covers |\n|---|---|---|\n"
+ER_PAY = 'erDiagram\n  PAYMENT {\n    bigint id PK "the payment"\n    numeric amount "in THB"\n  }\n'
+MAPPING = ("# Field Mapping: pay-api POST /payments\n\n| Field | Column | Rule | AC |\n|---|---|---|---|\n"
+           "| `request.body.amount` | `PAYMENT.amount` | more than 0 | AC-1 |\n| `response.body.id` | `PAYMENT.id` | | |\n")
+
+
 class TechnicalRecordDiagramTests(TempCase):
     """The checks behind the Technical Record's pages: whole-App diagrams, ER diagrams and API-tied sequences."""
 
@@ -1091,14 +1097,14 @@ class TechnicalRecordDiagramTests(TempCase):
         self.assertIn("design/er-PAY.mmd needs its What changed list under '## er-PAY.mmd' in design/changes.md", error)
         self.assertIn("design/er-PAY.mmd is an ER diagram, so it must be a Mermaid erDiagram", error)
         (w.trail() / "design" / "component-WEB.mmd").rename(w.trail() / "design" / "component-PAY.mmd")
-        w.write("design/er-PAY.mmd", "---\ntitle: PAY\n---\n%% the App's tables\nerDiagram\n  PAYMENT {}\n")
+        w.write("design/er-PAY.mmd", "---\ntitle: PAY\n---\n%% the App's tables\nerDiagram\n  PAYMENT {\n    bigint id PK\n  }\n")
         w.write("design/changes.md", "## component-PAY.mmd\n\n- added the ledger\n\n## er-PAY.mmd\n\n- added PAYMENT\n")
         w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + "| component-PAY.mmd | component | x | AC-1 | |\n"
                 "| er-PAY.mmd | ER | x | AC-1 | – |\n")
         w.run("plan", "check", "PAY-1")
         w.run("intent", "advance", "PAY-1", "solution-proposed")
         self.assertEqual(json.loads((w.trail() / "state.json").read_text())["read_diagrams"],
-                         {"PAY": {"component": None, "er": None}})
+                         {"PAY": {"component": None, "er": None, "mappings": {}}})
 
     def test_a_sequence_diagram_tied_to_an_api_method_must_name_one_in_the_spec(self):
         w = Workspace(self.tmp)
@@ -1123,6 +1129,99 @@ class TechnicalRecordDiagramTests(TempCase):
         w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + "| sequence-create.mmd | sequence | x | AC-1 | "
                 "`pay-api post /refunds` |\n| activity-create.mmd | activity | x | AC-1 | |\n")
         w.run("plan", "check", "PAY-1")  # this Intent's copy of the spec counts
+
+
+    def test_every_entity_of_an_er_diagram_has_its_attributes(self):
+        w = Workspace(self.tmp)
+        self.analysed(w)
+        w.write("design/er-PAY.mmd", 'erDiagram\n  PAYMENT ||--o{ REFUND : "refunded by"\n  PAYMENT {\n'
+                '    bigint id PK "the payment"\n  }\n  LEDGER {}\n')
+        w.write("design/changes.md", "## er-PAY.mmd\n\n- drawn from the code: nothing changed\n")
+        w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + "| er-PAY.mmd | ER | x | AC-1 | |\n")
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/er-PAY.mmd: the entities LEDGER, REFUND have no attributes", error)
+        self.assertNotIn("PAYMENT", error)
+        w.write("design/er-PAY.mmd", 'erDiagram\n  PAYMENT ||--o{ REFUND : "refunded by"\n  PAYMENT {\n'
+                '    bigint id PK "the payment"\n  }\n  REFUND {\n    bigint payment_id FK "null: until paid"\n  }\n'
+                '  LEDGER["Ledger entry"] { text entry }\n')
+        w.run("plan", "check", "PAY-1")
+
+    def mapped(self, w: Workspace, rows: str, er: str | None = ER_PAY, ok: bool = False) -> str:
+        """Write a Field Mapping of pay-api POST /payments with these rows (and the App's ER diagram), and return
+        what plan check refuses, or "" when it passes."""
+        w.write("design/mapping-create.md", "| Field | Column | Rule | AC |\n|---|---|---|---|\n" + rows)
+        diagrams = ""
+        if er:
+            w.write("design/er-PAY.mmd", er)
+            w.write("design/changes.md", "## er-PAY.mmd\n\n- drawn from the code: nothing changed\n")
+            diagrams = API_DIAGRAMS + "| er-PAY.mmd | ER | x | AC-1 | |\n\n"
+        elif (w.trail() / "design" / "er-PAY.mmd").exists():
+            (w.trail() / "design" / "er-PAY.mmd").unlink()
+        w.write("solution.md", "# Solution\n\n" + diagrams + MAPPINGS + "| mapping-create.md | pay-api POST /payments | AC-1 |\n")
+        return w.run("plan", "check", "PAY-1", ok=ok).get("error", "")
+
+    def test_field_mappings_are_listed_and_each_names_one_method(self):
+        w = Workspace(self.tmp)
+        self.analysed(w)
+        w.write("design/er-PAY.mmd", ER_PAY)
+        w.write("design/changes.md", "## er-PAY.mmd\n\n- drawn from the code: nothing changed\n")
+        w.write("design/mapping-create.md", MAPPING)
+        w.write("design/mapping-list.md", MAPPING)
+
+        def check(*rows: str, ok: bool = False) -> str:
+            w.write("solution.md", "# Solution\n\n" + API_DIAGRAMS + "| er-PAY.mmd | ER | x | AC-1 | |\n\n" + MAPPINGS
+                    + "".join(f"| {r} | AC-1 |\n" for r in rows))
+            return w.run("plan", "check", "PAY-1", ok=ok).get("error", "")
+        error = check("mapping-create.md | pay-api POST /payments", "mapping-refund.md | pay-api POST /refunds")
+        self.assertIn("design/mapping-refund.md is listed under Field Mappings but missing from the trail", error)
+        self.assertIn("design/mapping-list.md is not listed under '## Field Mappings' in solution.md", error)
+        (w.trail() / "design" / "mapping-list.md").unlink()
+        self.assertIn("design/mapping-create.md: the API column is '<repo> <METHOD> <path>'",
+                      check("mapping-create.md | POST /payments"))
+        self.assertIn("'pay-web' is not a repo in factory.toml", check("mapping-create.md | pay-web POST /payments"))
+        w.write("design/mapping-list.md", MAPPING)
+        self.assertIn("design/mapping-create.md and design/mapping-list.md map the same method",
+                      check("mapping-create.md | pay-api POST /payments", "mapping-list.md | `pay-api post /payments`"))
+        (w.trail() / "design" / "mapping-list.md").unlink()
+        w.run("plan", "check", "PAY-1", ok=False)  # the duplicate row still names the missing file
+        check("mapping-create.md | pay-api POST /payments", ok=True)  # pay-api has no api_spec: the method isn't checked
+        with_spec(w)
+        w.plan(paths=("src/**", "tests/**", "api/**"))
+        self.assertIn("design/mapping-create.md: POST /refunds is not in pay-api's api/openapi.yaml",
+                      check("mapping-create.md | pay-api POST /refunds"))
+        check("mapping-create.md | pay-api POST /payments", ok=True)
+        w.run("intent", "advance", "PAY-1", "solution-proposed")
+
+    def test_a_field_mapping_names_columns_of_the_apps_er_diagram(self):
+        w = Workspace(self.tmp)
+        self.analysed(w)
+        rows = ("| `request.body.amount` | `PAYMENT.amount` | | AC-1 |\n"
+                "| `request.body.note` | `PAYMENT.note` | | AC-1 |\n"
+                "| `request.body.ref` | `ORDER.ref, PAYMENT.id` | | |\n"
+                "| `response.body.at` | `computed: time of the response` | | |\n"
+                "| `response.body.rate` | external: FX service | | |\n"
+                "| `body.x` | `PAYMENT.id` | | AC-9 |\n"
+                "| `response.body.y` | | | |\n")
+        error = self.mapped(w, rows, er=None)
+        self.assertIn("design/mapping-create.md: PAY has no ER diagram to check its columns against", error)
+        self.assertIn("design/mapping-create.md: field 'body.x' starts with 'request.' or 'response.'", error)
+        self.assertIn("design/mapping-create.md: 'body.x' serves AC-9, which intent.md doesn't have", error)
+        ledger = w.ws / ".software-factory" / "technical-record" / "PAY.json"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(json.dumps({"app": "PAY", "current": {"er": {"intent": "PAY-0", "text": ER_PAY}},
+                                      "pages": {"confluence": {}, "local": {}}}))
+        error = self.mapped(w, rows, er=None)  # the App's current ER diagram, from its Technical Record
+        self.assertNotIn("no ER diagram", error)
+        self.assertIn("'request.body.note': PAYMENT.note is not an attribute of PAYMENT in PAY's ER diagram", error)
+        self.assertIn("'request.body.ref': ORDER is not an entity of PAY's ER diagram", error)
+        self.assertIn("'response.body.y' names no column: write table.column, 'computed: <how>' or "
+                      "'external: <system>'", error)
+        self.assertNotIn("'response.body.at'", error)
+        self.assertNotIn("'response.body.rate'", error)
+        self.assertNotIn("'request.body.amount'", error)
+        error = self.mapped(w, rows, er=ER_PAY.replace('numeric amount "in THB"', 'numeric amount\n    text note'))
+        self.assertNotIn("request.body.note", error)  # this Intent's ER diagram comes first
+        self.mapped(w, "| `request.body.amount` | `payment.AMOUNT` | | AC-1 |\n", er=None, ok=True)
 
 
 class GateTests(TempCase):
@@ -1505,6 +1604,81 @@ class TechnicalRecordTests(TempCase):
         ops = (w.ws / "published" / "OPS" / "intents" / "PAY-1.md").read_text()
         self.assertIn("- Apps: OPS, [PAY](../../PAY/intents/PAY-1.md)", ops)
         self.assertIn("also OPS", self.page(w, "intents/index.md"))
+
+    def test_a_field_mapping_is_the_current_one_of_its_method(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w, SPEC_V2)
+        listed = "# Solution\n\n" + MAPPINGS + "| mapping-create.md | pay-api POST /payments | AC-1 |\n"
+        self.deliver(w, "PAY-1", {"mapping-create.md": MAPPING}, solution=listed)
+        w.run("publish", "local", "PAY-1")
+        payments = self.page(w, "apis/pay-api/payments.md")
+        self.assertIn("### Field mapping\n\n| Field | Column | Rule |\n|---|---|---|\n"
+                      "| `request.body.amount` | `PAYMENT.amount` | more than 0 |\n| `response.body.id` | `PAYMENT.id` | |\n",
+                      payments)
+        self.assertNotIn("AC-1", payments)  # acceptance criteria belong to the Intent, not to the method
+        self.assertIn("Last changed by [PAY-1 · Change PAY-1](../../intents/PAY-1.md)", payments)
+        self.assertLess(payments.index("### Field mapping"), payments.index("## GET"))
+        self.assertIn("### Field mapping\n\nNo field mapping yet.", payments[payments.index("## GET"):])
+        intent = self.page(w, "intents/PAY-1.md")
+        self.assertIn("## Field mappings\n\n### POST /payments (pay-api)\n\n| Field | Column | Rule | AC |", intent)
+        self.assertIn("Current: [pay-api /payments](../apis/pay-api/payments.md)", intent)
+        self.deliver(w, "PAY-2", {"mapping-create.md": MAPPING.replace("more than 0", "at least 1")}, solution=listed)
+        w.run("publish", "local", "PAY-2")
+        payments = self.page(w, "apis/pay-api/payments.md")
+        self.assertIn("at least 1", payments)
+        self.assertNotIn("more than 0", payments)
+        self.assertIn("Last changed by [PAY-2 · Change PAY-2]", payments)
+        self.merge_spec(w, "openapi: 3.0.0\npaths:\n  /orders:\n    get:\n      summary: list\n")
+        self.deliver(w, "PAY-3")
+        w.run("publish", "local", "PAY-3")
+        gone = self.page(w, "apis/pay-api/payments.md")
+        self.assertTrue(gone.startswith("# [DELETED] PAY · pay-api /payments\n"))
+        self.assertIn("## Last field mappings\n\n### POST\n\n| Field | Column | Rule |", gone)
+        self.assertIn("at least 1", gone)
+
+    def test_a_field_mapping_of_a_repo_without_a_spec_stays_on_the_intent_page(self):
+        w = Workspace(self.tmp)
+        self.deliver(w, "PAY-1", {"mapping-create.md": MAPPING},
+                     solution="# Solution\n\n" + MAPPINGS + "| mapping-create.md | pay-api POST /payments | AC-1 |\n")
+        w.run("publish", "local", "PAY-1")
+        intent = self.page(w, "intents/PAY-1.md")
+        self.assertIn("### POST /payments (pay-api)\n\n| Field | Column | Rule | AC |", intent)
+        self.assertNotIn("Current:", intent)
+        current = json.loads((w.ws / ".software-factory" / "technical-record" / "PAY.json").read_text())["current"]
+        self.assertEqual(current["mappings"]["pay-api POST /payments"]["intent"], "PAY-1")
+
+    def test_another_intents_change_to_a_field_mapping_is_merged_first(self):
+        w = Workspace(self.tmp)
+        self.with_spec(w)
+        unread = {"PAY": {"component": None, "er": None, "mappings": {}}}
+        listed = "# Solution\n\n" + MAPPINGS + "| mapping-create.md | pay-api POST /payments | AC-1 |\n"
+        extra = "| `request.body.note` | `PAYMENT.note` | | AC-1 |\n"
+        self.deliver(w, "PAY-1", {"mapping-create.md": MAPPING}, solution=listed, read=unread)
+        self.deliver(w, "PAY-2", {"mapping-create.md": MAPPING + extra}, solution=listed, read=unread)
+        w.run("publish", "local", "PAY-1")
+        error = w.run("publish", "local", "PAY-2", ok=False)["error"]
+        self.assertIn("PAY Field Mapping of pay-api POST /payments: PAY-1 published a change to it", error)
+        self.assertIn("factoryctl publish reconcile PAY-2 PAY mapping-create --by dev", error)
+        self.assertIn("reconciled/mapping-create.md", w.run("publish", "reconcile", "PAY-2", "PAY", "mapping-create",
+                                                            "--by", "dev", ok=False)["error"])
+        self.assertIn("no Field Mapping mapping-other.md", w.run("publish", "reconcile", "PAY-2", "PAY", "mapping-other",
+                                                                "--by", "dev", ok=False)["error"])
+        w.write("reconciled/mapping-create.md", MAPPING.replace("more than 0", "at least 1") + extra, "PAY-2")
+        w.run("publish", "reconcile", "PAY-2", "PAY", "mapping-create", "--by", "dev")
+        self.assertEqual(w.run("publish", "local", "PAY-2")["state"], "published")
+        payments = self.page(w, "apis/pay-api/payments.md")
+        self.assertIn("at least 1", payments)
+        self.assertIn("Merged at Publish with the change PAY-1 made", payments)
+        self.assertIn("As this Intent's design left it", self.page(w, "intents/PAY-2.md"))
+        current = json.loads((w.ws / ".software-factory" / "technical-record" / "PAY.json").read_text())["current"]
+        read = {"PAY": {"component": None, "er": None,
+                        "mappings": {"pay-api POST /payments": current["mappings"]["pay-api POST /payments"]["digest"]}}}
+        self.deliver(w, "PAY-3", {"mapping-create.md": MAPPING}, solution=listed, read=read)
+        w.run("publish", "local", "PAY-3")  # designed from the current mapping: nothing to merge
+        self.deliver(w, "PAY-4", {"mapping-create.md": MAPPING + extra}, solution=listed,
+                     read={"PAY": {"component": None, "er": None}})
+        w.run("publish", "local", "PAY-4")  # designed before the factory recorded the mappings it read
+
 
 class CommittedTrailTests(TempCase):
     def log(self, w: Workspace, *paths: str) -> list[str]:
@@ -2214,6 +2388,23 @@ class DemoTests(TempCase):
 
 
 class UnitTests(unittest.TestCase):
+    def test_er_diagrams_are_read_as_entities_and_their_attributes(self):
+        from factoryctl import erd, mapping
+        text = ('---\ntitle: PAY\n---\n%% the tables\nerDiagram\n  direction LR\n'
+                '  PAYMENT ||--o{ REFUND : "refunded by"\n  CAR one or more to zero or one PERSON : drives\n'
+                '  PAYMENT {\n    bigint id PK "the payment"\n    varchar(20) ref UK,FK "null: until booked"\n  }\n'
+                '  LEDGER["Ledger entry"] { text entry }\n  AUDIT {}\n  style PAYMENT fill:#fff\n')
+        self.assertEqual(erd.parse(text), {"PAYMENT": ["id", "ref"], "REFUND": [], "CAR": [], "PERSON": [],
+                                           "LEDGER": ["entry"], "AUDIT": []})
+        self.assertIsNone(erd.parse("flowchart LR\n  a --> b\n"))
+        self.assertEqual(erd.columns({"Payment": ["ID"]}), {"payment": {"id"}})
+        table = "Notes.\n\n| Field | Column | Rule | AC |\n|---|---|---|---|\n| `a` | `T.a` | x \\| y | AC-1 |\n| `b` | `T.b` |\n"
+        self.assertEqual(mapping.rows(table), [{"field": "a", "column": "T.a", "rule": "x \\| y", "ac": "AC-1"},
+                                               {"field": "b", "column": "T.b", "rule": "", "ac": ""}])
+        self.assertEqual(mapping.render(table, with_ac=False),
+                         "| Field | Column | Rule |\n|---|---|---|\n| `a` | `T.a` | x \\| y |\n| `b` | `T.b` | |")
+        self.assertIsNone(mapping.rows("| Name | Column |\n|---|---|\n"))
+
     def test_globs(self):
         self.assertTrue(glob_to_regex("src/**").match("src/a/b.py"))
         self.assertTrue(glob_to_regex("**/*.py").match("a.py"))

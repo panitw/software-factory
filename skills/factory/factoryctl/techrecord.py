@@ -5,7 +5,7 @@
     ├── <APP> · ER diagram              the current ER diagram
     ├── <APP> · APIs
     │   └── <APP> · <repo>              the whole spec, from the merged Base Branch
-    │       └── <APP> · <repo> <path>   every method of the path, each with its sequence diagram
+    │       └── <APP> · <repo> <path>   every method of the path, each with its sequence diagram and Field Mapping
     └── <APP> · Intents
         └── <ID> · <title>              what the Intent changed; Child Intents are sub-pages of their parent
 
@@ -24,10 +24,10 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from . import gitutil, mdhtml, openapi
+from . import gitutil, mapping, mdhtml, openapi
 from .config import Config
-from .trail import (Trail, _section, all_intents, cycle, diagram_kind, latest_reopen, section_table, short_reason,
-                    without_history)
+from .trail import (Trail, _section, all_intents, cycle, diagram_kind, field_mappings, latest_reopen, section_table,
+                    short_reason, without_history)
 from .util import FactoryError, read_json, today, write_json, write_text
 
 APP_DIAGRAMS = ("component", "er")
@@ -46,7 +46,8 @@ def ledger_file(cfg: Config, app: str) -> Path:
 def _empty(app: str) -> dict[str, Any]:
     return {"app": app,
             "current": {"overview": None, "component": None, "er": None, "state": {}, "sequences": {},
-                        "decisions": {}, "changelog": {}, "intents": {}, "api": {}},
+                        "decisions": {}, "changelog": {}, "intents": {}, "api": {},
+                        "mappings": {}},
             "pages": {"confluence": {}, "local": {}}}
 
 
@@ -78,13 +79,14 @@ def digest(text: str) -> str:
     return hashlib.sha256((text.strip("\n") + "\n").encode()).hexdigest()
 
 
-def read_digests(cfg: Config, apps: list[str]) -> dict[str, dict[str, str | None]]:
-    """What each App's component and ER diagrams were when design read them, so Publish can tell whether another
-    Intent has changed them since."""
-    out = {}
+def read_digests(cfg: Config, apps: list[str]) -> dict[str, dict[str, Any]]:
+    """What each App's component and ER diagrams and its Field Mappings were when design read them, so Publish can
+    tell whether another Intent has changed them since."""
+    out: dict[str, dict[str, Any]] = {}
     for app in apps:
         cur = load_ledger(cfg, app)["current"]
         out[app] = {k: (cur.get(k) or {}).get("digest") for k in APP_DIAGRAMS}
+        out[app]["mappings"] = {key: m["digest"] for key, m in sorted((cur.get("mappings") or {}).items())}
     return out
 
 
@@ -109,6 +111,27 @@ def diagram_apis(trail: Trail) -> dict[str, tuple[str, str, str]]:
         if m:
             out[Path(row["_first"]).name] = (m.group(1), m.group(2).upper(), m.group(3))
     return out
+
+
+def mappings(trail: Trail, app: str) -> list[tuple[Path, str]]:
+    """(file, '<repo> <METHOD> <path>') for each Field Mapping in design/ that solution.md lists for a method of this
+    App's repos."""
+    cfg = trail.cfg
+    design = trail.file("design")
+    out = []
+    for name, key in sorted(field_mappings(trail).items()):
+        repo = key.split(" ", 1)[0] if key else ""
+        if key and (design / name).is_file() and repo in cfg.repos and cfg.app_of(repo) == app:
+            out.append((design / name, key))
+    return out
+
+
+def mapping_text(path: Path) -> str:
+    return without_history(path.read_text(encoding="utf-8").replace("\r\n", "\n")).strip("\n")
+
+
+def reconciled_mapping(trail: Trail, path: Path) -> Path:
+    return trail.file("reconciled") / path.name
 
 
 def what_changed(trail: Trail) -> dict[str, str]:
@@ -173,6 +196,13 @@ def apply_delivery(trail: Trail, ledger: dict[str, Any], app: str, date: str, ev
             repo, method, api_path = apis[path.name]
             if repo in cfg.repos and cfg.app_of(repo) == app:
                 put(cur["sequences"], f"{repo} {method} {api_path}", _text(path), file=path.name)
+    for path, key in mappings(trail, app):
+        merged = (reconciled or {}).get(path.stem)
+        if merged:
+            put(cur.setdefault("mappings", {}), key, mapping_text(reconciled_mapping(trail, path)), file=path.name,
+                reconciled_with=merged["with"])
+        elif changed(path):
+            put(cur.setdefault("mappings", {}), key, mapping_text(path), file=path.name)
     design = trail.file("design")
     overview = design / f"app-{app}.md"
     if overview.is_file() and changed(overview):
@@ -455,8 +485,8 @@ def _er(app: str, cur: dict[str, Any]) -> str:
         if e.get("reconciled_with"):
             out[-1] += f" Merged at Publish with the change {e['reconciled_with']} made, and approved by the DEV."
     else:
-        out.append("No ER diagram yet: design writes the whole App's ER diagram with the first Intent that changes "
-                   "the data model.")
+        out.append("No ER diagram yet: design writes the whole App's ER diagram with the first Intent that reads or "
+                   "writes its tables.")
     return "\n".join(out) + "\n"
 
 
@@ -514,16 +544,33 @@ def _path_page(app: str, repo: str, spec: MergedSpec, item: openapi.PathItem, cu
             out += [mermaid(seq["text"]), "", _by(app, cur, seq), ""]
         else:
             out += ["No sequence diagram yet.", ""]
+        out += ["### Field mapping", ""]
+        fm = (cur.get("mappings") or {}).get(f"{repo} {m} {item.path}")
+        out += _mapping(app, cur, fm) if fm else ["No field mapping yet.", ""]
     out += [":::expand The whole path item", code(item.text, language), ":::"]
     return "\n".join(out) + "\n"
 
 
+def _mapping(app: str, cur: dict[str, Any], fm: dict[str, Any]) -> list[str]:
+    """A method's current Field Mapping: its table without the AC column, which belongs to the Intent."""
+    by = _by(app, cur, fm)
+    if fm.get("reconciled_with"):
+        by += f" Merged at Publish with the change {fm['reconciled_with']} made, and approved by the DEV."
+    return [mapping.render(fm["text"], with_ac=False), "", by, ""]
+
+
 def _deleted_page(app: str, repo: str, path: str, gone: dict[str, Any], cur: dict[str, Any]) -> str:
-    return "\n".join([
-        BANNER, "",
-        f"> [!WARNING] `{path}` was removed from the spec of {link(app, 'api:' + repo, repo)} by "
-        f"{link(app, 'intent:' + gone['intent'], intent_label(cur, gone['intent']))} on {gone['date']}. This page is "
-        "kept so that links to it keep working; its earlier content is in the page history."]) + "\n"
+    out = [BANNER, "",
+           f"> [!WARNING] `{path}` was removed from the spec of {link(app, 'api:' + repo, repo)} by "
+           f"{link(app, 'intent:' + gone['intent'], intent_label(cur, gone['intent']))} on {gone['date']}. This page is "
+           "kept so that links to it keep working; its earlier content is in the page history."]
+    last = [(key.split(" ", 2)[1], fm) for key, fm in sorted((cur.get("mappings") or {}).items())
+            if key.split(" ", 2)[0] == repo and key.split(" ", 2)[2] == path]
+    if last:
+        out += ["", "## Last field mappings"]
+        for method, fm in last:
+            out += ["", f"### {method}", ""] + _mapping(app, cur, fm)[:-1]
+    return "\n".join(out) + "\n"
 
 
 def _intents(app: str, cur: dict[str, Any]) -> str:
@@ -599,6 +646,7 @@ def _intent_page(trail: Trail, app: str, cur: dict[str, Any]) -> str:
                 out.append(mermaid(_text(path)))
             out += ["", "### What changed", "", changes.get(path.name, "(not described in design/changes.md)")]
     out += _api_changes(trail, app, state)
+    out += _intent_mappings(trail, app, merged_with)
     apis = diagram_apis(trail)
     sequences = [(p, s) for p, k, s in files if k == "sequence"]
     tied = [(p, apis[p.name]) for p, _ in sequences if p.name in apis and apis[p.name][0] in cfg.repos
@@ -630,6 +678,24 @@ def _intent_page(trail: Trail, app: str, cur: dict[str, Any]) -> str:
         else:
             out.append(f"- **First delivery**, published {e['date']} ({prs_e}).")
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _intent_mappings(trail: Trail, app: str, merged_with: dict[str, Any]) -> list[str]:
+    """The Field Mappings this Intent wrote for the App's methods, with the acceptance criteria each field serves."""
+    cfg = trail.cfg
+    out: list[str] = []
+    for path, key in mappings(trail, app):
+        repo, method, api_path = key.split(" ", 2)
+        out += ["", f"### {method} {api_path} ({repo})", ""]
+        if path.stem in merged_with:
+            out += [nest(mapping_text(reconciled_mapping(trail, path)), 2), "",
+                    f"Merged at Publish with the change {merged_with[path.stem]['with']} made, and approved by the DEV.",
+                    "", ":::expand As this Intent's design left it", nest(mapping_text(path), 2), ":::"]
+        else:
+            out.append(nest(mapping_text(path), 2))
+        if cfg.repos[repo].get("api_spec"):
+            out += ["", f"Current: {link(app, path_page_key(repo, api_path), f'{repo} {api_path}')}"]
+    return (["", "## Field mappings"] + out) if out else []
 
 
 def _api_changes(trail: Trail, app: str, state: dict[str, Any]) -> list[str]:
