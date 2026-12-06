@@ -63,6 +63,7 @@ Then it **drives PAY-1** without stopping:
 3. **Technical Solution:** writes `solution.md` against the four rules in `tech-gov/standards.md`, with its **Boundaries** (Always / Never), then the Design Artifacts:
    - `design/api/pay-api/openapi.json`, the whole updated spec
    - no diagram: the reference is computed inside one endpoint that answers on its own, so no diagram trigger fires, and `## Diagrams` in `solution.md` says so (PAY-2 and PAY-3 below have diagrams). Try adding an unlisted `design/state-payment.mmd` and running `factoryctl plan check PAY-1`: it's refused
+   - no ER diagram and no **Field Mapping**: `pay-api` keeps no tables, so neither trigger fires, and `## Field Mappings` in `solution.md` says "None: no trigger fires". Nor does the change add an error a caller sees, so `## Errors` says so too. Try adding an unlisted `design/mapping-get.md` and running `factoryctl plan check PAY-1`: it's refused, and once you list it (`pay-api GET /payments/{id}` in the API column), each Column it names must be an attribute of PAY's ER diagram, which doesn't exist yet
    - `design/decisions.md`
 
    Last comes `plan.json`, limited to `pay-api` paths, with the **Development Tasks** (`DT-1`, `DT-2`, …), each naming its files, action and the `AC-n` it serves. Try emptying `tasks` and running `factoryctl intent advance PAY-1 solution-proposed`: it's refused.
@@ -161,7 +162,7 @@ Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged
     er-diagram.md               no ER diagram yet
     apis/index.md               the services
     apis/pay-api/index.md       pay-api's paths, read from its merged api/openapi.json
-    apis/pay-api/payments-id.md GET /payments/{id}: the spec slice
+    apis/pay-api/payments-id.md GET /payments/{id}: the spec slice (no sequence diagram or Field Mapping yet)
     intents/index.md
     intents/PAY-1.md            summary, the API change ("GET /payments/{id} (pay-api, changed)"), decisions
   ```

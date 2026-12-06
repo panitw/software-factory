@@ -12,6 +12,9 @@ One section for each whole-App diagram in `design/` (`component-<APP>.mmd`, `er-
 
 - **Added:** {{entity, attribute or relationship}}
 
+<!-- An ER diagram drawn for the first time from the code, or one given its missing attributes, says so:
+     "Drawn from the code: nothing changed" or "Attributes filled in from the code: nothing changed". -->
+
 ## Change history
 
 <!-- One row for each Reopen that changed this file (ADR-0007), added by the stage that changes it.

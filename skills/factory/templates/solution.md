@@ -31,6 +31,14 @@ Rules the implementation must follow inside the planned repos and paths. Code Re
 - **Always:** {{for example: reuse the existing `RetryPolicy`; log through the App's logger}}
 - **Never:** {{for example: change the public `/v1` response shape; add a dependency}}
 
+## Errors
+
+{{"None: no API or caller-visible error changes", or when the repo has no `api_spec`, or the error isn't returned through an API (an event, a batch result): every error the changed method or flow returns, not only the new ones. An error of a repo with an `api_spec` goes in the spec's `responses` instead, with its HTTP status, business code and when it is returned.}}
+
+| API or flow | HTTP | Code | Detail message | When | EC |
+|---|---|---|---|---|---|
+| {{repo METHOD /path}} | {{400}} | {{business code}} | {{the exact text returned}} | {{condition}} | {{EC-n}} |
+
 ## Tech Gov KB
 
 - {{rule or page}}: {{how the solution complies, or the approved exception}}
@@ -47,10 +55,19 @@ One row per `.mmd` file in `design/`, and no others; the helper checks both dire
 |---|---|---|---|---|
 | `design/sequence-{{name}}.mmd` | sequence | {{the trigger that fired}} | {{AC-n, EC-n}} | {{repo METHOD /path, or empty}} |
 
+## Field Mappings
+
+One row per `design/mapping-<name>.md`, and no others; the helper checks both directions. A Field Mapping is required when the Intent adds or changes an API method that reads or writes tables. It describes the whole method after the change (`../factory/templates/mapping.md`), and every column it names is an attribute of the App's ER diagram. **API** is the method, as `<repo> <METHOD> <path>`. Write "None: no trigger fires" when none is required.
+
+| File | API | Covers |
+|---|---|---|
+| `design/mapping-{{name}}.md` | {{repo METHOD /path}} | {{AC-n, EC-n}} |
+
 ## Design Artifacts
 
 - `design/api/{{repo}}/{{file}}`: {{the full updated spec, committed at build}}
 - the diagrams listed above, and `design/changes.md` for the whole-App ones
+- the Field Mappings listed above
 - `design/decisions.md`: {{the decisions recorded}}
 
 ## Alternatives considered

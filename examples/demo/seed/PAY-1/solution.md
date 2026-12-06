@@ -32,6 +32,10 @@ Add a pure `payment_reference(order_number, paid_on)` function to `src/pay/payme
 - **Always:** raise `ValueError` naming the field for invalid input (Tech Gov rule 3); test the normal case and each documented error (rule 2).
 - **Never:** add a dependency (rule 1); change or remove any existing field of the `GET /payments/{id}` response.
 
+## Errors
+
+None: no API or caller-visible error changes. The change adds a field to the `GET /payments/{id}` response.
+
 ## Tech Gov KB
 
 - Rule 1 (standard library only): no dependencies.
@@ -46,6 +50,10 @@ None.
 ## Diagrams
 
 None: no trigger fires. The reference is computed inside the one endpoint that returns it, so no flow crosses components, no status or schema changes, and no rule has three or more branches.
+
+## Field Mappings
+
+None: no trigger fires. `pay-api` keeps no tables: the reference is computed from the order number and the payment date.
 
 ## Design Artifacts
 

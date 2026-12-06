@@ -136,7 +136,7 @@ _Avoid_: Iteration, round
 The working and audit record of one **Intent**'s journey through the **Development Loop**: its analysis, solution, **Development Tasks**, **Findings** and **Verdicts**. It is kept in the **Factory Workspace** after **Publish**.
 
 **Design Artifact**:
-A lasting design output of an **Intent**, such as an API spec, a diagram or an architecture decision; its permanent home is the affected **App**'s **Technical Record**.
+A lasting design output of an **Intent**, such as an API spec, a diagram, a **Field Mapping** or an architecture decision; its permanent home is the affected **App**'s **Technical Record**.
 _Avoid_: Design doc
 
 **Field Mapping**:

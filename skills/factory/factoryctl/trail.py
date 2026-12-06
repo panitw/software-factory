@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import commits, frontmatter, gitutil
+from . import commits, erd, frontmatter, gitutil, mapping
 from .config import Config, missing_gate_kinds
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, write_json
 
@@ -646,7 +646,8 @@ class Trail:
         if not plan.get("tasks"):
             problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
                             "with the Technical Solution")
-        return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self)
+        return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self) \
+               + mapping_problems(self)
 
 
 # The diagram kinds of a Technical Solution and their file prefixes. Scope says where a diagram lives in the Technical
@@ -718,9 +719,14 @@ def diagram_problems(t: Trail) -> list[str]:
             if not changes.get(file):
                 problems.append(f"{name} needs its What changed list under '## {file}' in design/changes.md: what this "
                                 "Intent added, changed or removed in the whole App's diagram")
-        if info.get("same_as", kind) == "er" and name in files and _first_statement(
-                (design / file).read_text(encoding="utf-8")) != "erDiagram":
-            problems.append(f"{name} is an ER diagram, so it must be a Mermaid erDiagram")
+        if info.get("same_as", kind) == "er" and name in files:
+            entities = erd.parse((design / file).read_text(encoding="utf-8"))
+            if entities is None:
+                problems.append(f"{name} is an ER diagram, so it must be a Mermaid erDiagram")
+            elif bare := sorted(e for e, attrs in entities.items() if not attrs):
+                problems.append(f"{name}: the entit{'ies' if len(bare) > 1 else 'y'} {', '.join(bare)} "
+                                f"ha{'ve' if len(bare) > 1 else 's'} no attributes: list every column, with its type, "
+                                "key and meaning, as the App's table and field dictionary")
         api = row.get("api", "").strip("` ")
         if api.lower() not in NO_API:
             problems += _api_cell_problems(t, name, kind, api)
@@ -735,18 +741,28 @@ def _changes_sections(path: Path) -> dict[str, str]:
 
 
 def _api_cell_problems(t: Trail, name: str, kind: str, api: str) -> list[str]:
-    from . import openapi  # only here: openapi is used for this one check
     if kind != "sequence":
         return [f"{name} is a {kind} diagram; only a sequence diagram is tied to an API method"]
+    return _method_problems(t, name, api, needs_spec=True)
+
+
+def _method_problems(t: Trail, name: str, api: str, needs_spec: bool) -> list[str]:
+    """The API cell `api` names a method of a repo, and one in its spec when the repo has an api_spec (`needs_spec`:
+    it must have one)."""
+    from . import openapi  # only here: openapi is used for this one check
     m = API_CELL_RE.match(api)
     if not m:
         return [f"{name}: the API column is '<repo> <METHOD> <path>', such as 'pay-api POST /payments', not {api!r}"]
     repo, method, path = m.group(1), m.group(2).upper(), m.group(3)
     spec = t.cfg.repos.get(repo, {}).get("api_spec")
-    if repo not in t.cfg.repos or not spec:
+    if repo not in t.cfg.repos:
+        return [f"{name}: {repo!r} is not a repo {'with an api_spec ' if needs_spec else ''}in factory.toml"]
+    if needs_spec and not spec:
         return [f"{name}: {repo!r} is not a repo with an api_spec in factory.toml"]
     if method not in HTTP_METHODS:
         return [f"{name}: {method!r} is not an HTTP method"]
+    if not spec:
+        return []  # a repo without a spec: there is nothing to check the method against
     copy = t.file("design") / "api" / repo / Path(spec).name
     source = copy if copy.is_file() else t.cfg.repo_path(repo) / spec
     if not source.is_file():
@@ -758,6 +774,74 @@ def _api_cell_problems(t: Trail, name: str, kind: str, api: str) -> list[str]:
         where = "this Intent's copy of " if copy.is_file() else ""
         return [f"{name}: {method} {path} is not in {where}{repo}'s {spec}"]
     return []
+
+
+def api_key(api: str) -> str:
+    """'<repo> <METHOD> <path>' with the method upper case, or "" when the cell isn't one."""
+    m = API_CELL_RE.match(api.strip("` "))
+    return f"{m.group(1)} {m.group(2).upper()} {m.group(3)}" if m else ""
+
+
+def field_mappings(t: Trail) -> dict[str, str]:
+    """File name → '<repo> <METHOD> <path>' for each Field Mapping listed under '## Field Mappings' in solution.md."""
+    rows = section_table(t.file("solution.md"), "Field Mappings", ("file",)) or []
+    return {Path(r["_first"]).name: api_key(r.get("api", "")) for r in rows}
+
+
+def app_er(t: Trail, app: str) -> dict[str, set[str]] | None:
+    """The App's ER diagram as entity → attributes (lower case): this Intent's er-<APP>.mmd, else the current one in
+    the App's Technical Record. None: it has none."""
+    design = t.file("design")
+    for name in (f"er-{app}.mmd", f"data-{app}.mmd"):
+        if (design / name).is_file():
+            entities = erd.parse((design / name).read_text(encoding="utf-8"))
+            return erd.columns(entities) if entities is not None else None
+    from . import techrecord  # techrecord builds on this module
+    current = (techrecord.load_ledger(t.cfg, app, skip=t.id)["current"].get("er") or {}).get("text")
+    entities = erd.parse(current) if current else None
+    return erd.columns(entities) if entities is not None else None
+
+
+def mapping_problems(t: Trail) -> list[str]:
+    """The Field Mappings listed under '## Field Mappings' in solution.md are exactly the mapping-*.md files in
+    design/. Each names one method, a method of its repo's spec when the repo has one, and maps each field to a column
+    of the App's ER diagram, or says it is computed or external. Whether a mapping was required is for Technical
+    Review."""
+    design = t.file("design")
+    files = {f"design/{p.name}" for p in design.glob("mapping-*.md")} if design.is_dir() else set()
+    rows = section_table(t.file("solution.md"), "Field Mappings", ("file",)) or []
+    if rows and "api" not in rows[0]:
+        return ["the Field Mappings table in solution.md needs an API column"]
+    listed = {(r["_first"] if r["_first"].startswith("design/") else f"design/{r['_first']}"): r for r in rows}
+    problems: list[str] = []
+    seen: dict[str, str] = {}
+    acs = parent_acs(t)
+    for name, row in listed.items():
+        if not (Path(name).name.startswith("mapping-") and name.endswith(".md")):
+            problems.append(f"{name} is a Field Mapping, so its file is named mapping-<name>.md")
+            continue
+        if name not in files:
+            problems.append(f"{name} is listed under Field Mappings but missing from the trail")
+        api = row.get("api", "").strip("` ")
+        method = _method_problems(t, name, api, needs_spec=False)
+        problems += method
+        if method:
+            continue
+        key = api_key(api)
+        if key in seen:
+            problems.append(f"{seen[key]} and {name} map the same method ({key}): write one Field Mapping per method")
+            continue
+        seen[key] = name
+        if name not in files:
+            continue
+        found = mapping.rows(without_history((design / Path(name).name).read_text(encoding="utf-8")))
+        if found is None:
+            problems.append(f"{name} needs a table whose first column is Field: | Field | Column | Rule | AC |")
+            continue
+        app = t.cfg.app_of(key.split()[0])
+        problems += mapping.row_problems(name, found, app_er(t, app), app, acs)
+    problems += [f"{name} is not listed under '## Field Mappings' in solution.md" for name in sorted(files - set(listed))]
+    return problems
 
 
 def coverage_problems(t: Trail, changes: dict[str, list[str]]) -> list[str]:
