@@ -147,7 +147,17 @@ Ask which repos may be written to; `read` is the default. A repo without the wor
 
 ## 6. Start or resume
 
-0. **Get on each Intent's branch.** For a new Intent, intake's `intent new` creates its Intent Branch and switches to it. For one that exists, here or on an Intent Branch that `status` lists as in progress, run `factoryctl intent checkout <ID>` before running its stage. An Intent created before v2.4 gets its branch the same way, from the current Base Branch. In a batch, the workspace moves from one Intent Branch to the next, so finish each Intent's step, which commits its trail, before going on to the next.
+0. **Get on each Intent's branch.** For a new Intent, intake's `intent new` creates its Intent Branch and switches to it. For one that exists, here or on an Intent Branch that `status` lists as in progress, run `factoryctl intent checkout <ID>` before running its stage. In a batch, the workspace moves from one Intent Branch to the next, so finish each Intent's step, which commits its trail, before going on to the next.
+
+   **Always say what the checkout did, before anything else,** in one line: "<ID> is on its Intent Branch `<branch>`", or, when it `created` the branch, "<ID> was started before v2.4: it now has its own Intent Branch `<branch>`, from `<Base Branch>`".
+
+   **Migration.** An Intent started before v2.4 gets its branch from the current Base Branch, and the checkout's `migration` lists what may need tidying. It covers this Intent only. Other unfinished Intents are migrated when someone starts them, and published ones never are.
+   - `copies`: a copy of a trail file in the workspace's language beside the file itself, such as `questions.th.md` beside `questions.md`, kept by hand before the factory wrote in the language.
+   - `people_files`: the files people still read for this Intent, such as the open questions, an unanswered escalation round, or a Review Pack before the Verdict.
+
+   When either list has something, tell the DEV the workspace's language and what you would do, and ask once: "The workspace language is th. VR-182 has questions.th.md beside questions.md. Merge it into one questions.md in Thai, delete questions.th.md, and bring the open questions into the current format? (yes/no)". Wait for the answer.
+   - **Yes:** for each copy, rewrite the main file in the workspace's language from both files. Take the wording from the copy, and keep the main file's English headings, as the template has them, its sections the copy lacks (such as QA's draft Edge-Case Matrix) and its `## Change history`. Then delete the copy. Bring each file in `people_files` into the current format, as `../factory/references/writing-for-people.md` says: the language, the template's headings, and each option and the proposal on its own list item. Rewrite only what people still read. Never change an answer, a decision, a recorded Verdict or an earlier round: they are the record. Then run `factoryctl intent migrate <ID>`, which commits the tidied trail at once. Say which files changed.
+   - **No:** leave the files as they are. From here on, update only the main file, in the workspace's language; the copy is no longer kept up to date.
 1. **Intake first, for the whole batch.** Collect every named issue that has no Intent yet, or is in `gathered` or `needs-enrichment`. Run `factory-intake` once for all of them, so each role gets one combined set of questions. Child Intents in `gathered` count too.
 2. **Then one Intent at a time,** in the order the DEV gave. Drive each one (step 8) until it waits on a person. Skip any that already wait on someone, and list them in the report.
 3. **When it waits on the DEV,** ask, and stop. The DEV's answer comes back as a reply (step 7).

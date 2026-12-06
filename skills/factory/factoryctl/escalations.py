@@ -93,16 +93,29 @@ def round_problems(path: Path, kind: str) -> list[str]:
     return problems
 
 
-def append_round(path: Path, title: str, date: str, stage: str, kind: str, what: str, ask: str,
-                 detail: str = "") -> int:
-    """Write a round the helper owns (a cap, or one for an Intent escalated before v2.3); its number is returned."""
+DRAFT = ("<!-- The helper's draft (v2.5): rewrite '### What happened' and '### For DEV' for people, in the workspace's "
+         "language, keep '### Technical detail (for DEV)', then delete this line. -->")
+ASK_LIMIT = 120  # characters: --ask is the one-line summary status shows
+
+
+def append_round(path: Path, iid: str, title: str, date: str, stage: str, kind: str, what: str, ask: str,
+                 detail: str = "", draft: bool = False) -> int:
+    """Write a round the helper owns (a cap, or one for an Intent escalated before v2.3); its number is returned. A
+    cap's round is a draft, marked so, which the stage rewrites for people."""
     n = len(rounds(path)) + 1
-    text = path.read_text(encoding="utf-8") if path.exists() else f"# Escalations: {title}\n"
-    parts = [f"## Round {n} · {date} · {stage} · {kind}", "### What happened", what.strip(), "### For DEV", ask.strip()]
+    text = path.read_text(encoding="utf-8") if path.exists() else f"# Escalations: {iid} {title}\n"
+    parts = [f"## Round {n} · {date} · {stage} · {kind}", *([DRAFT] if draft else []), "### What happened",
+             what.strip(), "### For DEV", ask.strip()]
     if detail.strip():
         parts += ["### Technical detail (for DEV)", detail.strip()]
     path.write_text(text.rstrip("\n") + "\n\n" + "\n\n".join(parts) + "\n", encoding="utf-8")
     return n
+
+
+def draft_round(path: Path) -> Round | None:
+    """The open round, while it is still the helper's draft."""
+    current = open_round(path)
+    return current if current is not None and DRAFT in current.body else None
 
 
 def append_answer(path: Path, who: str, date: str, note: str) -> None:

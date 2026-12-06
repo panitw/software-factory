@@ -2501,8 +2501,16 @@ class EscalationTests(TempCase):
         self.assertIn("### Technical detail (for DEV)", text)
         self.assertIn("still in the wrong layer", text)
         self.assertIn("1. retry in the client", text)
-        self.assertEqual(w.run("status", "PAY-1")["waiting_on"],
-                         "DEV: the design review cap (escalations.md, round 1)")
+        self.assertTrue(text.startswith("# Escalations: PAY-1 Retry payment\n"))
+        self.assertIn("Read what the review asks for, under Technical detail below", text)
+        self.assertNotIn("tech-review.md, then", text)
+        self.assertIn("review-cap\n\n<!-- The helper's draft", text)
+        status = w.run("status", "PAY-1")
+        self.assertEqual(status["waiting_on"], "DEV: the design review cap (escalations.md, round 1)")
+        self.assertIn("round 1 of escalations.md is still the helper's draft", status["message"])
+        path = w.trail() / "escalations.md"
+        path.write_text("\n".join(ln for ln in path.read_text().split("\n") if "The helper's draft" not in ln))
+        self.assertNotIn("helper's draft", w.run("status")["message"])
         w.run("intent", "advance", "PAY-1", "solution-proposed", "--by", "dev", "--note", "keep it in the service")
         w.review("pass")
         w.run("intent", "advance", "PAY-1", "solution-approved", "--by", "dev")
@@ -2733,6 +2741,80 @@ class ChoiceLayoutTests(TempCase):
         w.write("questions.md", "# Open questions\n\n## For PO\n\n1. Retry how often? (a) once (b) twice\n")
         result = w.run("intent", "advance", "PAY-1", "needs-enrichment")
         self.assertIn("questions.md: 1 line run options together", " ".join(result.get("warnings", [])))
+
+
+class TrialFixTests(TempCase):
+    """v2.5: fixes from the VR-182 trial, and migrating an Intent started before v2.4."""
+
+    def test_a_semicolon_in_sequence_or_state_text_is_refused(self):
+        from factoryctl.trail import semicolon_problems
+        seq = "sequenceDiagram\n  TS->>TS: begin; advisory lock\n  A->>B: \"a; b\"\n  %% note: x; y\n  A->>B: ok;\n"
+        found = semicolon_problems("design/sequence-x.mmd", seq)
+        self.assertEqual(len(found), 1)
+        self.assertIn("design/sequence-x.mmd line 2: ';' ends a Mermaid statement", found[0])
+        self.assertEqual(semicolon_problems("s", "stateDiagram-v2\n  new --> paid : pay; then settle\n")[0][:9], "s line 2:")
+        self.assertEqual(semicolon_problems("f", "flowchart LR\n  A-->B; B-->C\n"), [])  # a flowchart may chain
+        self.assertEqual(semicolon_problems("e", 'erDiagram\n  P {\n    int id PK "one; two"\n  }\n'), [])
+
+    def test_plan_check_names_the_line(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.write("design/sequence-retry.mmd", "sequenceDiagram\n  A->>B: retry; then wait\n")
+        w.write("solution.md", "# Solution\n\n## Diagrams\n\n| File | Type |\n|---|---|\n| design/sequence-retry.mmd | sequence |\n")
+        w.plan()
+        error = w.run("plan", "check", "PAY-1", ok=False)["error"]
+        self.assertIn("design/sequence-retry.mmd line 2: ';' ends a Mermaid statement", error)
+
+    def test_a_long_ask_is_warned_about(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.run("finding", "add", "PAY-1", "--severity", "blocking", "--source", "code-review", "--text", "gap")
+        w.run("finding", "triage", "PAY-1", "F-001", "--verdict", "real", "--route", "intent-gap", "--group", "G1")
+        w.escalation("intent-gap")
+        result = w.run("finding", "escalate", "PAY-1", "--group", "G1", "--ask", "x" * 130)
+        self.assertIn("--ask is 130 characters", " ".join(result["warnings"]))
+
+    def _before_v2_4(self, w: Workspace) -> None:
+        """PAY-1 waiting on questions, with a Thai copy of questions.md, as a team kept it before v2.3."""
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text().replace('name = "pay"\n', 'name = "pay"\nlanguage = "th"\n', 1))
+        git(w.ws, "commit", "--quiet", "-am", "language th")
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        git(w.ws, "switch", "--quiet", "main")
+        git(w.ws, "merge", "--quiet", "--ff-only", "feature/PAY-1-retry-payment")
+        git(w.ws, "branch", "--quiet", "-D", "feature/PAY-1-retry-payment")
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())
+        state.pop("workspace_branch")
+        state["state"] = "needs-enrichment"
+        state_file.write_text(json.dumps(state))
+        w.write("questions.md", "# Open questions\n\n## For PO\n\n1. Retry how often?\n")
+        w.write("questions.th.md", "# คำถาม\n\n## สำหรับ PO\n\n1. retry กี่ครั้ง\n")
+        git(w.ws, "add", "-A")
+        git(w.ws, "commit", "--quiet", "-m", "PAY-1 before v2.4")
+
+    def test_checkout_lists_what_to_tidy_and_migrate_commits_it(self):
+        w = Workspace(self.tmp)
+        self._before_v2_4(w)
+        result = w.run("intent", "checkout", "PAY-1")
+        found = result["migration"]
+        self.assertEqual(found["language"], "th")
+        self.assertEqual(found["copies"], [{"copy": "questions.th.md", "of": "questions.md", "of_exists": True}])
+        self.assertEqual(found["people_files"], ["questions.md: the open questions"])
+        self.assertIn("questions.th.md: a copy of questions.md in th", result["message"])
+        self.assertIn("nothing in its trail has changed", w.run("intent", "migrate", "PAY-1", ok=False)["error"])
+        w.write("questions.md", "# Open questions\n\n## For PO\n\n1. retry กี่ครั้ง\n   - (a) ครั้งเดียว\n")
+        (w.trail() / "questions.th.md").unlink()
+        done = w.run("intent", "migrate", "PAY-1")
+        self.assertEqual(done["committed"], ["questions.md", "questions.th.md"])
+        self.assertIn("PAY-1: tidied at migration (questions.md, questions.th.md)", git(w.ws, "log", "-1", "--format=%s"))
+        self.assertEqual(git(w.ws, "status", "--porcelain", "--", ".software-factory/intents").strip(), "")
+
+    def test_an_intent_on_its_branch_is_not_migrated_again(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        result = w.run("intent", "checkout", "PAY-1")
+        self.assertNotIn("migration", result)
 
 
 class IntentBranchTests(TempCase):
