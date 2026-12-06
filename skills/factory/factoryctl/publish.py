@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import commits, gitutil, mapping, techrecord
+from . import commits, intentbranch, mapping, techrecord
 from .techrecord import APP_DIAGRAMS
 from .trail import Trail, _first_statement, change_history_problems, cycle, without_history
 from .util import FactoryError, now, read_json, today, write_json, write_text
@@ -48,18 +48,6 @@ def _app_targets(record: dict[str, Any]) -> list[tuple[str, str, str]]:
         if kind in ("confluence", "local") and info["status"] != "ok":
             out.append((target, kind, app))
     return out
-
-
-def workspace_behind(cfg) -> int | None:
-    """Commits the workspace's upstream has and this clone doesn't, after a fetch; None without an upstream."""
-    root = cfg.root
-    if not gitutil.is_repo(root) or not gitutil.ok(root, "rev-parse", "--verify", "--quiet", "@{u}"):
-        return None
-    if not gitutil.ok(root, "fetch", "--quiet"):
-        commits.WARNINGS.append("could not fetch the workspace, so whether it is behind its upstream is from the "
-                                "last fetch")
-    out = gitutil.git(root, "rev-list", "--count", "HEAD..@{u}", check=False).strip()
-    return int(out) if out.isdigit() else None
 
 
 def conflicts(trail: Trail, app: str, ledger: dict[str, Any], record: dict[str, Any]) -> list[str]:
@@ -113,10 +101,8 @@ def plan(trail: Trail) -> dict[str, Any]:
     problems = change_history_problems(trail, state)
     if problems:
         raise FactoryError(f"{iid}: cannot publish:\n  - " + "\n  - ".join(problems))
-    behind = workspace_behind(cfg)
-    if behind:
-        raise FactoryError(f"{iid}: the workspace is {behind} commit{'s' if behind != 1 else ''} behind its upstream: "
-                           "pull it first, so this Publish builds on what teammates have published")
+    if intentbranch.active(cfg):  # build on every ledger change merged so far, and on no unmerged one (ADR-0012)
+        intentbranch.ready_to_merge(cfg, state, "publish")
     this_cycle = [f for f in trail.findings() if f.get("cycle", 0) == cycle(state)]  # earlier ones went with their delivery
     write_text(delivery, with_deferred_work(delivery.read_text(encoding="utf-8"), this_cycle))
     record = read_json(trail.file("publish.json"), {"targets": {}})
@@ -124,6 +110,10 @@ def plan(trail: Trail) -> dict[str, Any]:
     record["targets"] = {t: info for t, info in record["targets"].items() if t in wanted or info["status"] == "ok"}
     for target in wanted:
         record["targets"].setdefault(target, {"status": "pending"})
+    for target, info in record["targets"].items():
+        kind, _, app = target.partition(":")
+        if kind in ("confluence", "local") and info["status"] == "ok" and not _in_ledger(cfg, app, iid, cycle(state)):
+            record["targets"][target] = {"status": "pending"}  # a rebase kept the Base Branch's ledger: write again
     date = record.setdefault("dates", {}).setdefault(str(cycle(state)), today())
     ledgers = {app: techrecord.load_ledger(cfg, app, skip=iid) for _, _, app in _app_targets(record)}
     problems = [p for app, ledger in ledgers.items() for p in conflicts(trail, app, ledger, record)]
@@ -151,6 +141,12 @@ def plan(trail: Trail) -> dict[str, Any]:
     commits.commit_paths(cfg, [techrecord.ledger_file(cfg, app) for app in ledgers],
                          f"{iid}: Technical Record of {', '.join(sorted(ledgers))} planned" if ledgers else "")
     return {**record, "pages": pages}
+
+
+def _in_ledger(cfg, app: str, iid: str, n: int) -> bool:
+    """Whether the App's ledger has this cycle of the Intent's delivery: not when a rebase took the Base Branch's."""
+    ledger = read_json(techrecord.ledger_file(cfg, app))
+    return bool(ledger) and any(e["cycle"] == n for e in ledger["current"]["changelog"].get(iid, []))
 
 
 def _pending(trail: Trail, app: str, kind: str) -> list[techrecord.Page]:

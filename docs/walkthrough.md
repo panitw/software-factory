@@ -36,7 +36,7 @@ The demo workspace is already configured. Check it with:
 
 In a real team repo the first `/factory init` also asks for the settings and adds the Apps as submodules. After that, everyone clones the workspace and runs `/factory init`.
 
-Each Intent's trail is in `.software-factory/intents/<ID>/`, and the helper commits it to the workspace repo on every transition: `git log --oneline -- .software-factory/intents/PAY-1` shows one commit per step (`PAY-1: verified → analysed`, …). Nothing is pushed. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
+Each Intent's trail is in `.software-factory/intents/<ID>/`, on the Intent's own **Intent Branch** of the workspace (ADR-0012). `intent new` creates it from `main` and switches the workspace to it, with the same name the App branches get later, such as `feature/PAY-1-payment-reference`. The helper commits the trail there on every transition: `git log --oneline -- .software-factory/intents/PAY-1` shows one commit per step (`PAY-1: verified → analysed`, …). Nothing is pushed. To work on another Intent, `/factory` runs `factoryctl intent checkout <ID>`, which switches the workspace and the App repos to that Intent's branches. Try `factoryctl intent new PAY-1 …` from another branch: it's refused, because PAY-1 is already under way, and it points to `intent checkout`. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
 
 **Shortcut to build:** `examples/demo/setup.sh --seed-solution /tmp/factory-build` creates PAY-1 already at `solution-approved`, as if sections 2 and 3 had run. Start at section 4 with `/factory PAY-1`.
 
@@ -114,7 +114,7 @@ Things to check:
 - **A deferred Finding:** if a lens reports something worth doing outside PAY-1 (say, logging the order number), Triage routes its group `defer` with one candidate Story, carried by the group's first Finding. It appears under For PO in the Review Pack, and after Publish in the Deferred Work section of `stories/PAY-1.delivery.md`, which the helper writes, one Story per group.
 - `pay-config` is untouched, because it's a `read` repo and isn't in the plan.
 - **Try the scope check:** ask the agent to also edit `pay-config/env/production.env`. The gate fails `scope`, because the change is outside the approved plan.
-- **Two Intents changing one API spec** (in a separate `--seed-solution` demo): design PAY-2 to approval as in section 7. Its design also changes `api/openapi.json`, and `impact.md` names PAY-1 under Risks. Build, accept, merge and publish PAY-1 first. Then `factoryctl branch create PAY-2` refuses on drift on `api/openapi.json`. `--accept-drift` is refused too: copying PAY-2's whole spec would drop PAY-1's `reference`. Have the design redone (`factoryctl intent advance PAY-2 solution-proposed --by dev --note "rebase on PAY-1's spec"`): design rebases the spec on the merged one, and after the new approval the merged `api/openapi.json` keeps both changes.
+- **Two Intents changing one API spec** (in a separate `--seed-solution` demo): design PAY-2 to approval as in section 7. Its design also changes `api/openapi.json`. PAY-1 is on its own Intent Branch, not merged, so PAY-2's design can't read it; `factoryctl status` lists it as in progress, and `impact.md` may name it under Risks. Build, accept, merge and publish PAY-1 first. Then `factoryctl branch create PAY-2` refuses on drift on `api/openapi.json`. `--accept-drift` is refused too: copying PAY-2's whole spec would drop PAY-1's `reference`. Have the design redone (`factoryctl intent advance PAY-2 solution-proposed --by dev --note "rebase on PAY-1's spec"`): design rebases the spec on the merged one, and after the new approval the merged `api/openapi.json` keeps both changes.
 - **`confirm_solution = false`** (in a fresh demo, set it under `[loop]` in `factory.toml` before starting): once the Technical Review passes, design approves PAY-1 itself, and `factoryctl status PAY-1` says `design, which approves it (confirm_solution = false)` instead of waiting on you. The DEV still approves any plan with a dependency change or a read-repo change, like PAY-3.2's.
 
 ## 5. Output Review
@@ -154,7 +154,7 @@ Now run any `/factory` command, for example:
 Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged, so `/factory` offers to publish it. Say `yes`. Publish then:
 - writes `delivery.md`
 - writes `stories/PAY-1.delivery.md` beside the Source Issue
-- records the delivery in the App's ledger, `.software-factory/technical-record/PAY.json`, and commits it (`git log -1 -- .software-factory/technical-record`)
+- records the delivery in the App's ledger, `.software-factory/technical-record/PAY.json`, and commits it on PAY-1's Intent Branch (`git log -1 -- .software-factory/technical-record`)
 - writes PAY's Technical Record beside the root page, which stays unchanged:
 
   ```text
@@ -176,7 +176,7 @@ Things to try:
 - **Only changed pages are written.** When PAY-2 publishes (section 7), it writes its own Intent page, the new refund path's page, and the pages that list them or show its state diagram. `apis/pay-api/payments-id.md` is rewritten only if PAY-2's spec changed that path: the ledger records each page's digest, and a page that matches it is skipped.
 - **The spec is read from the merge.** The path pages come from `pay-api`'s `api/openapi.json` at `origin/main`, not from PAY-1's copy in `design/`. A path someone adds outside the factory appears at the next Publish; one they remove keeps its page, titled `[DELETED] …`, with a banner naming the Intent that published the removal.
 
-`/factory status` now shows PAY-1 as `published`. **That is the full loop, from a markdown Story to a published record.**
+`/factory status` now shows PAY-1 as `published`. Last, its Intent Branch merges: accept runs `factoryctl pr workspace PAY-1`, which names the branch, since there's no remote. Merge it into the workspace's `main` (`git switch main && git merge --no-ff feature/PAY-1-…`), so the next Intent reads PAY-1's trail and the ledger. **That is the full loop, from a markdown Story to a published record.**
 
 ## 7. Answers for PAY-2
 
@@ -231,6 +231,8 @@ Things to watch:
 - **PAY-3.2 waits for PAY-3.1.** Once PAY-3.2 is `solution-approved`, `factoryctl branch create PAY-3.2` is refused until PAY-3.1 has merged. `/factory status` shows PAY-3.2 as waiting for PAY-3.1.
 - **A read-repo change:** PAY-3.2 needs `NOTIFY_URL` in `pay-config`, a `read` repo. Design stops before proposing and asks you to allow that change. `pay-config` has no test or lint gates, so `plan check` refuses the change until it has them, and `factoryctl preflight` names it (`gates-needed:pay-config`): run `/factory init`, which offers to set up test and lint for `pay-config`. The demo has no tooling there, so init adds a minimal setup on a local `factory/gates` branch for you to merge into `main` and push (`git -C pay-config switch main && git -C pay-config merge factory/gates && git -C pay-config push origin main`), then adds the gates. The helper also requires your approval of the solution even if `confirm_solution` were `false`.
 
+**The parent's branch merges first.** The children were created on PAY-3's Intent Branch, and each one gets its own branch from `main`, as in `pay-api`. So once the children's `intent.md` files are written, scope runs `factoryctl pr workspace PAY-3`, which names the branch to merge (there's no remote). Merge it: `git switch main && git merge --no-ff feature/PAY-3-…`. Before that, `factoryctl intent checkout PAY-3.1` is refused and says why. After it, `/factory PAY-3.1` gives PAY-3.1 its own Intent Branch and runs intake on it.
+
 Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`. The helper marks PAY-3 `published` after the last child.
 
 **Two Intents in one Technical Record.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, as well as the sequence diagram of the email call. The component diagram is the **whole App after the change**: design starts from the current one in `published/PAY/architecture.md`, if an earlier Intent left one, and adds the new dependency, without highlighting it. What it added goes in `design/changes.md`, under `## component-PAY.mmd`. Try deleting that section and running `factoryctl plan check PAY-3.2`: it's refused. If the email is sent while handling one API call, the Diagrams table names it in the API column (`pay-api POST /payments/{id}/receipt/email`, say); `plan check` refuses a method the spec doesn't have.
@@ -244,7 +246,7 @@ Each Intent's own diagrams also stay in its committed trail (`git log -- .softwa
 
 **What the demo doesn't show on its own.** Two cases need a teammate, and the demo has one DEV:
 - **A diagram conflict.** If another Intent publishes a new component or ER diagram after PAY-3.2's design read it, `publish plan` stops and names it. Accept then writes one diagram holding both changes to `reconciled/component-PAY.mmd`, shows it to you, and only on your yes runs `factoryctl publish reconcile PAY-3.2 PAY component --by dev`.
-- **A workspace behind its upstream.** With a shared workspace, `publish plan` refuses while a teammate's commits aren't pulled, since the App-wide pages are rebuilt from every published trail.
+- **A branch behind `main`.** If another Intent's branch merged into the workspace's `main` after PAY-3.2's branch started, `publish plan` refuses until PAY-3.2's branch is rebased on it, since the App-wide pages are built on the merged ledger. It also refuses while another Intent Branch has a ledger change that hasn't merged: Publish runs one Intent at a time.
 
 Unit tests cover the helper's side of both; how accept merges two diagrams is skill behaviour, which no unit test proves.
 

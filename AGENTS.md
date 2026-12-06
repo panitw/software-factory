@@ -1,9 +1,9 @@
-# Software Factory v2.3
+# Software Factory v2.4
 
 When RTK is available, prefix shell commands with `rtk`; use `rtk proxy` for raw commands.
 
 This repository is the Software Factory plugin: the Development Loop as a set of agent skills, plus an offline demo.
-Design: `docs/spec/v2.3-development-loop.md`, vocabulary: `GLOSSARY.md`, decisions: `docs/adr/`.
+Design: `docs/spec/v2.4-development-loop.md`, vocabulary: `GLOSSARY.md`, decisions: `docs/adr/`.
 
 - `skills/` is the shipped bundle. It must stay self-contained: nothing in it may depend on files outside `skills/`.
   - `skills/factory/` holds the entry skill, the `factoryctl` helper (`scripts/factoryctl`, package `factoryctl/`,

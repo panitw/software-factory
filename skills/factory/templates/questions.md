@@ -5,7 +5,9 @@ Send each role only its own section. Bring the answers back with: `/factory {{ID
 ## For PO
 
 1. **[BLOCKER · DoR 7]** {{question}}
-   (a) {{option and consequence}} (b) {{option and consequence}}
+   - (a) {{option}}: {{consequence}}
+   - (b) {{option}}: {{consequence}}
+   - Proposed: {{option}}, because {{why}}
 
 ## For BA
 

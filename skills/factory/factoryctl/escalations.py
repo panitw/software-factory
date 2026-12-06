@@ -55,6 +55,24 @@ def open_round(path: Path) -> Round | None:
     return found[-1] if found and not found[-1].answered else None
 
 
+OPTION_RE = re.compile(r"\(([a-h])\)\s")
+
+
+def crowded_options(text: str) -> list[str]:
+    """Lines that run two or more options together, such as '(a) … (b) …' in one paragraph (v2.4): each option,
+    and the proposal, goes on its own list item, as writing-for-people.md says. A warning, not a refusal."""
+    return [line.strip() for line in text.splitlines() if len(set(OPTION_RE.findall(line))) >= 2]
+
+
+def crowded_warning(where: str, text: str) -> str:
+    lines = crowded_options(text)
+    if not lines:
+        return ""
+    first = lines[0] if len(lines[0]) <= 70 else lines[0][:70] + "…"
+    return (f"{where}: {len(lines)} line{'s' if len(lines) != 1 else ''} run options together, such as \"{first}\": "
+            "put each option, and the proposal, on its own list item (references/writing-for-people.md)")
+
+
 def round_problems(path: Path, kind: str) -> list[str]:
     """What keeps an AI-chosen escalation of `kind` from going ahead: its round, unanswered and last, must say
     what happened in plain terms and what each role is asked."""

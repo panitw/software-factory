@@ -117,6 +117,10 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         fail("scope", LOCKED_CHANGE.format(part=part) + "; approved content changes only through a new "
                       "Technical Review and approval: DEV moves the Intent from escalated to solution-proposed")
 
+    if "up-to-date" in checks:
+        for problem in _up_to_date(trail, state):
+            fail("up-to-date", problem)
+
     changes: dict[str, list[str]] = {}
     for name, info in state["repos"].items():
         repo = cfg.repo_path(name)
@@ -218,6 +222,36 @@ def run_gate(trail: Trail) -> dict[str, Any]:
         trail.advance("escalated", "ai", f"{state['repair_rounds']} failed Repair Rounds", internal=True)
     record["state"] = trail.load()["state"]
     return record
+
+
+def _up_to_date(trail: Trail, state: dict[str, Any]) -> list[str]:
+    """Each Intent branch contains its Base Branch as it is now, fetched (ADR-0012), so what merges is what the gates
+    ran on. Once a branch is rebased (or the Base Branch merged in), its base_sha moves to the new Base Branch commit,
+    so the scope and the diff count only the Intent's own changes."""
+    problems = []
+    moved: dict[str, str] = {}
+    for name, info in state["repos"].items():
+        repo = trail.cfg.repo_path(name)
+        if gitutil.current_branch(repo) != info["branch"]:
+            continue  # the scope check reports it
+        try:
+            latest = base_commit(repo, info["base_branch"])
+        except FactoryError as exc:
+            problems.append(str(exc))
+            continue
+        if not gitutil.ok(repo, "merge-base", "--is-ancestor", latest, "HEAD"):
+            behind = gitutil.commits_ahead(repo, "HEAD", latest)
+            where = f"origin/{info['base_branch']}" if gitutil.has_origin(repo) else info["base_branch"]
+            problems.append(f"{name}: {info['branch']} is {behind} commit{'s' if behind != 1 else ''} behind {where}: "
+                            f"rebase it onto {where}, fix what breaks, and run the gate again")
+        elif latest != info["base_sha"]:
+            moved[name] = latest
+    if moved:
+        fresh = trail.load()
+        for name, sha in moved.items():
+            fresh["repos"][name]["base_sha"] = state["repos"][name]["base_sha"] = sha
+        trail.save(fresh)
+    return problems
 
 
 def drift(trail: Trail, bases: dict[str, str] | None = None) -> dict[str, list[str]]:

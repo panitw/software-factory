@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import commits, erd, escalations, frontmatter, gitutil, mapping
+from . import commits, erd, escalations, frontmatter, gitutil, intentbranch, mapping
 from .config import Config, missing_gate_kinds
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, today, write_json
 
@@ -61,8 +61,11 @@ CYCLE_KEYS = ("plan_fingerprint", "content_fingerprint", "reviewed_digest", "rev
 
 
 class Trail:
-    def __init__(self, cfg: Config, intent_id: str):
+    def __init__(self, cfg: Config, intent_id: str, anywhere: bool = False):
+        """`anywhere`: this Trail is written from another Intent's branch, by design (a parent's breakdown creating
+        its children, or a child's Publish or Reopen updating its parent)."""
         self.cfg = cfg
+        self.anywhere = anywhere
         self.id = check_id(intent_id)
         self.dir = cfg.factory_dir / "intents" / intent_id
         self.state_path = self.dir / "state.json"
@@ -78,6 +81,8 @@ class Trail:
         return state
 
     def save(self, state: dict[str, Any]) -> None:
+        if not self.anywhere:
+            intentbranch.require(self.cfg, state)
         state["updated_at"] = now()
         write_json(self.state_path, state)
 
@@ -87,7 +92,7 @@ class Trail:
     # --- creation -------------------------------------------------------
     def create(self, kind: str, title: str, source: str) -> dict[str, Any]:
         if self.exists():
-            raise FactoryError(f"Intent {self.id} already exists")
+            raise FactoryError(f"Intent {self.id} already exists; to work on it, run 'factoryctl intent checkout {self.id}'")
         if kind not in ("story", "jira-task"):
             raise FactoryError("--kind must be 'story' or 'jira-task'")
         if not title.strip():
@@ -97,9 +102,25 @@ class Trail:
                                "approved breakdown.md (intent advance <parent> broken-down --by dev)")
         source_type, source_ref = self._classify_source(source or self.id)
         state = self._new_state(kind, title.strip(), source_ref, source_type, None, [], "created")
+        if intentbranch.active(self.cfg):
+            self._start_branch(state)
         self.save(state)
         commits.commit_trails(self.cfg, [self.id], f"{self.id}: created (gathered)")
         return state
+
+    def _start_branch(self, state: dict[str, Any], start: str | None = None) -> None:
+        """Create the Intent's branch in the workspace and switch to it (ADR-0012): never a second one for an
+        Intent someone has already started."""
+        name = intentbranch.name_for(self.cfg, state)
+        taken = intentbranch.branches_for(self.cfg, self.id)
+        if name in taken or (not state.get("reopens") and taken):
+            raise FactoryError(f"{self.id} is already under way on its Intent Branch '{taken[0]}': to continue it, "
+                               f"run 'factoryctl intent checkout {self.id}', never start it again")
+        if start != "HEAD":  # from HEAD, nothing uncommitted moves between branches
+            intentbranch.check_clean(self.cfg, f"start {self.id}'s Intent Branch")
+        start = start or intentbranch.start_point(self.cfg)
+        intentbranch.switch(self.cfg, name, start)
+        state["workspace_branch"] = name
 
     def _new_state(self, kind: str, title: str, source: str, source_type: str, parent: str | None,
                    depends_on: list[str], note: str) -> dict[str, Any]:
@@ -119,7 +140,7 @@ class Trail:
             raise FactoryError(f"Child Intents already exist: {existing}; nothing was created")
         created = []
         for row in rows:
-            child = Trail(self.cfg, row["id"])
+            child = Trail(self.cfg, row["id"], anywhere=True)  # on the parent's branch; its own comes at checkout
             child.save(child._new_state(state["kind"], row["title"], state["source"], state["source_type"],
                                         self.id, row["depends_on"], f"created from {self.id} breakdown.md"))
             if self.file("source.md").exists():
@@ -186,6 +207,10 @@ class Trail:
             rows = breakdown_rows(self)
             state["children"] = self._create_children(state, rows)
             state["breakdown"] = rows  # the approved split; breakdown.md is only its readable copy from here on
+        if to == "needs-enrichment" and self.file("questions.md").exists():
+            warning = escalations.crowded_warning("questions.md", self.file("questions.md").read_text(encoding="utf-8"))
+            if warning:
+                commits.WARNINGS.append(warning)
         if frm == "escalated":  # last, once nothing above can refuse: a retry must not answer twice
             self._answer_escalation(state, legacy, note.strip())
         state["state"] = to
@@ -194,7 +219,7 @@ class Trail:
         commits.commit_trails(self.cfg, [self.id, *(state["children"] if to == "broken-down" else [])],
                               message or f"{self.id}: {frm} → {to}")
         if to == "published" and state.get("parent"):
-            Trail(self.cfg, state["parent"]).rollup()
+            Trail(self.cfg, state["parent"], anywhere=True).rollup()
         return state
 
     # --- reopen ----------------------------------------------------------
@@ -207,6 +232,7 @@ class Trail:
         if missing:
             raise FactoryError(f"intent reopen needs {', '.join(missing)}: who found the problem, what is wrong, and "
                                "which decision of the Technical Solution it was")
+        branch = self._reopen_branch() if intentbranch.active(self.cfg) else ""
         state = self.load()
         frm = state["state"]
         if state.get("children"):
@@ -233,6 +259,8 @@ class Trail:
         for key in CYCLE_KEYS:
             state.pop(key, None)
         state.update(repos={}, verdict=None, last_review=None, review_rounds=0, repair_rounds=0, rejections=0)
+        if branch:
+            state["workspace_branch"] = branch
         self.save(state)
         record = read_json(self.file("publish.json"))
         if record:  # the corrected delivery is published again, to the same targets
@@ -241,10 +269,27 @@ class Trail:
             write_json(self.file("publish.json"), record)
         state = self.advance("analysed", "dev", f"reopen {n}, reported by {reported_by}: {reason}", internal=True,
                              message=f"{self.id}: reopen {n} ({frm} → analysed)")
-        parent = Trail(self.cfg, state["parent"]) if state.get("parent") else None
+        parent = Trail(self.cfg, state["parent"], anywhere=True) if state.get("parent") else None
         if parent and parent.load()["state"] == "published":
             parent.advance("broken-down", "ai", f"Child Intent {self.id} reopened", internal=True)
         return state
+
+    def _reopen_branch(self) -> str:
+        """Switch to the new cycle's Intent Branch, -r<n> as in the App repos: from the Intent's own branch when the
+        workspace is on it, else from the start point, so the Reopen builds on the Intent as it merged. Returns its
+        name, or "" when the Reopen will be refused anyway."""
+        mine = self.load() if self.exists() else None
+        on_own = bool(mine) and mine.get("workspace_branch") == intentbranch.current(self.cfg)
+        start = "HEAD" if on_own else intentbranch.start_point(self.cfg)
+        state = mine if on_own else intentbranch.state_at(self.cfg, start, self.id)
+        if state is None:
+            raise FactoryError(f"{self.id} isn't on {start}: a Reopen starts from the Intent as it merged, so merge its "
+                               "Intent Branch first")
+        if state.get("children") or state["state"] not in REOPENABLE:
+            return ""
+        nxt = {**state, "reopens": [*state.get("reopens", []), {}]}
+        self._start_branch(nxt, start)
+        return nxt["workspace_branch"]
 
     def read_diagrams(self) -> dict[str, dict[str, str | None]]:
         """The digest of each planned App's current component and ER diagram in its Technical Record, as design
@@ -469,9 +514,14 @@ class Trail:
 
     # --- escalations.md --------------------------------------------------
     def _check_round(self, kind: str) -> None:
-        problems = escalations.round_problems(self.file(escalations.FILE), kind)
+        path = self.file(escalations.FILE)
+        problems = escalations.round_problems(path, kind)
         if problems:
             raise FactoryError(f"{self.id}: cannot escalate:\n  - " + "\n  - ".join(problems))
+        current = escalations.open_round(path)
+        warning = escalations.crowded_warning(f"round {current.n} of {escalations.FILE}", current.body)
+        if warning:
+            commits.WARNINGS.append(warning)
 
     def cap_round(self, stage: str, kind: str, what: str, ask: str, detail: str) -> int:
         """The round a cap forces: the helper writes it, as no AI chose to stop."""
@@ -1362,9 +1412,14 @@ def questions_per_role(path: Path) -> dict[str, int]:
 def unmet_dependencies(cfg: Config, state: dict[str, Any]) -> list[str]:
     out = []
     for dep in state.get("depends_on", []):
-        dep_state = Trail(cfg, dep).load()["state"]
+        dep_full = Trail(cfg, dep).load()
+        dep_state = dep_full["state"]
         if dep_state not in DEPENDENCY_MET:
             out.append(f"{dep} ({dep_state})")
+            continue
+        reopened = intentbranch.reopened_elsewhere(cfg, dep_full)  # its new cycle is on a branch not merged yet
+        if reopened:
+            out.append(f"{dep} (reopened on {reopened})")
     return out
 
 

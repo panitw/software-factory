@@ -169,8 +169,16 @@ A business application owned by the factory's teams, made up of one or more repo
 _Avoid_: Component, application, service, system
 
 **Base Branch**:
-The branch of an **App** repository that an **Intent**'s work starts from and its pull request merges into, recorded for each repository in the **Factory Workspace**.
+The branch of an **App** repository, or of the **Factory Workspace**, that an **Intent**'s work starts from and its pull request merges into, recorded for each repository in the Factory Workspace.
 _Avoid_: Default branch (the hosting service's setting, which may differ), main branch, target branch
+
+**Intent Branch**:
+The branch an **Intent**'s work lives on, named the same in the **Factory Workspace** (its **Intent Trail**) and in each **App** repository its plan changes (its code). It starts from the **Base Branch** and merges back into it when the work is done; one person works on it at a time.
+_Avoid_: Feature branch (alone), work branch
+
+**Handover**:
+Passing an unfinished **Intent** to another DEV, who checks out its **Intent Branch** and continues it; the Intent is never started again under a new branch.
+_Avoid_: Reassignment, takeover
 
 **Existing Apps KB**:
 The description of each **App**'s purpose, structure and integrations, used for impact analysis; it is read from the App's **Technical Record**.

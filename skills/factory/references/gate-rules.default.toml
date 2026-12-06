@@ -1,7 +1,7 @@
 # Default enterprise Gate Rules, used when factory.toml names no [knowledge] gate_rules.
 # A workspace may add to the lists and lower the numbers; it may never loosen them.
 
-required_checks = ["repo-gates", "scope", "secrets", "dependencies", "coverage", "findings"]
+required_checks = ["repo-gates", "scope", "secrets", "dependencies", "coverage", "findings", "up-to-date"]
 required_gate_kinds = ["test", "lint"]
 max_repair_rounds = 3
 gate_timeout_seconds = 900
