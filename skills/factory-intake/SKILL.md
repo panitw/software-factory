@@ -17,7 +17,7 @@ The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; 
 - **Write nothing to Jira.** It stays silent until Publish, apart from a Reopen's status move and comment, which `/factory` makes (ADR-0008). You draft questions, and the DEV carries them to people.
 - **Jira and Confluence only through the Atlassian MCP.** Use the site in `[sources] atlassian_site`. If the MCP isn't connected or can't reach it, say so and suggest `/factory init`.
 - **Write `questions.md` for the people who answer it**, as `../factory/references/writing-for-people.md` says: in the workspace's language, in plain terms, and readable on its own.
-- **One Intent at a time, but finish intake for the whole batch first.** When given several Source Issues, gather and verify all of them before reporting, so each role gets one combined set of questions.
+- **One Intent at a time, but finish intake for the whole batch first.** When given several Source Issues, gather and verify all of them before reporting, so each role gets one combined set of questions. Each Intent is on its own Intent Branch: take one to its next transition, which commits its trail, before you create or check out the next.
 
 ## A. New Source Issue
 
@@ -38,15 +38,17 @@ For each Source Issue the DEV names (Jira keys, or markdown paths like `stories/
    - **Markdown:** read the file. It uses the pre-development Story format: front matter (`story_key`, `epic`, `jira_key`, `source_link`, `status`, `actor`, `priority`, `story_summary`) and the sections Background, Expected outcome, Business logic and Acceptance criteria.
 
    If the issue can't be read at all, stop and say so. Never work from the title or from memory.
-2. **Create the Intent.** Run `factoryctl intent new <ID> --kind story|jira-task --title "<summary>" --source <KEY or path>`.
+2. **Create the Intent.** Run `factoryctl intent new <ID> --kind story|jira-task --title "<summary>" --source <KEY or path>`. It creates the Intent's **Intent Branch** in the workspace from the latest Base Branch, named like the App branches `branch create` makes later, and switches the workspace to it (ADR-0012). The trail is committed there.
+   - **It refuses because the Intent is already under way** on an Intent Branch, here or on origin: someone has it. Never start it again. Tell the DEV who may have it (`status` lists it as in progress), and that taking it over is `factoryctl intent checkout <ID>`.
+   - **It refuses because another Intent's trail has uncommitted changes:** finish that Intent's step first, so its transition commits it.
    - The ID is the Jira key. For a markdown Story it's `jira_key` if set, otherwise `story_key`.
    - The title is the Jira summary, or a markdown Story's `story_summary`, shortened to a few words if it's long: the branch name is made from it.
    - `--kind` is `jira-task` for a Jira issue of type Task and `story` otherwise.
-   - If the Intent already exists, continue from its state:
+   - If the Intent already exists, run `factoryctl intent checkout <ID>` and continue from its state:
      - `gathered`: steps 3–6, or for a Child Intent, see below
      - `needs-enrichment`: section B
      - anything later: report the state and stop. Intake is done, and you never re-open a verified Intent.
-   - **A Child Intent** (an ID like `<KEY>.<n>`) was created by `factory-scope` from an approved breakdown. Don't run `intent new` for it; start from `factoryctl status <ID>`. Its `source.md` is a copy of the parent's, and its `intent.md` holds this child's share of the criteria. Keep both, and do steps 5–6 only:
+   - **A Child Intent** (an ID like `<KEY>.<n>`) was created by `factory-scope` from an approved breakdown. Don't run `intent new` for it. Run `factoryctl intent checkout <ID>`: it gets its own Intent Branch from the Base Branch, once the parent's Intent Branch has merged there. Then start from `factoryctl status <ID>`. Its `source.md` is a copy of the parent's, and its `intent.md` holds this child's share of the criteria. Keep both, and do steps 5–6 only:
      - Check this child's `AC-n` and its Edge-Case Matrix rows (copied by scope), citing the parent's `readiness.md` wherever it already settles an item.
      - Don't ask again what the parent's Answers already settled.
      - A dependency on a sibling in `depends_on` is `OK` for item 9, citing it. The helper won't build this child until the sibling has merged.
@@ -75,7 +77,7 @@ For each Source Issue the DEV names (Jira keys, or markdown paths like `stories/
    - Item 8 cites the matrix rows that settle it.
 6. **Decide.**
    - **No gaps:** run `factoryctl intent advance <ID> verified`. If the helper refuses, fix what it names. Never re-label a gap to get past it.
-   - **Any gap:** write `questions.md` from `../factory/templates/questions.md`. If one already exists, keep it as `questions.prev.md` first; earlier rounds stay in the trail's git history. Leave `questions.md` in place once the Intent is verified: it's the record of what was asked. Write one question per gap, under the role that owns it (the table in the checklist), with options and their consequences. Write it as `writing-for-people.md` says: a role reads only its own section, so each question says what it is about and quotes the `AC-n` or rule it touches. Tag each with its severity and DoR number. Leave out roles that have no questions. When QA has questions, add the draft Edge-Case Matrix to QA's section, with the assumed rows marked, so QA can correct a row now rather than at Output Review. Then run `factoryctl intent advance <ID> needs-enrichment`.
+   - **Any gap:** write `questions.md` from `../factory/templates/questions.md`. If one already exists, keep it as `questions.prev.md` first; earlier rounds stay in the trail's git history. Leave `questions.md` in place once the Intent is verified: it's the record of what was asked. Write one question per gap, under the role that owns it (the table in the checklist), with options and their consequences, each option and the proposed default on its own list item as the template shows. Write it as `writing-for-people.md` says: a role reads only its own section, so each question says what it is about and quotes the `AC-n` or rule it touches. Tag each with its severity and DoR number. Leave out roles that have no questions. When QA has questions, add the draft Edge-Case Matrix to QA's section, with the assumed rows marked, so QA can correct a row now rather than at Output Review. Then run `factoryctl intent advance <ID> needs-enrichment`.
 
 ## B. Answers came back (state `needs-enrichment`)
 

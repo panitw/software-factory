@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import commits, gates, gitutil, preflight, prs, publish, review, workspace
+from . import commits, gates, gitutil, intentbranch, preflight, prs, publish, review, workspace
 from .trail import COMPLEXITY_RULES, LOCKED_CHANGE, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
@@ -110,13 +110,21 @@ def cmd_status(a: argparse.Namespace) -> Any:
         state["locked_changes"] = t.locked_changes(state)
         ahead = commits.unpushed(cfg)
         locked = "".join("\n! " + LOCKED_CHANGE.format(part=part) for part in state["locked_changes"])
-        return {"message": _status_line(state) + locked + commits.unpushed_note(ahead), **state, "trail_unpushed": ahead}
+        return {"message": _status_line(state) + locked + commits.unpushed_note(ahead) + intentbranch.unpushed_note(cfg),
+                **state, "trail_unpushed": ahead}
     items = all_intents(cfg)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)
     ahead = commits.unpushed(cfg)
     msg = ("\n".join(_status_line(s) for s in items) or "no Intents yet") + commits.unpushed_note(ahead)
-    return {"message": msg, "intents": items, "trail_unpushed": ahead}
+    msg += intentbranch.unpushed_note(cfg)
+    others = intentbranch.in_progress(cfg)
+    if others:
+        msg += "\nIn progress on other Intent Branches (not merged, so not read here):\n" + "\n".join(
+            f"  {e['id']:<14} {e['branch']} ({', '.join(e['where'])}"
+            + (f"; worktree {e['worktree']}" if e.get("worktree") else "") + ")" for e in others)
+    here = intentbranch.current(cfg) if intentbranch.active(cfg) else ""
+    return {"message": msg, "intents": items, "trail_unpushed": ahead, "branch": here, "in_progress": others}
 
 
 def cmd_intent(a: argparse.Namespace) -> Any:
@@ -130,6 +138,13 @@ def cmd_intent(a: argparse.Namespace) -> Any:
         state = t.set_complexity(a.complexity, rules, a.note or "")
         fired = f" ({', '.join(rules)})" if rules else ""
         return {"message": f"{a.id} complexity = {a.complexity}{fired}", **state}
+    if a.action == "checkout":
+        result = intentbranch.checkout(cfg, a.id, a.worktree)
+        where = f" in the new worktree {result['root']}" if a.worktree else ""
+        lines = [f"{a.id}: the workspace is on {'the new ' if result['created'] else ''}Intent Branch "
+                 f"{result['branch']}{where}"]
+        lines += [f"  {k}: {v}" for k, v in result.get("repos", {}).items()]
+        return {"message": "\n".join(lines), **result}
     if a.action == "attachments":
         items = t.attachments()
         lines = [f"{x['name']}  {x['size']} bytes  sha256 {x['sha256']}" for x in items]
@@ -235,6 +250,9 @@ def cmd_verdict(a: argparse.Namespace) -> Any:
 
 def cmd_pr(a: argparse.Namespace) -> Any:
     t = Trail(_cfg(), a.id)
+    if a.action == "workspace":
+        result = prs.open_workspace(t)
+        return {"message": f"{a.id}: workspace pull request: {result['pr']}", **result}
     if a.action == "open":
         result = prs.open_prs(t)
         return {"message": "opened:\n" + "\n".join(f"  {k}: {v}" for k, v in result["prs"].items()), **result}
@@ -283,6 +301,24 @@ def cmd_publish(a: argparse.Namespace) -> Any:
     return {"message": f"{a.id} {a.target} = {a.status} → {record['state']}", **record}
 
 
+# Commands that record something for one Intent: they run only on its Intent Branch (ADR-0012), checked before
+# they do anything, so nothing half-done is left on another Intent's branch.
+GUARDED = {("intent", "set"), ("intent", "advance"), ("diff", None), ("review", None), ("tech-review", None),
+           ("branch", None), ("gate", None), ("finding", "add"), ("finding", "resolve"), ("finding", "escalate"),
+           ("finding", "triage"), ("verdict", None), ("pr", "open"), ("publish", "plan"),
+           ("publish", "local"), ("publish", "next"), ("publish", "page"), ("publish", "reconcile"), ("publish", "mark")}
+
+
+def _guard(a: argparse.Namespace) -> None:
+    action = getattr(a, "action", None)
+    if (a.command, action) not in GUARDED and (a.command, None) not in GUARDED:
+        return
+    cfg = _cfg()
+    t = Trail(cfg, a.id)
+    if t.exists():
+        intentbranch.require(cfg, t.load())
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="factoryctl", description="Software Factory helper (deterministic, no AI).")
     p.add_argument("--json", action="store_true", help="print JSON")
@@ -312,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id", nargs="?")
     s.set_defaults(func=cmd_status)
 
-    i = sub.add_parser("intent", help="new, set, advance, reopen, attachments")
+    i = sub.add_parser("intent", help="new, checkout, set, advance, reopen, attachments")
     isub = i.add_subparsers(dest="action", required=True)
     n = isub.add_parser("new")
     n.add_argument("id")
@@ -329,6 +365,10 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("state", choices=STATES)
     ad.add_argument("--by", default="ai", choices=["ai", "dev"])
     ad.add_argument("--note")
+    co = isub.add_parser("checkout", help="continue an Intent on its Intent Branch: a Handover, or an Intent started "
+                                          "before v2.4 (ADR-0012)")
+    co.add_argument("id")
+    co.add_argument("--worktree", help="check it out in a new worktree of the workspace at this path")
     at = isub.add_parser("attachments", help="name, size and SHA-256 of each file the Source Issue attached (ADR-0011)")
     at.add_argument("id")
     ro = isub.add_parser("reopen", help="send a merged or published Intent back to design (ADR-0007)")
@@ -414,8 +454,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--reason")
     v.set_defaults(func=cmd_verdict)
 
-    pr = sub.add_parser("pr", help="open PRs or check whether they merged")
-    pr.add_argument("action", choices=["open", "status"])
+    pr = sub.add_parser("pr", help="open the App PRs, check whether they merged, or open the workspace PR")
+    pr.add_argument("action", choices=["open", "status", "workspace"])
     pr.add_argument("id")
     pr.set_defaults(func=cmd_pr)
 
@@ -471,6 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     args.json = as_json
     commits.WARNINGS.clear()
     try:
+        _guard(args)
         result = args.func(args)
     except FactoryError as exc:
         error = str(exc) + "".join(f"\n! {w}" for w in commits.WARNINGS)

@@ -193,7 +193,8 @@ class Workspace:
         return self.run("tech-review", iid, result, ok=ok)
 
     def escalation(self, kind: str, iid: str = "PAY-1", stage: str = "build", what: str = WHAT,
-                   roles: str = "### For PO\n\n1. Should a second refund be refused?\n   (a) yes (b) no\n   Proposed: (a)\n") -> None:
+                   roles: str = "### For PO\n\n1. Should a second refund be refused?\n   - (a) yes\n   - (b) no\n"
+                          "   - Proposed: (a)\n") -> None:
         """Append the round design or build writes to escalations.md before it escalates."""
         path = self.trail(iid) / "escalations.md"
         text = path.read_text() if path.exists() else "# Escalations\n"
@@ -247,6 +248,22 @@ class Workspace:
         self.to_approved(iid, **plan_extra)
         self.run("branch", "create", iid)
         self.write("coverage.json", json.dumps({"EC-1": [{"repo": "pay-api", "file": "tests/test_app.py", "test": "test_run"}]}), iid)
+
+    def merge(self) -> str:
+        """Merge the workspace's current Intent Branch into main, as its workspace pull request would, and stay on
+        main (ADR-0012). Files a stage left uncommitted go with it."""
+        branch = gitutil.current_branch(self.ws)
+        git(self.ws, "add", "-A")
+        if git(self.ws, "status", "--porcelain").strip():
+            git(self.ws, "commit", "--quiet", "-m", f"{branch}: the rest")
+        git(self.ws, "switch", "--quiet", "main")
+        git(self.ws, "merge", "--quiet", "--no-ff", "-m", f"merge {branch}", branch)
+        return branch
+
+    def child(self, iid: str) -> None:
+        """Merge the current branch (the parent's, or a sibling's), then continue the Child Intent on its own."""
+        self.merge()
+        self.run("intent", "checkout", iid)
 
     def change(self, rel: str, text: str, repo: str = "pay-api", commit: bool = True) -> None:
         path = self.ws / repo / rel
@@ -909,6 +926,7 @@ class LifecycleTests(TempCase):
         w2.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w2.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
         self.assertIn("builds after PAY-1.1", w2.run("status", "PAY-1.2")["waiting_on"])
+        w2.child("PAY-1.2")
         w2.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
         w2.write("readiness.md", READY, "PAY-1.2")
         w2.run("intent", "advance", "PAY-1.2", "verified")
@@ -925,6 +943,7 @@ class LifecycleTests(TempCase):
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
         sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
         for iid in ("PAY-1.1", "PAY-1.2"):
+            w.child(iid)  # after the parent's branch, then PAY-1.1's, has merged
             state_file = w.trail(iid) / "state.json"
             state = json.loads(state_file.read_text())  # as if the child had run the whole loop
             state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main", "base_sha": sha}})
@@ -940,13 +959,16 @@ class LifecycleTests(TempCase):
         w.to_split()
         w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
-        for iid in ("PAY-1.1", "PAY-1.2"):
+        w.merge()
+        for iid in ("PAY-1.2", "PAY-1.1"):
+            w.run("intent", "checkout", iid)
             w.write("intent.md", intent_md(iid, parent="PAY-1"), iid)
             w.write("readiness.md", READY, iid)
             w.run("intent", "advance", iid, "verified")
-        w.to_approved("PAY-1.2")
-        self.assertIn("PAY-1.1 (verified)", w.run("branch", "create", "PAY-1.2", ok=False)["error"])
-        self.assertEqual(w.run("status", "PAY-1.2")["waiting_on"], "PAY-1.1 (verified) to merge")
+            if iid == "PAY-1.2":  # PAY-1.1 is still gathered on main: its own branch isn't merged
+                w.to_approved("PAY-1.2")
+                self.assertIn("PAY-1.1 (gathered)", w.run("branch", "create", "PAY-1.2", ok=False)["error"])
+                self.assertEqual(w.run("status", "PAY-1.2")["waiting_on"], "PAY-1.1 (gathered) to merge")
         w.to_approved("PAY-1.1")
         w.run("branch", "create", "PAY-1.1")  # no dependency: builds at once
 
@@ -1003,6 +1025,7 @@ class EdgeCaseMatrixTests(TempCase):
         w.to_split()
         w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        w.child("PAY-1.2")
         w.write("readiness.md", READY, "PAY-1.2")
         w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1", rows="| EC-1 | a | b | c | AC-3 | source |\n"), "PAY-1.2")
         error = w.run("intent", "advance", "PAY-1.2", "verified", ok=False)["error"]
@@ -1456,6 +1479,19 @@ class TechnicalRecordTests(TempCase):
         w.write("solution.md", solution, iid)
         for name, text in (design or {}).items():
             w.write(f"design/{name}", text, iid)
+        git(w.ws, "add", "-A", ".software-factory/intents")
+        git(w.ws, "commit", "--quiet", "-m", f"{iid}: delivered")
+
+    def publish(self, w: Workspace, iid: str, ok: bool = True) -> dict:
+        """Publish on the Intent's branch, rebased on main first when it is behind, then merge the branch into
+        main, as its workspace pull request would (ADR-0012)."""
+        w.run("intent", "checkout", iid)
+        if subprocess.run(["git", "-C", str(w.ws), "merge-base", "--is-ancestor", "main", "HEAD"]).returncode:
+            git(w.ws, "rebase", "--quiet", "main")
+        result = w.run("publish", "local", iid, ok=ok)
+        if ok and result["state"] == "published":
+            w.merge()
+        return result
 
     def page(self, w: Workspace, rel: str) -> str:
         return (w.ws / "published" / "PAY" / rel).read_text()
@@ -1468,13 +1504,13 @@ class TechnicalRecordTests(TempCase):
                                   "er-PAY.mmd": "erDiagram\n  PAYMENT {}\n",
                                   "changes.md": "## component-PAY.mmd\n\n- added the bank\n\n## er-PAY.mmd\n\n- added PAYMENT\n",
                                   "decisions.md": "# Decisions\n\n## D-1 Compute, don't store\n\nWhy.\n"})
-        w.run("publish", "local", "PAY-1")
+        self.publish(w, "PAY-1")
         (w.ws / "published" / "PAY" / "index.md").write_text("# PAY\n\nOur own overview.\n")
         self.deliver(w, "PAY-2", {"sequence-refund.mmd": "sequenceDiagram\n  A->>B: refund\n",
                                   "activity-refund.mmd": "flowchart TD\n  a --> b\n",
                                   "state-payment.mmd": "stateDiagram-v2\n  paid --> refunded\n",
                                   "component-PAY.mmd": "flowchart LR\n  api --> ledger\n"})
-        w.run("publish", "local", "PAY-2")
+        self.publish(w, "PAY-2")
         architecture = self.page(w, "architecture.md")
         self.assertTrue(architecture.startswith("# PAY · Architecture\n\n> [!INFO] Generated by the Software Factory"))
         self.assertIn("paid --> refunded", architecture)
@@ -1502,7 +1538,7 @@ class TechnicalRecordTests(TempCase):
                                   "sequence-create.mmd": "sequenceDiagram\n  A->>B: create\n"},
                      solution="# Solution\n\n" + API_DIAGRAMS + "| design/sequence-create.mmd | sequence | x | AC-1 | "
                      "pay-api POST /payments |\n", base_sha=before)
-        w.run("publish", "local", "PAY-1")
+        self.publish(w, "PAY-1")
         service = self.page(w, "apis/pay-api/index.md")
         self.assertIn("- [/payments](payments.md) · POST, GET", service)
         self.assertIn("- [/payments/{id}](payments-id.md) · GET", service)
@@ -1521,7 +1557,7 @@ class TechnicalRecordTests(TempCase):
         self.assertIn("### POST /payments (pay-api)", intent)  # its sequence diagram, tied to the method
         self.merge_spec(w, SPEC_V1)  # PAY-2 removes /payments/{id} and GET /payments
         self.deliver(w, "PAY-2")
-        w.run("publish", "local", "PAY-2")
+        self.publish(w, "PAY-2")
         gone = self.page(w, "apis/pay-api/payments-id.md")
         self.assertTrue(gone.startswith("# [DELETED] PAY · pay-api /payments/{id}\n"))
         self.assertIn("was removed from the spec of [pay-api](index.md) by [PAY-2 · Change PAY-2]", gone)
@@ -1529,7 +1565,7 @@ class TechnicalRecordTests(TempCase):
         self.assertNotIn("## GET", self.page(w, "apis/pay-api/payments.md"))
         self.merge_spec(w, SPEC_V2)  # PAY-3 brings it back: the same page, no longer deleted
         self.deliver(w, "PAY-3")
-        w.run("publish", "local", "PAY-3")
+        self.publish(w, "PAY-3")
         self.assertTrue(self.page(w, "apis/pay-api/payments-id.md").startswith("# PAY · pay-api /payments/{id}\n"))
         self.assertNotIn("## Removed paths", self.page(w, "apis/pay-api/index.md"))
 
@@ -1566,7 +1602,7 @@ class TechnicalRecordTests(TempCase):
         self.assertIn("already the page of", w.run("publish", "page", "PAY-1", "PAY", "er", "--page-id",
                                                     ids["architecture"], ok=False)["error"])
         w.run("publish", "mark", "PAY-1", "confluence:PAY", "ok")
-        self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")  # the delivery record
+        self.assertEqual(self.publish(w, "PAY-1")["state"], "published")  # the delivery record
         self.deliver(w, "PAY-2", {"decisions.md": "# Decisions\n\nKeep it simple.\n"})
         actions = {p["key"]: p["action"] for p in w.run("publish", "plan", "PAY-2")["pages"]["PAY"]}
         self.assertEqual(actions["architecture"], "write")
@@ -1582,15 +1618,15 @@ class TechnicalRecordTests(TempCase):
         unread = {"PAY": {"component": None, "er": None}}
         self.deliver(w, "PAY-1", {"component-PAY.mmd": "flowchart LR\n  api --> bank\n"}, read=unread)
         self.deliver(w, "PAY-2", {"component-PAY.mmd": "flowchart LR\n  api --> ledger\n"}, read=unread)
-        w.run("publish", "local", "PAY-1")
-        error = w.run("publish", "local", "PAY-2", ok=False)["error"]
+        self.publish(w, "PAY-1")
+        error = self.publish(w, "PAY-2", ok=False)["error"]
         self.assertIn("PAY component diagram: PAY-1 published a change to it", error)
         self.assertIn("reconciled/component-PAY.mmd", w.run("publish", "reconcile", "PAY-2", "PAY", "component",
                                                             "--by", "dev", ok=False)["error"])
         w.write("reconciled/component-PAY.mmd", "flowchart LR\n  api --> bank\n  api --> ledger\n", "PAY-2")
         w.run("publish", "reconcile", "PAY-2", "PAY", "component", ok=False)  # the DEV approves it
         w.run("publish", "reconcile", "PAY-2", "PAY", "component", "--by", "dev")
-        self.assertEqual(w.run("publish", "local", "PAY-2")["state"], "published")
+        self.assertEqual(self.publish(w, "PAY-2")["state"], "published")
         architecture = self.page(w, "architecture.md")
         self.assertIn("api --> bank\n  api --> ledger", architecture)
         self.assertIn("Merged at Publish with the change PAY-1 made", architecture)
@@ -1598,34 +1634,35 @@ class TechnicalRecordTests(TempCase):
         current = json.loads((w.ws / ".software-factory" / "technical-record" / "PAY.json").read_text())["current"]
         self.deliver(w, "PAY-3", {"component-PAY.mmd": "flowchart LR\n  api --> audit\n"},
                      read={"PAY": {"component": current["component"]["digest"], "er": None}})
-        w.run("publish", "local", "PAY-3")  # designed from the current diagram: nothing to merge
+        self.publish(w, "PAY-3")  # designed from the current diagram: nothing to merge
 
-    def test_publish_waits_for_a_workspace_that_is_behind(self):
+    def test_publish_waits_for_a_branch_behind_the_base_branch(self):
         w = Workspace(self.tmp)
         bare = self.tmp / "workspace.git"
         git(self.tmp, "init", "--quiet", "--bare", str(bare))
         git(w.ws, "remote", "add", "origin", str(bare))
         git(w.ws, "push", "--quiet", "-u", "origin", "HEAD")
+        self.deliver(w, "PAY-1")
         other = self.tmp / "other"
         git(self.tmp, "clone", "--quiet", str(bare), str(other))
         git(other, "config", "user.email", "b@example.com")
         git(other, "config", "user.name", "Dev B")
-        (other / "notes.md").write_text("B's Publish\n")
+        (other / "notes.md").write_text("B's Intent, merged\n")
         git(other, "add", "-A")
         git(other, "commit", "--quiet", "-m", "B")
         git(other, "push", "--quiet")
-        self.deliver(w, "PAY-1")
-        self.assertIn("behind its upstream: pull it first", w.run("publish", "local", "PAY-1", ok=False)["error"])
-        git(w.ws, "pull", "--quiet", "--no-rebase", "--no-edit")
+        error = w.run("publish", "local", "PAY-1", ok=False)["error"]
+        self.assertIn("doesn't contain origin/main. Rebase it first", error)
+        git(w.ws, "rebase", "--quiet", "origin/main")
         self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")
 
     def test_the_ledger_starts_from_the_intents_published_before_it(self):
         w = Workspace(self.tmp)
         self.deliver(w, "PAY-1", {"decisions.md": "# Decisions\n\nRetry once.\n"})
-        w.run("publish", "local", "PAY-1")
+        self.publish(w, "PAY-1")
         (w.ws / ".software-factory" / "technical-record" / "PAY.json").unlink()  # as in a workspace from before v2.1
         self.deliver(w, "PAY-2", {"decisions.md": "# Decisions\n\nRefund in full.\n"})
-        w.run("publish", "local", "PAY-2")
+        self.publish(w, "PAY-2")
         architecture = self.page(w, "architecture.md")
         self.assertIn("Retry once.", architecture)
         self.assertIn("| [PAY-1](intents/PAY-1.md) | Change PAY-1 |", architecture)
@@ -1637,7 +1674,7 @@ class TechnicalRecordTests(TempCase):
         cfg.write_text(cfg.read_text().replace('[repos.pay-deploy]\napp = "PAY"', '[repos.pay-deploy]\napp = "OPS"')
                        .replace('[[apps]]\nname = "PAY"', '[[apps]]\nname = "OPS"\nprefix = "ops-"\n\n[[apps]]\nname = "PAY"'))
         self.deliver(w, "PAY-1", repos=("pay-api", "pay-deploy"))
-        w.run("publish", "local", "PAY-1")
+        self.publish(w, "PAY-1")
         pay = self.page(w, "intents/PAY-1.md")
         self.assertTrue(pay.startswith("# PAY-1 · Change PAY-1 · PAY\n"))
         self.assertIn("- Apps: [OPS](../../OPS/intents/PAY-1.md), PAY", pay)
@@ -1650,7 +1687,7 @@ class TechnicalRecordTests(TempCase):
         self.with_spec(w, SPEC_V2)
         listed = "# Solution\n\n" + MAPPINGS + "| mapping-create.md | pay-api POST /payments | AC-1 |\n"
         self.deliver(w, "PAY-1", {"mapping-create.md": MAPPING}, solution=listed)
-        w.run("publish", "local", "PAY-1")
+        self.publish(w, "PAY-1")
         payments = self.page(w, "apis/pay-api/payments.md")
         self.assertIn("### Field mapping\n\n| Field | Column | Rule |\n|---|---|---|\n"
                       "| `request.body.amount` | `PAYMENT.amount` | more than 0 |\n| `response.body.id` | `PAYMENT.id` | |\n",
@@ -1663,14 +1700,14 @@ class TechnicalRecordTests(TempCase):
         self.assertIn("## Field mappings\n\n### POST /payments (pay-api)\n\n| Field | Column | Rule | AC |", intent)
         self.assertIn("Current: [pay-api /payments](../apis/pay-api/payments.md)", intent)
         self.deliver(w, "PAY-2", {"mapping-create.md": MAPPING.replace("more than 0", "at least 1")}, solution=listed)
-        w.run("publish", "local", "PAY-2")
+        self.publish(w, "PAY-2")
         payments = self.page(w, "apis/pay-api/payments.md")
         self.assertIn("at least 1", payments)
         self.assertNotIn("more than 0", payments)
         self.assertIn("Last changed by [PAY-2 · Change PAY-2]", payments)
         self.merge_spec(w, "openapi: 3.0.0\npaths:\n  /orders:\n    get:\n      summary: list\n")
         self.deliver(w, "PAY-3")
-        w.run("publish", "local", "PAY-3")
+        self.publish(w, "PAY-3")
         gone = self.page(w, "apis/pay-api/payments.md")
         self.assertTrue(gone.startswith("# [DELETED] PAY · pay-api /payments\n"))
         self.assertIn("## Last field mappings\n\n### POST\n\n| Field | Column | Rule |", gone)
@@ -1680,7 +1717,7 @@ class TechnicalRecordTests(TempCase):
         w = Workspace(self.tmp)
         self.deliver(w, "PAY-1", {"mapping-create.md": MAPPING},
                      solution="# Solution\n\n" + MAPPINGS + "| mapping-create.md | pay-api POST /payments | AC-1 |\n")
-        w.run("publish", "local", "PAY-1")
+        self.publish(w, "PAY-1")
         intent = self.page(w, "intents/PAY-1.md")
         self.assertIn("### POST /payments (pay-api)\n\n| Field | Column | Rule | AC |", intent)
         self.assertNotIn("Current:", intent)
@@ -1695,8 +1732,8 @@ class TechnicalRecordTests(TempCase):
         extra = "| `request.body.note` | `PAYMENT.note` | | AC-1 |\n"
         self.deliver(w, "PAY-1", {"mapping-create.md": MAPPING}, solution=listed, read=unread)
         self.deliver(w, "PAY-2", {"mapping-create.md": MAPPING + extra}, solution=listed, read=unread)
-        w.run("publish", "local", "PAY-1")
-        error = w.run("publish", "local", "PAY-2", ok=False)["error"]
+        self.publish(w, "PAY-1")
+        error = self.publish(w, "PAY-2", ok=False)["error"]
         self.assertIn("PAY Field Mapping of pay-api POST /payments: PAY-1 published a change to it", error)
         self.assertIn("factoryctl publish reconcile PAY-2 PAY mapping-create --by dev", error)
         self.assertIn("reconciled/mapping-create.md", w.run("publish", "reconcile", "PAY-2", "PAY", "mapping-create",
@@ -1705,7 +1742,7 @@ class TechnicalRecordTests(TempCase):
                                                                 "--by", "dev", ok=False)["error"])
         w.write("reconciled/mapping-create.md", MAPPING.replace("more than 0", "at least 1") + extra, "PAY-2")
         w.run("publish", "reconcile", "PAY-2", "PAY", "mapping-create", "--by", "dev")
-        self.assertEqual(w.run("publish", "local", "PAY-2")["state"], "published")
+        self.assertEqual(self.publish(w, "PAY-2")["state"], "published")
         payments = self.page(w, "apis/pay-api/payments.md")
         self.assertIn("at least 1", payments)
         self.assertIn("Merged at Publish with the change PAY-1 made", payments)
@@ -1714,10 +1751,10 @@ class TechnicalRecordTests(TempCase):
         read = {"PAY": {"component": None, "er": None,
                         "mappings": {"pay-api POST /payments": current["mappings"]["pay-api POST /payments"]["digest"]}}}
         self.deliver(w, "PAY-3", {"mapping-create.md": MAPPING}, solution=listed, read=read)
-        w.run("publish", "local", "PAY-3")  # designed from the current mapping: nothing to merge
+        self.publish(w, "PAY-3")  # designed from the current mapping: nothing to merge
         self.deliver(w, "PAY-4", {"mapping-create.md": MAPPING + extra}, solution=listed,
                      read={"PAY": {"component": None, "er": None}})
-        w.run("publish", "local", "PAY-4")  # designed before the factory recorded the mappings it read
+        self.publish(w, "PAY-4")  # designed before the factory recorded the mappings it read
 
 
 class CommittedTrailTests(TempCase):
@@ -1798,9 +1835,14 @@ class CommittedTrailTests(TempCase):
         self.assertEqual(w.run("status")["trail_unpushed"], 0)
         w.to_verified()
         result = w.run("status")
-        self.assertEqual(result["trail_unpushed"], 2)
-        self.assertIn("2 Intent Trail commits are not pushed", result["message"])
-        git(w.ws, "push", "--quiet", "origin", "main")
+        self.assertIn("the Intent Branch feature/PAY-1-retry-payment is not on origin", result["message"])
+        git(w.ws, "push", "--quiet", "-u", "origin", "feature/PAY-1-retry-payment")
+        self.assertNotIn("not on origin", w.run("status")["message"])
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        result = w.run("status")
+        self.assertEqual(result["trail_unpushed"], 1)
+        self.assertIn("1 Intent Trail commit is not pushed", result["message"])
+        git(w.ws, "push", "--quiet")
         self.assertNotIn("not pushed", w.run("status", "PAY-1")["message"])
 
     def test_a_conflicted_state_file_is_refused(self):
@@ -2105,7 +2147,7 @@ class CoverageTests(TempCase):
         base = cfgmod.load_rules(cfgmod.BUNDLED_GATE_RULES)
         with self.assertRaises(ConfigError) as ctx:
             cfgmod.merge_rules(base, {"required_checks": ["repo-gates", "scope", "secrets", "dependencies", "findings"]}, {})
-        self.assertIn("required_checks leaves out ['coverage']", str(ctx.exception))
+        self.assertIn("required_checks leaves out ['coverage', 'up-to-date']", str(ctx.exception))
         eff = cfgmod.merge_rules(base, {"required_checks": base["required_checks"]}, {})
         self.assertIn("coverage", eff["required_checks"])
 
@@ -2659,6 +2701,214 @@ class WindowsTests(TempCase):
         self.assertEqual(by_id(w.run("preflight"))["gitignore-office"]["status"], "ok")
 
 
+class ChoiceLayoutTests(TempCase):
+    """v2.4: each option, and the proposal, is its own list item; the helper warns when they run together."""
+
+    def test_unit(self):
+        from factoryctl import escalations
+        crowded = "1. Which?\n   (a) change the design: fix DT-4 (b) keep it. Proposed (a) because it is small\n"
+        self.assertEqual(len(escalations.crowded_options(crowded)), 1)
+        listed = "1. Which?\n   - (a) change the design\n   - (b) keep it\n   - Proposed: (a), because (b) costs more\n"
+        self.assertEqual(escalations.crowded_options(listed), [])
+
+    def test_a_round_with_options_in_one_paragraph_is_warned_about(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.to_approved()
+        w.run("branch", "create", "PAY-1")
+        w.run("finding", "add", "PAY-1", "--severity", "blocking", "--source", "code-review", "--text", "gap")
+        w.run("finding", "triage", "PAY-1", "F-001", "--verdict", "real", "--route", "intent-gap", "--group", "G1")
+        w.escalation("intent-gap", roles="### For PO\n\n1. Refuse a second refund? (a) yes, with 409 (b) no, "
+                                         "refund again. Proposed (a) because it is safer\n")
+        result = w.run("finding", "escalate", "PAY-1", "--group", "G1", "--ask", "refuse a second refund?")
+        self.assertEqual(result["state"], "escalated")
+        self.assertIn("round 1 of escalations.md: 1 line run options together", " ".join(result["warnings"]))
+
+    def test_a_listed_round_and_questions_are_not_warned_about(self):
+        w = Workspace(self.tmp)
+        w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
+        w.write("source.md", "story")
+        w.write("intent.md", intent_md())
+        w.write("readiness.md", READY.replace("OK", "GAP-CLARIFY", 1))
+        w.write("questions.md", "# Open questions\n\n## For PO\n\n1. Retry how often? (a) once (b) twice\n")
+        result = w.run("intent", "advance", "PAY-1", "needs-enrichment")
+        self.assertIn("questions.md: 1 line run options together", " ".join(result.get("warnings", [])))
+
+
+class IntentBranchTests(TempCase):
+    """v2.4 (ADR-0012): each Intent's trail lives on its own branch of the workspace."""
+
+    BRANCH = "feature/PAY-1-retry-payment"
+
+    def new(self, w: Workspace, iid: str = "PAY-1", ok: bool = True) -> dict:
+        return w.run("intent", "new", iid, "--kind", "story", "--title", "Retry payment", "--source", str(w.source), ok=ok)
+
+    def test_intent_new_starts_the_intent_branch_and_commits_there(self):
+        w = Workspace(self.tmp)
+        state = self.new(w)
+        self.assertEqual(state["workspace_branch"], self.BRANCH)
+        self.assertEqual(gitutil.current_branch(w.ws), self.BRANCH)
+        self.assertIn("PAY-1: created (gathered)", git(w.ws, "log", "--format=%s", "-1", self.BRANCH))
+        self.assertNotIn("PAY-1", git(w.ws, "log", "--format=%s", "main"))
+
+    def test_another_intent_is_refused_until_checked_out(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        self.new(w, "PAY-2")
+        self.assertEqual(gitutil.current_branch(w.ws), "feature/PAY-2-retry-payment")
+        self.assertFalse(w.trail("PAY-1").exists())  # not merged, so not read here
+        listed = w.run("status")
+        self.assertEqual([e["id"] for e in listed["in_progress"]], ["PAY-1"])
+        self.assertIn("In progress on other Intent Branches", listed["message"])
+        error = self.new(w, "PAY-1", ok=False)["error"]
+        self.assertIn(f"already under way on its Intent Branch '{self.BRANCH}'", error)
+        self.assertIn("intent checkout PAY-1", error)
+        result = w.run("intent", "checkout", "PAY-1")
+        self.assertFalse(result["created"])
+        self.assertEqual(gitutil.current_branch(w.ws), self.BRANCH)
+        self.assertEqual(w.run("status", "PAY-1")["state"], "verified")
+
+    def test_recording_off_the_intent_branch_is_refused_before_anything_happens(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        git(w.ws, "switch", "--quiet", "-c", "elsewhere")
+        error = w.run("intent", "set", "PAY-1", "--complexity", "simple", ok=False)["error"]
+        self.assertIn(f"not on PAY-1's Intent Branch '{self.BRANCH}'", error)
+        self.assertIsNone(json.loads((w.trail() / "state.json").read_text())["complexity"])
+
+    def test_dirty_trail_blocks_switching(self):
+        w = Workspace(self.tmp)
+        self.new(w)
+        w.write("intent.md", "draft")
+        error = self.new(w, "PAY-2", ok=False)["error"]
+        self.assertIn("uncommitted changes to Intent Trails", error)
+        self.assertEqual(gitutil.current_branch(w.ws), self.BRANCH)
+
+    def test_an_intent_from_before_v2_4_gets_its_branch_at_checkout(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        git(w.ws, "switch", "--quiet", "main")  # as v2.3 did: the trail on the Base Branch, no workspace_branch
+        git(w.ws, "merge", "--quiet", "--ff-only", self.BRANCH)
+        git(w.ws, "branch", "--quiet", "-D", self.BRANCH)
+        state_file = w.trail() / "state.json"
+        state = json.loads(state_file.read_text())
+        state.pop("workspace_branch")
+        state_file.write_text(json.dumps(state))
+        git(w.ws, "commit", "--quiet", "-am", "PAY-1 before v2.4")
+        error = w.run("intent", "set", "PAY-1", "--complexity", "simple", ok=False)["error"]
+        self.assertIn("started before Intent Branches", error)
+        result = w.run("intent", "checkout", "PAY-1")
+        self.assertTrue(result["created"])
+        self.assertEqual(gitutil.current_branch(w.ws), self.BRANCH)
+        self.assertEqual(w.run("status", "PAY-1")["workspace_branch"], self.BRANCH)
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+
+    def test_handover_in_a_worktree_and_one_branch_per_worktree(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        tree = self.tmp / "second"
+        error = w.run("intent", "checkout", "PAY-1", "--worktree", str(tree), ok=False)["error"]
+        self.assertIn("is open in the worktree", error)
+        self.new(w, "PAY-2")
+        result = w.run("intent", "checkout", "PAY-1", "--worktree", str(tree))
+        self.assertEqual(Path(result["root"]), tree.resolve())
+        self.assertEqual(gitutil.current_branch(tree), self.BRANCH)
+        self.assertTrue((tree / "pay-api" / "src" / "app.py").exists())  # its own submodules
+        listed = w.run("status")["in_progress"]
+        self.assertEqual(Path(listed[0]["worktree"]), tree.resolve())
+
+    def test_up_to_date_gate_check_and_base_sha_after_rebase(self):
+        w = Workspace(self.tmp)
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        other = other_clone(self.tmp, w.remotes["pay-api"])
+        (other / "go.mod").write_text("module pay\n\ngo 1.22\n")
+        git(other, "commit", "--quiet", "-am", "teammate's change")
+        git(other, "push", "--quiet", "origin", "main")
+        record = w.run("gate", "run", "PAY-1")
+        self.assertFalse(record["checks"]["up-to-date"]["passed"])
+        self.assertIn("1 commit behind origin/main", record["checks"]["up-to-date"]["problems"][0])
+        api = w.ws / "pay-api"
+        git(api, "rebase", "--quiet", "origin/main")
+        record = w.run("gate", "run", "PAY-1")
+        self.assertTrue(record["passed"], record["checks"])  # go.mod is the teammate's, not this Intent's change
+        self.assertEqual(w.run("status", "PAY-1")["repos"]["pay-api"]["base_sha"],
+                         git(api, "rev-parse", "origin/main").strip())
+
+    def _published(self, w: Workspace) -> None:
+        AcceptAndPublishTests._to_in_review(None, w)
+        w.run("verdict", "PAY-1", "accept")
+        w.run("pr", "open", "PAY-1")
+        api = w.ws / "pay-api"
+        git(api, "switch", "--quiet", "main")
+        git(api, "merge", "--quiet", "--no-ff", "-m", "merge", self.BRANCH)
+        w.run("pr", "status", "PAY-1")
+        w.write("delivery.md", "# Delivery Record PAY-1\n")
+
+    def test_publish_and_the_workspace_pr_need_the_base_branch_and_no_unmerged_ledger(self):
+        w = Workspace(self.tmp)
+        self._published(w)
+        w.run("pr", "workspace", "PAY-1", ok=False)  # not published yet
+        git(w.ws, "switch", "--quiet", "main")
+        (w.ws / "README.md").write_text("a teammate's merge\n")
+        git(w.ws, "commit", "--quiet", "-am", "teammate merged")
+        git(w.ws, "switch", "--quiet", self.BRANCH)
+        error = w.run("publish", "plan", "PAY-1", ok=False)["error"]
+        self.assertIn(f"doesn't contain main", error)
+        git(w.ws, "rebase", "--quiet", "main")
+        # another Intent published to PAY on its branch, not merged yet
+        git(w.ws, "switch", "--quiet", "-c", "feature/PAY-9-other", "main")
+        ledger = w.ws / ".software-factory" / "technical-record" / "PAY.json"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text("{}")
+        git(w.ws, "add", str(ledger))
+        git(w.ws, "commit", "--quiet", "-m", "PAY-9: Technical Record of PAY planned")
+        git(w.ws, "switch", "--quiet", self.BRANCH)
+        error = w.run("publish", "plan", "PAY-1", ok=False)["error"]
+        self.assertIn("feature/PAY-9-other", error)
+        git(w.ws, "branch", "--quiet", "-D", "feature/PAY-9-other")
+        self.assertEqual(w.run("publish", "local", "PAY-1")["state"], "published")
+        git(w.ws, "add", "-A")
+        git(w.ws, "commit", "--quiet", "-m", "published files")
+        result = w.run("pr", "workspace", "PAY-1")
+        self.assertEqual(result["pr"], f"local branch {self.BRANCH} in the workspace (merge into main)")
+
+    def test_a_rebase_that_drops_the_ledger_sets_the_target_back_to_pending(self):
+        w = Workspace(self.tmp)
+        self._published(w)
+        w.run("publish", "local", "PAY-1")
+        ledger = w.ws / ".software-factory" / "technical-record" / "PAY.json"
+        data = json.loads(ledger.read_text())
+        data["current"]["changelog"] = {}  # as if the rebase kept the Base Branch's ledger
+        ledger.write_text(json.dumps(data))
+        git(w.ws, "commit", "--quiet", "-am", "rebased on the Base Branch's ledger")
+        record = w.run("publish", "plan", "PAY-1")
+        self.assertEqual(record["targets"]["local:PAY"]["status"], "pending")
+        error = w.run("pr", "workspace", "PAY-1", ok=False)["error"]
+        self.assertIn("local:PAY", error)
+        w.run("publish", "local", "PAY-1")
+        git(w.ws, "add", "-A")
+        git(w.ws, "commit", "--quiet", "-m", "published files")
+        w.run("pr", "workspace", "PAY-1")
+
+    def test_child_intents_start_once_the_parents_branch_merges(self):
+        w = Workspace(self.tmp)
+        w.to_split()
+        w.breakdown([("PAY-1.1", "AC-1, AC-2", "–"), ("PAY-1.2", "AC-3", "PAY-1.1")])
+        w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved as proposed")
+        w.write("intent.md", "child", "PAY-1.1")
+        git(w.ws, "add", "-A")
+        git(w.ws, "commit", "--quiet", "-m", "children's intent.md")
+        self.assertIn("merge into main", w.run("pr", "workspace", "PAY-1")["pr"])
+        error = w.run("intent", "checkout", "PAY-1.1", ok=False)["error"]
+        self.assertIn("starts once PAY-1's breakdown is on the Base Branch", error)
+        git(w.ws, "switch", "--quiet", "main")
+        git(w.ws, "merge", "--quiet", "--no-ff", "-m", "merge PAY-1", self.BRANCH)
+        result = w.run("intent", "checkout", "PAY-1.1")
+        self.assertEqual(result["branch"], "feature/PAY-1.1-part-pay-1-1")
+        self.assertEqual(w.run("status", "PAY-1.1")["workspace_branch"], "feature/PAY-1.1-part-pay-1-1")
+
+
 class UnitTests(unittest.TestCase):
     def test_er_diagrams_are_read_as_entities_and_their_attributes(self):
         from factoryctl import erd, mapping
@@ -2806,6 +3056,7 @@ class ReopenTests(TempCase):
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
         sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
         for iid in ("PAY-1.1", "PAY-1.2"):
+            w.child(iid)
             state_file = w.trail(iid) / "state.json"
             state = json.loads(state_file.read_text())  # as if the child had run the whole loop
             state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main", "base_sha": sha}})
@@ -2813,6 +3064,7 @@ class ReopenTests(TempCase):
             w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
             w.run("publish", "local", iid)
         self.assertEqual(w.run("status", "PAY-1")["state"], "published")
+        w.merge()  # PAY-1.2's branch, with the parent's rollup
         self.assertIn("reopen the Child Intent", w.run("intent", "reopen", "PAY-1", *REOPEN, ok=False)["error"])
         w.run("intent", "reopen", "PAY-1.1", *REOPEN)
         self.assertEqual(w.run("status", "PAY-1")["state"], "broken-down")
@@ -2919,17 +3171,22 @@ class ReopenTests(TempCase):
         w.to_split()
         w.breakdown([("PAY-1.1", "AC-1, AC-2", ""), ("PAY-1.2", "AC-3", "PAY-1.1")])
         w.run("intent", "advance", "PAY-1", "broken-down", "--by", "dev", "--note", "approved")
+        w.child("PAY-1.1")
         state_file = w.trail("PAY-1.1") / "state.json"
         state = json.loads(state_file.read_text())  # as if PAY-1.1 had merged
         state.update(state="merged", repos={"pay-api": {"branch": "main", "base_branch": "main",
                                                         "base_sha": git(w.ws / "pay-api", "rev-parse", "HEAD").strip()}})
         state_file.write_text(json.dumps(state))
+        w.child("PAY-1.2")
         w.write("intent.md", intent_md("PAY-1.2", parent="PAY-1"), "PAY-1.2")
         w.write("readiness.md", READY, "PAY-1.2")
         w.run("intent", "advance", "PAY-1.2", "verified")
         w.to_approved("PAY-1.2")
-        w.run("intent", "reopen", "PAY-1.1", *REOPEN)
-        self.assertIn("PAY-1.1 (analysed)", w.run("branch", "create", "PAY-1.2", ok=False)["error"])
+        w.run("intent", "reopen", "PAY-1.1", *REOPEN)  # on a new branch, from PAY-1.1 as it merged
+        self.assertEqual(gitutil.current_branch(w.ws), "feature/PAY-1.1-part-pay-1-1-r1")
+        w.run("intent", "checkout", "PAY-1.2")
+        self.assertIn("PAY-1.1 (reopened on feature/PAY-1.1-part-pay-1-1-r1)",
+                      w.run("branch", "create", "PAY-1.2", ok=False)["error"])
 
     def test_config_accepts_a_reopen_status_for_jira(self):
         w = Workspace(self.tmp, knowledge='[sources]\njira_reopen_status = "In Progress"')

@@ -1,4 +1,4 @@
-# Software Factory v2.3: the Development Loop as agent skills
+# Software Factory v2.4: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v2.3-development-loop.md](docs/spec/v2.3-development-loop.md).
+- **Design:** [docs/spec/v2.4-development-loop.md](docs/spec/v2.4-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -232,6 +232,9 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 
   The factory owns every page below the root and writes only the ones that changed. The root page belongs to people. Nothing is ever deleted: a removed API path keeps its page, marked `[DELETED]`.
 - **Without Jira and Confluence,** it writes the same pages as local Markdown files.
+- **Then the Intent Branch merges.** The factory opens the workspace pull request for the Intent's branch, and people merge it.
+
+**Each Intent has its own branch** ([ADR-0012](docs/adr/0012-each-intent-has-its-own-branch.md)). Starting an Intent creates its **Intent Branch** in the workspace from the Base Branch. It has the same name as the branches its code gets in the App repos, and the Intent's documents are committed only there. Several DEVs can share one workspace, each in their own clone or worktree, each on their own Intents. The factory refuses to start an Intent that is already under way: passing an unfinished one to someone else is a **Handover**, `/factory` runs `intent checkout`, and they continue on the same branch. Each Intent reads only what has merged into the Base Branch. `status` lists the other Intents in progress, by branch name. A branch that falls behind the Base Branch is rebased and checked again before it merges: the Quality Gate requires each App branch to contain the latest Base Branch, and Publish requires the same of the Intent Branch.
 
 **Reopen: correct a delivered Intent.** Someone outside the loop, such as UAT, an auditor or a production user, may find that a technical decision behind a merged or published Intent was wrong. The DEV runs `/factory PAY-123 reopen`, with no new Story:
 - **It asks** what is wrong, which decision it was and who found it.
@@ -285,7 +288,8 @@ pay-workspace/
   pay-api/  pay-config/           App repos, as submodules
   .software-factory/
     factory.toml                  committed configuration: Apps, repos and write mode, gate commands, KBs, publish
-    intents/<ID>/                 Intent Trails: working and audit record, committed by the helper (ADR-0006)
+    intents/<ID>/                 Intent Trails: working and audit record, committed by the helper on each
+                                  Intent's own branch (ADR-0006, ADR-0012)
     technical-record/<APP>.json   each App's Technical Record ledger, committed by the helper (ADR-0009)
     cache/                        KB clones (gitignored)
   .agents/skills/  .claude/skills/  skills-lock.json    the committed skill install
@@ -301,7 +305,8 @@ factoryctl workspace init           # add factory.toml and the .gitignore block 
 factoryctl workspace add-app PAY    # add the pay-* repos as submodules (URLs or paths with --repos without GitHub)
 factoryctl workspace checkout       # clone missing repos; put clean ones on their Base Branch, up to date
 factoryctl config check             # validate factory.toml and show the effective Gate Rules
-factoryctl status [ID]              # each Intent's state and what it waits on
+factoryctl status [ID]              # each Intent's state and what it waits on, and Intents in progress elsewhere
+factoryctl intent checkout ID       # continue an Intent on its Intent Branch (a Handover; --worktree PATH)
 ```
 
 ## Principles
@@ -312,6 +317,7 @@ factoryctl status [ID]              # each Intent's state and what it waits on
   - dependencies
   - test coverage of every Edge-Case Matrix row
   - Blocking Findings
+  - that each branch contains the latest Base Branch
 
   The AI never decides whether the gate passes.
 - **Gate Rules come from the organisation's Tech Gov KB.** A workspace can tighten them, never loosen them.

@@ -14,7 +14,7 @@ CONFIG_NAME = "factory.toml"
 BUNDLED_GATE_RULES = Path(__file__).resolve().parent.parent / "references" / "gate-rules.default.toml"
 BUNDLED_CHECKLIST = Path(__file__).resolve().parent.parent / "references" / "definition-of-ready.md"
 
-KNOWN_CHECKS = {"repo-gates", "scope", "secrets", "dependencies", "coverage", "findings"}
+KNOWN_CHECKS = {"repo-gates", "scope", "secrets", "dependencies", "coverage", "findings", "up-to-date"}
 LIST_RULES = ("required_checks", "required_gate_kinds", "dependency_manifests", "secret_patterns")
 NUMBER_RULES = ("max_repair_rounds", "gate_timeout_seconds", "max_file_bytes")
 

@@ -105,7 +105,10 @@ or
 
 ```
 <ID>  broken down into <ID>.1, <ID>.2 (<ID>.2 waits for <ID>.1 to merge)
-Next: factory-intake for each Child Intent, then each one runs the loop on its own.
+Workspace pull request: <link, or the branch to merge>
+Next: once it merges, factory-intake for each Child Intent, then each one runs the loop on its own.
 ```
 
-The parent stays `broken-down` and is marked `published` by the helper once every child is.
+Once the children's `intent.md` files are written, run `factoryctl pr workspace <ID>`. The children were created on the parent's Intent Branch, and each one gets its own Intent Branch from the Base Branch, as in the App repos (ADR-0012). So the parent's branch merges first. On GitHub the helper pushes it and opens the workspace pull request; with `git_host = "none"` it names the branch to merge. If it refuses because the branch doesn't contain the latest Base Branch, rebase it (`git rebase <the start point it names>` in the workspace) and run it again. Merging is done by people. Once it has merged, `factoryctl intent checkout <child>` starts each child on its own branch.
+
+The parent stays `broken-down` and is marked `published` by the helper once every child is, on the branch of the child that publishes last.

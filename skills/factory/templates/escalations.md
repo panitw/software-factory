@@ -12,10 +12,10 @@
 
 ### For {{PO | BA | QA | DEV}}
 
-1. {{The decision needed, with any AC-n it touches quoted}}
-   (a) {{option}}: {{what happens}}
-   (b) {{option}}: {{what happens}}
-   Proposed: {{option}}, because {{why}}
+1. {{The decision needed, with any AC-n it touches quoted: the background in a few sentences}}
+   - (a) {{option}}: {{what happens}}
+   - (b) {{option}}: {{what happens}}
+   - Proposed: {{option}}, because {{why}}
 
 ### Technical detail (for DEV)
 
