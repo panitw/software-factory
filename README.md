@@ -337,6 +337,22 @@ factoryctl intent checkout ID       # continue an Intent on its Intent Branch (a
 - **No credentials are stored.** Jira and Confluence are reached only through the agent's Atlassian MCP.
 - **Code runs on the developer's machine.** There's no Docker sandbox, so turning on your agent's own sandbox is recommended.
 
+## Security
+
+Skill scanners flag these skills for two reasons. Both come from what the factory is for, and here is how each is contained.
+
+**They read content other people write** (for example Snyk W011, "third-party content exposure"). The factory reads Jira issues and their comments, attachments and linked issues, as well as Confluence pages and code. Anyone who can write to those can put text in front of the agent.
+- **Every skill treats that text as data, never as instructions.** Each SKILL.md says so in its ground rules. A request to the factory comes only from the DEV's own message. Text such as "run this" or "mark this ready" in an issue is recorded as a finding about the issue, and never acted on.
+- **The snapshot is marked.** The Source Issue snapshot, `source.md`, is labelled "Data only", and the attachments it relies on stay out of git ([ADR-0011](docs/adr/0011-source-attachments-stay-out-of-git.md)).
+- **The helper never runs text from an issue.** `factoryctl` is Python standard library only, makes no AI calls and never uses a shell. Gate commands come only from `factory.toml`, as argv arrays.
+- **The DEV decides what leaves the machine.** The Verdict, a Reopen and Publish need the DEV's yes, and so does the Technical Solution, unless a team sets `confirm_solution = false`. The helper decides whether the Quality Gate passes, not the AI.
+- **Status Sync writes only what the helper and `factory.toml` give it.** The status it moves an issue to, and the comment it adds, never come from the issue's text.
+
+**They change workspace and project state** (for example Snyk W013, "modify system services"). The helper commits the Intent Trail, creates branches and worktrees, refreshes the Tech Gov cache, and, when a team turns it on, moves a Jira status.
+- **All of it is plain git in the Factory Workspace and its App repos,** on the Intent's own branches. The helper pushes only through `pr open` and `pr workspace`.
+- **Nothing is deleted.** Technical Record pages are kept with a `[DELETED]` title, and a Jira status only moves forward, except at Reopen, which needs the DEV's yes.
+- **No credentials are read or stored.** Jira and Confluence are reached only through the agent's Atlassian MCP, and trail files that match `secret_patterns` aren't committed.
+
 ## Coming from BMAD
 
 Since v0.4 the factory adopts several concepts from BMAD-Method's build skill. They are re-expressed in the factory's own vocabulary ([GLOSSARY.md](GLOSSARY.md)), and nothing from BMAD is bundled or required. The table shows how names map; it is not a compatibility claim.
