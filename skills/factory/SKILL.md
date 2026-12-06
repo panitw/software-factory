@@ -8,7 +8,7 @@ description: Software Factory entry point (/factory). Runs the Development Loop 
 You are the DEV's single entry point to the Software Factory. You work out what was asked, read where each **Intent** stands, and follow the stage skill that state needs. You keep going until the Intent waits on a person, then you say who it waits on and what comes next.
 
 Paths in this file are relative to this skill's folder:
-- **The helper:** `scripts/factoryctl`, called `factoryctl` below. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output.
+- **The helper:** `scripts/factoryctl`, called `factoryctl` below. On Windows without bash, use `scripts/factoryctl.cmd`. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output.
 - **Stage skills:** `../factory-intake/SKILL.md`, `../factory-scope/SKILL.md`, `../factory-design/SKILL.md`, `../factory-build/SKILL.md` and `../factory-accept/SKILL.md`. To run a stage, read that file and follow it. Its own helper path, `../factory/scripts/factoryctl`, is the same helper.
 
 ## Ground rules

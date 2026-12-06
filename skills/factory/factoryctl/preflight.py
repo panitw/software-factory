@@ -18,7 +18,7 @@ from . import gitutil
 from .gates import _run_command
 from .trail import DEPENDENCY_MET, Trail, all_intents
 from .util import ConfigError, FactoryError, read_json
-from .workspace import GITIGNORE_LINES, GITMODULES, checkout_status, intent_branches, read_manifest
+from .workspace import GITIGNORE_LINES, GITIGNORE_REQUIRED, GITMODULES, checkout_status, intent_branches, read_manifest
 
 TIMEOUT = 30
 SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
@@ -26,12 +26,12 @@ SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
 
 def _run(argv: list[str], cwd: Path | None = None) -> tuple[int | None, str]:
     try:
-        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)
     except FileNotFoundError:
         return None, f"{argv[0]} not found"
     except subprocess.TimeoutExpired:
         return None, f"timed out after {TIMEOUT}s"
-    return proc.returncode, (proc.stdout + proc.stderr).strip()
+    return proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
 
 
 class Report:
@@ -113,12 +113,36 @@ def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
           "run /factory init (factoryctl workspace init)")
     gitignore = here / ".gitignore"
     lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.is_file() else []
-    missing = [ln for ln in GITIGNORE_LINES if ln not in lines]
+    missing = [ln for ln in GITIGNORE_REQUIRED if ln not in lines]
     ignored = gitutil.is_repo(here) and gitutil.ok(here, "check-ignore", "-q", f"{cfgmod.FACTORY_DIR}/intents/x/state.json")
     detail = (f".gitignore lacks {missing}" if missing else
               ".gitignore still ignores Intent Trails, which are now committed (ADR-0006)" if ignored else
               ".gitignore keeps KB caches out of git; Intent Trails are committed")
     r.add("workspace", "gitignore", not missing and not ignored, detail, "run /factory init (factoryctl workspace init)")
+    optional = [ln for ln in GITIGNORE_LINES if ln not in GITIGNORE_REQUIRED and ln not in lines]
+    r.add("workspace", "gitignore-office", not optional,
+          f".gitignore lacks {optional}: an open Office file's lock file (~$Master.xlsx) could be committed into a trail"
+          if optional else ".gitignore keeps Office lock files out of git",
+          "run /factory init (factoryctl workspace init)", required=False)
+    _skills(r, here)
+
+
+SKILL_FOLDERS = (".claude/skills", ".agents/skills", ".github/skills")
+
+
+def _skills(r: Report, here: Path) -> None:
+    """Skills installed in the workspace are folders. On Windows, git checks a symlink out as a small text file
+    (core.symlinks=false), and the agent then has no such skill."""
+    found = [p for base in SKILL_FOLDERS if (here / base).is_dir()
+             for p in sorted((here / base).iterdir()) if p.name == "factory" or p.name.startswith("factory-")]
+    if not found:
+        return  # installed elsewhere: as a plugin, or in the user's own skills folder
+    files = [p.relative_to(here).as_posix() for p in found if not p.is_dir()]
+    r.add("workspace", "skills", not files,
+          f"{', '.join(files)} {'is a file' if len(files) == 1 else 'are files'}, not a folder: a symlink that git "
+          "checked out as a file (core.symlinks=false, as on Windows)" if files else
+          f"{len(found)} factory skill folders in the workspace",
+          "install the skills by copying the folders, not linking them: see 'Install on Windows' in the README")
 
 
 def _config(r: Report, root: Path) -> cfgmod.Config | None:

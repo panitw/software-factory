@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "skills" / "factory"))
 
 from factoryctl import config as cfgmod  # noqa: E402
 from factoryctl.cli import main  # noqa: E402
-from factoryctl import mdhtml, openapi  # noqa: E402
+from factoryctl import gitutil, mdhtml, openapi  # noqa: E402
 from factoryctl.trail import readiness_problems  # noqa: E402
 from factoryctl.util import ConfigError, glob_to_regex  # noqa: E402
 
@@ -258,6 +258,7 @@ class ConfigTests(TempCase):
         self.assertEqual(result["created"], [])
         self.assertEqual(before, (w.ws / ".software-factory" / "factory.toml").read_text())
         self.assertIn(".software-factory/cache/", (w.ws / ".gitignore").read_text())
+        self.assertIn("~$*", (w.ws / ".gitignore").read_text())  # Office lock files, such as ~$Master.xlsx
         self.assertNotIn(".software-factory/intents/", (w.ws / ".gitignore").read_text())  # committed (ADR-0006)
         with contextlib.chdir(w.ws / "stories"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["workspace", "init"]), 0)
@@ -1740,7 +1741,8 @@ class CommittedTrailTests(TempCase):
         w.run("intent", "new", "PAY-1", "--kind", "story", "--title", "Retry payment", "--source", str(w.source))
         self.assertIn("is gitignored by an older factory block", " ".join(
             w.run("intent", "new", "PAY-2", "--kind", "story", "--title", "x", "--source", str(w.source))["warnings"]))
-        self.assertEqual(w.run("workspace", "init")["created"], [".gitignore (Intent Trails are now committed)"])
+        self.assertEqual(w.run("workspace", "init")["created"], [".gitignore (Intent Trails are now committed)",
+                                                                 ".gitignore (factory block)"])
         text = (w.ws / ".gitignore").read_text()
         self.assertNotIn(".software-factory/intents/", text)
         self.assertIn("node_modules/", text)
@@ -2385,6 +2387,70 @@ class DemoTests(TempCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         again = subprocess.run([str(ROOT / "examples" / "demo" / "setup.sh"), str(target)], capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)  # refuses a non-empty folder
+
+
+class WindowsTests(TempCase):
+    """What breaks on Windows: a console that can't encode the output, gate output that isn't UTF-8, a snapshot
+    that sees changes Git itself doesn't, and skills checked out as symlink files."""
+
+    def test_output_the_console_cannot_encode_is_replaced_not_a_crash(self):
+        w = Workspace(self.tmp)
+        w.to_verified()
+        w.run("intent", "set", "PAY-1", "--complexity", "simple")
+        w.write("impact.md", w.impact())
+        raw = io.BytesIO()
+        console = io.TextIOWrapper(raw, encoding="cp874")  # a Thai Windows console: no '→'
+        with contextlib.chdir(w.ws), contextlib.redirect_stdout(console):
+            code = main(["intent", "advance", "PAY-1", "analysed"])
+        console.flush()
+        self.assertEqual(code, 0)
+        self.assertEqual(raw.getvalue(), b"PAY-1 ? analysed\n")
+
+    def test_gate_output_that_is_not_utf8_is_recorded(self):
+        noisy = [PY, "-c", "import sys; sys.stdout.buffer.write(bytes([0xe0, 0xb8, 0x81, 0xff]) + b' passed')"]
+        w = Workspace(self.tmp, test_cmd=noisy)
+        w.to_building()
+        w.change("src/app.py", "def run():\n    return 2\n")
+        result = w.run("gate", "run", "PAY-1")
+        test = next(g for r in result["repos"].values() for g in r["gates"] if g["kind"] == "test") \
+            if "repos" in result else None
+        output = json.dumps(result, ensure_ascii=False)
+        self.assertIn("\u0e01\ufffd passed", output if test is None else test["output"])
+
+    def test_a_snapshot_keeps_the_recorded_mode_and_line_endings_of_unchanged_files(self):
+        repo = self.tmp / "repo"
+        make_repo(repo, {"run.sh": "echo hi\n", "data.json": "{\r\n}\r\n"})
+        git(repo, "update-index", "--chmod=+x", "run.sh")
+        git(repo, "commit", "--quiet", "-m", "executable")
+        git(repo, "config", "core.fileMode", "false")  # as on Windows: the working file has no exec bit
+        git(repo, "config", "core.autocrlf", "true")
+        self.assertEqual(git(repo, "status", "--porcelain"), "")
+        head = git(repo, "rev-parse", "HEAD^{tree}").strip()
+        self.assertEqual(gitutil.patch(repo, head, gitutil.snapshot(repo)), "")
+        (repo / "new.txt").write_text("new\n")
+        self.assertIn("+++ b/new.txt", gitutil.patch(repo, head, gitutil.snapshot(repo)))
+
+    def test_preflight_finds_a_skill_checked_out_as_a_symlink_file(self):
+        w = Workspace(self.tmp)
+        skills = w.ws / ".claude" / "skills"
+        (skills / "factory-intake").mkdir(parents=True)
+        (skills / "factory-intake" / "SKILL.md").write_text("---\nname: factory-intake\n---\n")
+        self.assertEqual(by_id(w.run("preflight"))["skills"]["status"], "ok")
+        (skills / "factory").write_text("../../.agents/skills/factory")  # what Windows makes of a symlink
+        check = by_id(w.run("preflight", ok=False))["skills"]
+        self.assertEqual(check["status"], "fail")
+        self.assertIn(".claude/skills/factory is a file, not a folder", check["detail"])
+        self.assertIn("copy", check["fix"])
+
+    def test_preflight_warns_until_office_lock_files_are_ignored(self):
+        w = Workspace(self.tmp)
+        gitignore = w.ws / ".gitignore"
+        gitignore.write_text(gitignore.read_text().replace("~$*\n", ""))
+        checks = by_id(w.run("preflight"))
+        self.assertEqual(checks["gitignore"]["status"], "ok")
+        self.assertEqual(checks["gitignore-office"]["status"], "warn")
+        self.assertEqual(w.run("workspace", "init")["created"], [".gitignore (factory block)"])
+        self.assertEqual(by_id(w.run("preflight"))["gitignore-office"]["status"], "ok")
 
 
 class UnitTests(unittest.TestCase):

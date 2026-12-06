@@ -317,7 +317,7 @@ def resolve_file(cfg: Config, entry: dict[str, Any], refresh: bool = False) -> P
 
 
 def _run(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise ConfigError(f"{' '.join(cmd[:3])} failed: {proc.stderr.strip()[:500]}")
 

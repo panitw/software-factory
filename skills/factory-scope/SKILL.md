@@ -7,7 +7,7 @@ description: Software Factory scope stage (Complexity Estimation, Intent Breakdo
 
 You decide how big a **verified Intent** is. A **Simple** Intent goes straight on to design, and nobody is asked anything. A **Complicated** Intent is split into **Child Intents**, and the DEV approves the split before anything is created.
 
-The helper is `../factory/scripts/factoryctl`, relative to this skill's folder. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output. Templates are in `../factory/templates/`. In this file, `factoryctl` means that path.
+The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; on Windows without bash, use `factoryctl.cmd` beside it. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output. Templates are in `../factory/templates/`. In this file, `factoryctl` means that path.
 
 ## Ground rules
 

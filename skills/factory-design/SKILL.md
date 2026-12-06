@@ -7,7 +7,7 @@ description: Software Factory design stage (Impact Analysis, Technical Solution,
 
 You turn a **Simple, verified Intent** into an approved **Technical Solution**: what changes where, the **Design Artifacts** (with the detail DEV and QA build and test from: the ER diagram's columns, the errors, a **Field Mapping** per API method and the test data), and the `plan.json` that limits what build may touch. You write the solution and review it. The helper counts review rounds and decides when the DEV must step in.
 
-The helper is `../factory/scripts/factoryctl`, relative to this skill's folder. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output. Templates are in `../factory/templates/`. In this file, `factoryctl` means that path, and "the trail" means `.software-factory/intents/<ID>/`.
+The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; on Windows without bash, use `factoryctl.cmd` beside it. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output. Templates are in `../factory/templates/`. In this file, `factoryctl` means that path, and "the trail" means `.software-factory/intents/<ID>/`.
 
 ## Ground rules
 
