@@ -259,7 +259,7 @@ def base_commit(repo: Path, base_branch: str) -> str:
     if not gitutil.has_origin(repo):
         return gitutil.resolve_commit(repo, base_branch)
     proc = subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", base_branch],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise FactoryError(f"cannot fetch {base_branch} from origin in {repo.name}: {proc.stderr.strip()[:300]}; "
                            "check your network and access, then retry")
@@ -275,14 +275,15 @@ def base_commit(repo: Path, base_branch: str) -> str:
 def _run_command(cwd: Path, argv: list[str], timeout: int) -> dict[str, Any]:
     started = time.monotonic()
     try:
-        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except FileNotFoundError:
         return {"run": argv, "passed": False, "reason": f"command not found: {argv[0]}", "exit_code": None,
                 "seconds": 0, "output": ""}
     except subprocess.TimeoutExpired as exc:
-        out = (exc.stdout or "") + (exc.stderr or "") if isinstance(exc.stdout, str) else ""
+        out = "".join(p.decode("utf-8", "replace") if isinstance(p, bytes) else p
+                      for p in (exc.stdout, exc.stderr) if p)
         return {"run": argv, "passed": False, "reason": f"timed out after {timeout}s", "exit_code": None,
                 "seconds": timeout, "output": out[-OUTPUT_LIMIT:]}
-    output = (proc.stdout + proc.stderr)[-OUTPUT_LIMIT:]
+    output = ((proc.stdout or "") + (proc.stderr or ""))[-OUTPUT_LIMIT:]
     return {"run": argv, "passed": proc.returncode == 0, "reason": f"exit {proc.returncode}",
             "exit_code": proc.returncode, "seconds": round(time.monotonic() - started, 2), "output": output}

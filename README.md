@@ -26,6 +26,25 @@ Other options for Claude Code:
 - **As a plugin:** `/plugin install software-factory --marketplace panitw/software-factory`. Plugin skills are namespaced, so the command becomes `/software-factory:factory`.
 - **Without installing:** `claude --plugin-dir /path/to/software-factory`.
 
+**Install by copying** (no installer CLI, so no install telemetry, and no symlinks): download or clone this repository, then copy the folders in its `skills/` into your agent's skills folder in the workspace, such as `.claude/skills/`:
+
+```bash
+git clone --depth 1 https://github.com/panitw/software-factory /tmp/software-factory
+mkdir -p .claude/skills && cp -R /tmp/software-factory/skills/* .claude/skills/
+```
+
+Commit the copied folders. To upgrade, copy them again.
+
+**Install on Windows.** Use the copy install: an installer that links skill folders makes symlinks, which git on Windows (`core.symlinks=false`) checks out as small text files, and the agent then finds no skill. `/factory init` reports such a file. In PowerShell:
+
+```powershell
+git clone --depth 1 https://github.com/panitw/software-factory $env:TEMP\software-factory
+New-Item -ItemType Directory -Force .claude\skills | Out-Null
+Copy-Item -Recurse -Force $env:TEMP\software-factory\skills\* .claude\skills\
+```
+
+When neither Git Bash nor WSL works, the skills call `scripts\factoryctl.cmd` instead of `scripts/factoryctl`.
+
 **Requirements:**
 - Python 3.11 or newer, standard library only
 - git

@@ -18,7 +18,9 @@ from . import gitutil
 from .util import ConfigError, FactoryError, write_text
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
-GITIGNORE_LINES = [".software-factory/cache/"]
+# The KB caches are local working state; Office lock files (~$Master.xlsx) must never reach a trail.
+GITIGNORE_REQUIRED = [".software-factory/cache/"]
+GITIGNORE_LINES = [*GITIGNORE_REQUIRED, "~$*"]
 # Intent Trails are committed (ADR-0006); older workspaces ignored them, and init removes that line.
 OLD_GITIGNORE_LINES = [".software-factory/intents/"]
 GITMODULES = ".gitmodules"
@@ -38,7 +40,7 @@ def read_manifest(root: Path) -> list[RepoLine]:
     if not path.exists():
         return []
     proc = subprocess.run(["git", "config", "--file", str(path), "--get-regexp", r"^submodule\..*\.(path|url|branch)$"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode not in (0, 1):  # 1: no matching keys
         raise ConfigError(f"cannot read {GITMODULES}: {proc.stderr.strip()[:300]}")
     found: dict[str, dict[str, str]] = {}
@@ -83,7 +85,8 @@ def init(root: Path) -> list[str]:
     return created
 
 
-GITIGNORE_COMMENT = "# Software Factory: KB caches are local working state (Intent Trails are committed)"
+GITIGNORE_COMMENT = ("# Software Factory: KB caches and Office lock files stay out of git "
+                     "(Intent Trails are committed)")
 
 
 def _drop_old_gitignore_lines(text: str) -> str:
@@ -115,7 +118,7 @@ def _file_ok(url: str) -> list[str]:
 def remote_branches(url: str, base: str) -> tuple[str, bool]:
     """(default branch, whether `base` exists) for a repo URL or path, without cloning it."""
     refs = ["HEAD"] + ([f"refs/heads/{base}"] if base else [])
-    proc = subprocess.run(["git", *_file_ok(url), "ls-remote", "--symref", url, *refs], capture_output=True, text=True)
+    proc = subprocess.run(["git", *_file_ok(url), "ls-remote", "--symref", url, *refs], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise FactoryError(f"cannot read {url}: {proc.stderr.strip()[:300]}")
     default, has_base = "main", False
@@ -138,7 +141,7 @@ def discover(cfg: cfgmod.Config, prefix: str) -> list[dict[str, Any]]:
     org = cfg.get("workspace", "git_org")
     base = cfg.get("workspace", "base_branch")
     proc = subprocess.run(["gh", "repo", "list", org, "--limit", "1000", "--json", "name,isArchived,defaultBranchRef"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise FactoryError(f"gh repo list {org} failed: {proc.stderr.strip()[:300]}")
     found = []
@@ -154,7 +157,7 @@ def discover(cfg: cfgmod.Config, prefix: str) -> list[dict[str, Any]]:
 
 def _gh_has_branch(org: str, repo: str, branch: str) -> bool:
     proc = subprocess.run(["gh", "api", f"repos/{org}/{repo}/branches/{branch}", "--silent"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     return proc.returncode == 0
 
 
@@ -210,7 +213,7 @@ def add_app(cfg: cfgmod.Config, app: str, prefix: str | None, repos: list[str] |
         if (cfg.root / name).exists():
             raise FactoryError(f"{name}/ already exists in the workspace and isn't a submodule: move it away first")
         proc = subprocess.run(["git", *_file_ok(c["url"]), "-C", str(cfg.root), "submodule", "add", "--quiet",
-                               "-b", c["branch"], c["url"], name], capture_output=True, text=True)
+                               "-b", c["branch"], c["url"], name], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             raise FactoryError(f"adding {name} failed: {proc.stderr.strip()[:300]}" + _auth_hint(cfg, c["url"]))
         gitutil.git(cfg.root, "config", "--file", GITMODULES, f"submodule.{name}.ignore", "all")
@@ -290,7 +293,7 @@ def checkout(cfg: cfgmod.Config, only: list[str] | None = None) -> dict:
         path = cfg.repo_path(entry.name)
         if not gitutil.is_repo(path):
             proc = subprocess.run(["git", *_file_ok(entry.url), "-C", str(cfg.root), "submodule", "update", "--init",
-                                   "--quiet", "--", entry.name], capture_output=True, text=True)
+                                   "--quiet", "--", entry.name], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if proc.returncode != 0:
                 result["skipped"][entry.name] = (f"cannot clone {entry.url}: {proc.stderr.strip()[:200]}"
                                                  + _auth_hint(cfg, entry.url))
@@ -306,7 +309,7 @@ def checkout(cfg: cfgmod.Config, only: list[str] | None = None) -> dict:
             continue
         if gitutil.has_origin(path):
             fetch = subprocess.run(["git", *_file_ok(entry.url), "-C", str(path), "fetch", "--quiet", "origin",
-                                    entry.branch], capture_output=True, text=True)
+                                    entry.branch], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if fetch.returncode != 0:
                 result["skipped"][entry.name] = f"cannot fetch {entry.branch}: {fetch.stderr.strip()[:200]}"
                 continue

@@ -7,7 +7,7 @@ description: Software Factory intake stage (Input Gathering, Intent Verification
 
 You turn each **Source Issue** into an **Intent** and decide whether it is ready to build, using the **Definition of Ready**. When it isn't ready, you write precise questions for the people who own the answers, then stop.
 
-The helper is `../factory/scripts/factoryctl`, relative to this skill's folder. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output. Templates are in `../factory/templates/`. The checklist is the file `factoryctl config check` reports as "Definition of Ready": the bundled `../factory/references/definition-of-ready.md`, unless the workspace replaced it.
+The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; on Windows without bash, use `factoryctl.cmd` beside it. Run it from inside the Factory Workspace, and add `--json` (anywhere on the line) to read its output. Templates are in `../factory/templates/`. The checklist is the file `factoryctl config check` reports as "Definition of Ready": the bundled `../factory/references/definition-of-ready.md`, unless the workspace replaced it.
 
 ## Ground rules
 
@@ -55,6 +55,7 @@ For each Source Issue the DEV names (Jira keys, or markdown paths like `stories/
 4. **Write `intent.md`** from `../factory/templates/intent.md`.
    - Fill the Goal and Out of scope from the issue.
    - Rewrite each acceptance criterion as a testable `AC-n`, keeping its meaning. If you can't make one testable without guessing, that's a gap on item 2, not a rewrite. `AC-n` are for the PO: keep them plain business statements.
+   - **Check every member of a reference-data group.** When an `AC-n` or a business rule refers to a group of codes or values (expense codes, statuses, package types), list the whole group from its source: the attachment, the master sheet, or the table in the code or the migrations. Check that a rule settles each member, not only the ones the Source Issue gives as examples. Each member with no rule, such as a code with no formula, is a gap under item 7. Ask about all of them in this round, by name, rather than one group at a time.
    - **Draft the Edge-Case Matrix**, for QA. Each row is one concrete input or state (Given), the action (When) and the expected outcome (Then), and names the `AC-n` it refines. Cover each `AC-n`'s normal case, its boundaries, and the item 8 cases that apply: invalid input, not-found, duplicates, upstream failure and empty results. Origin says where the outcome comes from:
      - `source`: the Source Issue says it.
      - `answer <n>`: a row of Answers says it.

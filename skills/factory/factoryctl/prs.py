@@ -13,7 +13,7 @@ from .util import FactoryError
 
 
 def _gh(args: list[str], cwd: Path) -> str:
-    proc = subprocess.run(["gh", *args], cwd=cwd, capture_output=True, text=True)
+    proc = subprocess.run(["gh", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise FactoryError(f"gh {' '.join(args[:2])} failed: {proc.stderr.strip()[:400]}")
     return proc.stdout.strip()

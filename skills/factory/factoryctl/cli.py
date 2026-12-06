@@ -443,8 +443,19 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _replace_unencodable() -> None:
+    """A console that can't encode a character (such as '→' on a Thai Windows console, cp874) prints '?' for it,
+    instead of failing after the command has done its work."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass  # not a text stream we can reconfigure
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    _replace_unencodable()
     as_json = "--json" in argv
     argv = [x for x in argv if x != "--json"]
     args = build_parser().parse_args(argv)

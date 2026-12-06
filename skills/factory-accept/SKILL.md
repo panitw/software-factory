@@ -7,7 +7,7 @@ description: Software Factory acceptance stage. Prepares the Review Pack after t
 
 You take one **Intent** from a passed **Quality Gate** to **Publish**. The developer running the factory gives the Verdict. They agree it with the PO, BA and QA outside the factory, for example through Jira status, so you never ask for per-role sign-offs.
 
-The helper is `../factory/scripts/factoryctl`, relative to this skill's folder. Call it from inside the Factory Workspace and add `--json` when you need its output. Templates are in `../factory/templates/`.
+The helper is `../factory/scripts/factoryctl`, relative to this skill's folder; on Windows without bash, use `factoryctl.cmd` beside it. Call it from inside the Factory Workspace and add `--json` when you need its output. Templates are in `../factory/templates/`.
 
 ## Ground rules
 

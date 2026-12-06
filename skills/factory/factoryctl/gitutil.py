@@ -10,7 +10,7 @@ from .util import FactoryError
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and proc.returncode != 0:
         raise FactoryError(f"git {' '.join(args[:2])} failed in {repo.name}: {proc.stderr.strip()[:500]}")
     return proc.stdout
@@ -25,7 +25,7 @@ def is_repo(path: Path) -> bool:
     would act on the workspace around it."""
     if not path.is_dir():
         return False
-    proc = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    proc = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return proc.returncode == 0 and Path(proc.stdout.strip()).resolve() == path.resolve()
 
 
@@ -108,11 +108,14 @@ def untracked(repo: Path) -> list[str]:
 
 def snapshot(repo: Path) -> str:
     """A tree object of the working tree as it is now: tracked and untracked files, ignored ones left out.
-    Built in a throwaway index, so the repo's own index and staging are untouched."""
+    Built in a throwaway index, so the repo's own index and staging are untouched. The index starts from HEAD, so an
+    unchanged file keeps its recorded mode and line endings where the repo's core.fileMode or core.autocrlf would
+    otherwise record it differently (on Windows: an executable bit lost, CRLF normalised)."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        for args in (["add", "-A", "--", "."], ["write-tree"]):
-            proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env)
+        start = [["read-tree", "HEAD"]] if ok(repo, "rev-parse", "--verify", "--quiet", "HEAD") else []
+        for args in (*start, ["add", "-A", "--", "."], ["write-tree"]):
+            proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
             if proc.returncode != 0:
                 raise FactoryError(f"git {args[0]} failed in {repo.name}: {proc.stderr.strip()[:300]}")
     return proc.stdout.strip()
