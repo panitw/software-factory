@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import gitutil
+from . import gitutil, paths
 from .util import FactoryError
 
 if TYPE_CHECKING:
@@ -270,9 +270,13 @@ def ready_to_merge(cfg: "Config", state: dict[str, Any], action: str) -> str:
 
 
 def state_at(cfg: "Config", ref: str, iid: str) -> dict[str, Any] | None:
+    """The Intent's state.json in commit `ref`, at the top level or archived there (v2.7), or None."""
     import json
-    shown = _run(cfg.root, "show", f"{ref}:{INTENTS}/{iid}/state.json")
-    return json.loads(shown.stdout) if shown.returncode == 0 else None
+    for folder in paths.git_paths(iid):
+        shown = _run(cfg.root, "show", f"{ref}:{folder}/state.json")
+        if shown.returncode == 0:
+            return json.loads(shown.stdout)
+    return None
 
 
 def checkout(cfg: "Config", iid: str, worktree: str | None = None) -> dict[str, Any]:
@@ -358,7 +362,7 @@ def migration(cfg: "Config", iid: str, state: dict[str, Any]) -> dict[str, Any]:
     read, which the stage can bring into the current format. Only this Intent is looked at."""
     from . import escalations
 
-    folder = cfg.factory_dir / "intents" / iid
+    folder = paths.trail_dir(cfg, iid)
     lang = cfg.get("workspace", "language")
     copies = [{"copy": p.name, "of": p.name[:-len(f".{lang}.md")] + ".md",
                "of_exists": (folder / (p.name[:-len(f".{lang}.md")] + ".md")).exists()}
@@ -380,7 +384,7 @@ def commit_migration(cfg: "Config", iid: str) -> list[str]:
     Intent Branch. Returns the files committed."""
     from . import commits
 
-    folder = f"{INTENTS}/{iid}"
+    folder = paths.trail_dir(cfg, iid).relative_to(cfg.root).as_posix()
     changed = [line[3:].strip().strip('"').removeprefix(folder + "/")
                for line in _run(cfg.root, "status", "--porcelain", "--untracked-files=all", "--", folder).stdout.splitlines()
                if line.strip()]

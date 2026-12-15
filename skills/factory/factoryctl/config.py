@@ -35,6 +35,7 @@ SECTIONS: dict[str, dict[str, type]] = {
         "max_file_bytes": int,
     },
     "publish": {"target": str, "diagrams": str, "local_dir": str, "mermaid_extension": str},
+    "housekeeping": {"keep_published": int},
 }
 CHOICES = {
     ("workspace", "git_host"): {"github", "none"},
@@ -54,6 +55,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "loop": {"confirm_solution": True, "max_review_rounds": 2, "code_review": "auto"},
     "gates": {},
     "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published", "mermaid_extension": ""},
+    "housekeeping": {"keep_published": 5},
 }
 # The gate kind that validates a repo's API spec (api_spec), required wherever one is set.
 API_SPEC_GATE = "api-spec"
@@ -197,6 +199,8 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
     if data["sources"]["jira_status"]:
         from .jirasync import config_problems  # here: jirasync reads the lifecycle, which needs this module
         errors.extend(config_problems(data["sources"]["jira_status"]))
+    if type(data["housekeeping"]["keep_published"]) is int and data["housekeeping"]["keep_published"] < 0:
+        errors.append("housekeeping.keep_published must be 0 or more")
     if type(data["loop"]["max_review_rounds"]) is int and data["loop"]["max_review_rounds"] < 1:
         errors.append("loop.max_review_rounds must be at least 1")
 

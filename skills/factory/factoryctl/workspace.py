@@ -23,7 +23,9 @@ TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 GITIGNORE_REQUIRED = [".software-factory/cache/"]
 GITIGNORE_OFFICE = "~$*"
 GITIGNORE_ATTACHMENTS = ".software-factory/intents/*/attachments/"
-GITIGNORE_LINES = [*GITIGNORE_REQUIRED, GITIGNORE_OFFICE, GITIGNORE_ATTACHMENTS]
+# The same for the trails Housekeeping has archived (v2.7).
+GITIGNORE_ARCHIVED_ATTACHMENTS = ".software-factory/intents/_archive/*/attachments/"
+GITIGNORE_LINES = [*GITIGNORE_REQUIRED, GITIGNORE_OFFICE, GITIGNORE_ATTACHMENTS, GITIGNORE_ARCHIVED_ATTACHMENTS]
 # Intent Trails are committed (ADR-0006); older workspaces ignored them, and init removes that line.
 OLD_GITIGNORE_LINES = [".software-factory/intents/"]
 GITMODULES = ".gitmodules"

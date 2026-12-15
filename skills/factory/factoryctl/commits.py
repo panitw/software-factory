@@ -40,7 +40,9 @@ def secret_matches(cfg: "Config", folders: list[Path]) -> list[str]:
 
 def commit_trails(cfg: "Config", ids: list[str], message: str) -> None:
     """Commit the trails of `ids` in the workspace repo, leaving anything else staged as it was."""
-    folders = [cfg.factory_dir / "intents" / i for i in ids if (cfg.factory_dir / "intents" / i).is_dir()]
+    from .paths import trail_dir
+
+    folders = [trail_dir(cfg, i) for i in ids if trail_dir(cfg, i).is_dir()]
     commit_paths(cfg, folders, message)
 
 
