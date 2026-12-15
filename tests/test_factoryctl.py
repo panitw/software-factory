@@ -2848,6 +2848,23 @@ class DataFlowDiagramTests(TempCase):
         self.assertIn("so it is a Mermaid flowchart", dfd.problems("f", "sequenceDiagram\n  A->>B: x\n")[0])
         self.assertIn("has no process", dfd.problems("f", "flowchart LR\n  a[A]\n")[0])
 
+    def test_arrows_are_read_without_a_regex(self):
+        """v2.6.1: arrows are matched as strings, so the lint can't be read as an HTML comment filter (#64)."""
+        from factoryctl import dfd
+        head = "flowchart LR\n  a[A]\n  p1((1. Step))\n"
+        for ok in ("a -->|data| p1", "a --> |data| p1", "a -- data --> p1", "a --  more data  --> p1"):
+            self.assertEqual(dfd.problems("f", head + "  " + ok + "\n"), [], ok)
+        for arrow in ("--!>", "--!>|x|", "-- x --!>"):
+            found = dfd.problems("f", head + f"  a {arrow} p1\n")
+            self.assertEqual(len(found), 1, arrow)
+            self.assertIn("f line 4: can't read '" + arrow, found[0])
+        for arrow in ("<-->", "-.->", "-.-", "==>", "===", "---", "~~~", "--o", "--x", "<--"):
+            found = dfd.problems("f", head + f"  a {arrow} p1\n")
+            self.assertIn(f"write each data flow as a -->|data| b, not {arrow!r}", found[0], arrow)
+        self.assertIn("a data flow needs a node at each end", dfd.problems("f", head + "  a -->|data p1\n")[0])
+        self.assertIn("has no label", dfd.problems("f", head + "  a --> p1\n")[0])
+        self.assertIn("can't read", dfd.problems("f", head + "  a -- da>ta --> p1\n")[0])
+
     def test_plan_check_reads_a_data_flow_diagram(self):
         w = Workspace(self.tmp)
         w.to_verified()

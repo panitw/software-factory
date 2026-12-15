@@ -12,6 +12,7 @@ Only what a reviewer would otherwise have to check by eye is read here; Mermaid 
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 SHAPE_HELP = ("an external entity is id[name], a process id((1. name)) and a data store id[(D1 name)]")
 # Statements that draw no node or flow.
@@ -28,10 +29,38 @@ SHAPES = [("other", _shape("(((", ")))")), ("process", _shape("((", "))")), ("st
           ("other", _shape("[[", "]]")), ("other", _shape("([", "])")), ("other", _shape("[/", "]")),
           ("other", _shape("[\\", "]")), ("entity", _shape("[", "]")), ("other", _shape("{{", "}}")),
           ("other", _shape("{", "}")), ("other", _shape("(", ")")), ("other", _shape(">", "]"))]
-EDGE_RE = re.compile(r"\s*(?:-->\s*(?:\|(?P<pipe>[^|]*)\|)?|--\s+(?P<text>[^>]*?)\s*-->"
-                     r"|(?P<other><-->|-\.->|-\.-|==>|===|---|~~~|--[ox]|<--))")
+# Arrows are read by plain string matching, not a regex. This is a Mermaid lint: it only returns messages, and never
+# filters or passes on text. A diagram reaches HTML only through mdhtml, which escapes it (v2.6.1).
+ARROW = "-->"
+# Mermaid links a data flow diagram refuses, because a flow has one direction. Longest first: '<-->' before '<--'.
+REFUSED_ARROWS = ("<-->", "-.->", "-.-", "==>", "===", "---", "~~~", "--o", "--x", "<--")
 NUMBERED_RE = re.compile(r"^\d+(\.\d+)*\.?\s+\S")
 KIND_NAMES = {"entity": "external entity", "process": "process", "store": "data store"}
+
+
+class _Edge(NamedTuple):
+    label: str | None  # the data it carries, from a -->|label| b or a -- label --> b; None when it has none
+    refused: str | None  # a Mermaid link a data flow diagram refuses
+    end: int
+
+
+def _edge(line: str, pos: int) -> _Edge | None:
+    """The arrow at `pos`: a -->, a -->|label|, a -- label --> or a refused link, or None when there is none."""
+    i = pos
+    while i < len(line) and line[i].isspace():
+        i += 1
+    if line.startswith(ARROW, i):
+        j = i + len(ARROW)
+        while j < len(line) and line[j].isspace():
+            j += 1
+        close = line.find("|", j + 1) if line.startswith("|", j) else -1
+        return _Edge(line[j + 1:close], None, close + 1) if close != -1 else _Edge(None, None, j)
+    if line.startswith("--", i) and i + 2 < len(line) and line[i + 2].isspace():
+        close = line.find(ARROW, i + 3)
+        if close != -1 and ">" not in line[i + 2:close]:
+            return _Edge(line[i + 2:close], None, close + len(ARROW))
+    refused = next((a for a in REFUSED_ARROWS if line.startswith(a, i)), None)
+    return _Edge(None, refused, i + len(refused)) if refused else None
 
 
 def _node(line: str, pos: int) -> tuple[str, str, str, int] | None:
@@ -88,18 +117,18 @@ def problems(name: str, text: str) -> list[str]:
         nodes = [node]
         pos, bad = node[3], False
         while pos < len(line):
-            edge = EDGE_RE.match(line, pos)
+            edge = _edge(line, pos)
             if not edge:
                 out.append(f"{where}: can't read {line[pos:].strip()!r}: {SHAPE_HELP}, and a flow is a -->|data| b")
                 bad = True
                 break
-            if edge.group("other"):
-                out.append(f"{where}: write each data flow as a -->|data| b, not {edge.group('other')!r}: a flow "
+            if edge.refused:
+                out.append(f"{where}: write each data flow as a -->|data| b, not {edge.refused!r}: a flow "
                            "has one direction")
                 bad = True
                 break
-            label = (edge.group("pipe") if edge.group("pipe") is not None else edge.group("text") or "").strip()
-            nxt = _node(line, edge.end())
+            label = (edge.label or "").strip()
+            nxt = _node(line, edge.end)
             if nxt is None:
                 out.append(f"{where}: a data flow needs a node at each end")
                 bad = True
