@@ -141,7 +141,11 @@ _Avoid_: Iteration, round
 ## Records
 
 **Intent Trail**:
-The working and audit record of one **Intent**'s journey through the **Development Loop**: its analysis, solution, **Development Tasks**, **Findings** and **Verdicts**. It is kept in the **Factory Workspace** after **Publish**.
+The working and audit record of one **Intent**'s journey through the **Development Loop**: its analysis, solution, **Development Tasks**, **Findings** and **Verdicts**. It is kept in the **Factory Workspace** after **Publish**. Once it is older than the newest published Intents, **Housekeeping** moves it to the archive, where it is still found and read.
+
+**Housekeeping**:
+Tidying a **Factory Workspace** after **Publish**: the **Intent Trails** of older published Intents move to the archive, each with its parent and **Child Intents**, and **Intent Branches** whose pull requests have merged are deleted from the DEV's machine. It never changes what a trail says, and never deletes a branch from the shared remote.
+_Avoid_: Cleanup, archiving (as a separate term)
 
 **Design Artifact**:
 A lasting design output of an **Intent**, such as an API spec, a diagram, a **Field Mapping** or an architecture decision; its permanent home is the affected **App**'s **Technical Record**.
