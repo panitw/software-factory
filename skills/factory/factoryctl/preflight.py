@@ -18,7 +18,7 @@ from . import gitutil
 from .gates import _run_command
 from .trail import DEPENDENCY_MET, Trail, all_intents
 from .util import ConfigError, FactoryError, read_json
-from .workspace import GITIGNORE_ATTACHMENTS, GITIGNORE_OFFICE, GITIGNORE_REQUIRED, GITMODULES, checkout_status, intent_branches, read_manifest
+from .workspace import GITIGNORE_ARCHIVED_ATTACHMENTS, GITIGNORE_ATTACHMENTS, GITIGNORE_OFFICE, GITIGNORE_REQUIRED, GITMODULES, checkout_status, intent_branches, read_manifest
 
 TIMEOUT = 30
 SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
@@ -124,11 +124,12 @@ def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
           ".gitignore keeps Office lock files out of git" if office else
           f".gitignore lacks ['{GITIGNORE_OFFICE}']: an open Office file's lock file (~$Master.xlsx) could be committed "
           "into a trail", "run /factory init (factoryctl workspace init)", required=False)
-    attachments = GITIGNORE_ATTACHMENTS in lines
-    r.add("workspace", "gitignore-attachments", attachments,
-          ".gitignore keeps Source Issue attachments out of git (ADR-0011)" if attachments else
-          f".gitignore lacks ['{GITIGNORE_ATTACHMENTS}']: a Source Issue's attachments could be committed into a trail, "
-          "and they stay out of git (ADR-0011)", "run /factory init (factoryctl workspace init)", required=False)
+    lacking = [ln for ln in (GITIGNORE_ATTACHMENTS, GITIGNORE_ARCHIVED_ATTACHMENTS) if ln not in lines]
+    r.add("workspace", "gitignore-attachments", not lacking,
+          ".gitignore keeps Source Issue attachments out of git (ADR-0011)" if not lacking else
+          f".gitignore lacks {lacking}: a Source Issue's attachments could be committed into a trail, "
+          "archived or not, and they stay out of git (ADR-0011)", "run /factory init (factoryctl workspace init)",
+          required=False)
     _skills(r, here)
 
 

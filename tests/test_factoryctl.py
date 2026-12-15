@@ -3522,5 +3522,135 @@ class ReopenTests(TempCase):
         self.assertNotIn("Change history", (w.ws / "stories" / "PAY-1.delivery.md").read_text())
 
 
+class HousekeepingTests(TempCase):
+    """v2.7, ADR-0014: Housekeeping archives older published Intents and deletes merged Intent Branches here."""
+
+    def published(self, keep: int = 0) -> Workspace:
+        """PAY-1 published, its Intent Branch merged into main, and the workspace on main."""
+        w = Workspace(self.tmp)
+        ReopenTests.to_published(self, w)
+        w.merge()
+        cfg = w.ws / ".software-factory" / "factory.toml"
+        cfg.write_text(cfg.read_text() + f"\n[housekeeping]\nkeep_published = {keep}\n")
+        return w
+
+    def test_a_dry_run_lists_and_changes_nothing(self):
+        w = self.published()
+        result = w.run("housekeeping")
+        self.assertFalse(result["applied"])
+        self.assertEqual([g["group"] for g in result["archive"]["archive"]], ["PAY-1"])
+        local = {(b["where"], b["branch"]) for b in result["branches"] if b["local"]}
+        self.assertEqual(local, {("workspace", "feature/PAY-1-retry-payment"), ("pay-api", "feature/PAY-1-retry-payment")})
+        self.assertIn("dry run: nothing changed", result["message"])
+        self.assertTrue((w.trail() / "state.json").exists())
+        self.assertTrue(gitutil.branch_exists(w.ws, "feature/PAY-1-retry-payment"))
+        self.assertEqual(git(w.ws, "branch", "--list", "chore/*").strip(), "")
+
+    def test_apply_archives_on_its_own_branch_and_deletes_merged_local_branches(self):
+        w = self.published()
+        main_before = git(w.ws, "rev-parse", "main").strip()
+        result = w.run("housekeeping", "--apply")
+        branch = result["archived"]["branch"]
+        self.assertTrue(branch.startswith("chore/housekeeping-"))
+        self.assertIn("merge into main", result["archived"]["pr"])
+        self.assertEqual(git(w.ws, "rev-parse", "main").strip(), main_before)  # the checkout never switched
+        self.assertEqual(gitutil.current_branch(w.ws), "main")
+        self.assertEqual(git(w.ws, "log", "-1", "--format=%s", branch).strip(), "chore: housekeeping")
+        moved = git(w.ws, "diff", "--name-status", "-M", "main", branch)
+        self.assertIn(".software-factory/intents/_archive/PAY-1/state.json", moved)
+        self.assertTrue(all(line.startswith("R100") for line in moved.splitlines()), moved)  # moved, not changed
+        self.assertFalse(gitutil.branch_exists(w.ws, "feature/PAY-1-retry-payment"))
+        self.assertFalse(gitutil.branch_exists(w.ws / "pay-api", "feature/PAY-1-retry-payment"))
+        log = (w.ws / ".software-factory" / "cache" / "housekeeping.log").read_text()
+        self.assertIn("deleted local branch\tpay-api\tfeature/PAY-1-retry-payment\t", log)
+        # until its branch merges, a new run waits for it
+        again = w.run("housekeeping")
+        self.assertIn(f"{branch} isn't merged into main yet", again["archive"]["blocked"])
+        self.assertIn("isn't merged into main yet", again["message"])
+
+    def test_after_the_merge_status_hides_it_and_every_lookup_finds_it(self):
+        w = self.published()
+        (w.trail() / "attachments").mkdir()
+        (w.trail() / "attachments" / "brs.xlsx").write_bytes(b"xlsx")
+        branch = w.run("housekeeping", "--apply")["archived"]["branch"]
+        git(w.ws, "merge", "--quiet", branch)
+        archive = w.ws / ".software-factory" / "intents" / "_archive" / "PAY-1"
+        self.assertTrue((archive / "state.json").exists())
+        status = w.run("status")
+        self.assertEqual(status["intents"], [])
+        self.assertIn("1 archived by Housekeeping (status --all lists them)", status["message"])
+        self.assertIn("(archived)", w.run("status", "--all")["message"])
+        self.assertEqual(w.run("status", "PAY-1")["state"], "published")
+        # git moved the trail; the attachments, out of git, follow on the next run
+        result = w.run("housekeeping")
+        self.assertEqual([m["id"] for m in result["attachments"]], ["PAY-1"])
+        result = w.run("housekeeping", "--apply")
+        self.assertTrue((archive / "attachments" / "brs.xlsx").exists())
+        self.assertFalse((w.ws / ".software-factory" / "intents" / "PAY-1").exists())
+        self.assertIn((branch, True), {(b["branch"], b["local"]) for b in result["branches"]})  # its own, merged
+        self.assertFalse(gitutil.branch_exists(w.ws, branch))
+        self.assertNotIn("archived", result)
+
+    def test_reopen_brings_an_archived_intent_back_first(self):
+        w = self.published()
+        git(w.ws, "merge", "--quiet", w.run("housekeeping", "--apply")["archived"]["branch"])
+        state = w.run("intent", "reopen", "PAY-1", *REOPEN)
+        self.assertEqual(state["state"], "analysed")
+        self.assertTrue((w.trail() / "state.json").exists())
+        self.assertFalse((w.ws / ".software-factory" / "intents" / "_archive" / "PAY-1").exists())
+        subjects = git(w.ws, "log", "-3", "--format=%s").splitlines()
+        self.assertIn("PAY-1: back from the archive (PAY-1)", subjects)
+        self.assertEqual(gitutil.current_branch(w.ws), "feature/PAY-1-retry-payment-r1")
+        self.assertEqual(git(w.ws, "status", "--porcelain", "--", ".software-factory/intents").strip(), "")
+
+    def test_branches_it_cannot_delete_are_skipped_with_the_reason(self):
+        w = self.published(keep=5)
+        git(w.ws, "switch", "--quiet", "feature/PAY-1-retry-payment")
+        api = w.ws / "pay-api"
+        git(api, "switch", "--quiet", "feature/PAY-1-retry-payment")
+        git(api, "switch", "--quiet", "main")
+        (api / "late.txt").write_text("late\n")
+        git(api, "switch", "--quiet", "feature/PAY-1-retry-payment")
+        git(api, "add", "-A")
+        git(api, "commit", "--quiet", "-m", "after the merge")
+        git(api, "switch", "--quiet", "main")
+        result = w.run("housekeeping", "--apply")
+        reasons = {b["where"]: b["reason"] for b in result["branches"]}
+        self.assertIn("checked out in workspace", reasons["workspace"])
+        self.assertIn("isn't merged into main", reasons["pay-api"])
+        self.assertTrue(gitutil.branch_exists(api, "feature/PAY-1-retry-payment"))
+        self.assertEqual(result["archive"]["kept"], ["PAY-1"])
+        self.assertNotIn("archived", result)
+
+    def test_groups_move_together_and_only_once_all_are_published(self):
+        from factoryctl import housekeeping
+
+        def st(iid, state, at="", parent=None, children=()):
+            return {"id": iid, "state": state, "parent": parent, "children": list(children),
+                    "history": [{"to": "published", "at": at}] if at else []}
+        states = {s["id"]: s for s in (
+            st("A-1", "published", "2026-12-01", children=("A-1.1", "A-1.2")),
+            st("A-1.1", "published", "2026-12-01", "A-1"), st("A-1.2", "published", "2026-12-09", "A-1"),
+            st("B-1", "published", "2026-12-05"), st("C-1", "published", "2026-12-02"),
+            st("D-1", "broken-down", children=("D-1.1", "D-1.2")),
+            st("D-1.1", "published", "2026-11-01", "D-1"), st("D-1.2", "in-review", parent="D-1"))}
+        self.assertEqual(housekeeping.groups(states)["A-1"], ["A-1", "A-1.1", "A-1.2"])
+        w = Workspace(self.tmp)
+        cfg = cfgmod.load(w.ws)
+        cfg.data["housekeeping"]["keep_published"] = 1
+        with mock.patch.object(housekeeping, "_states_at", return_value=(states, set())):
+            plan = housekeeping._archive_plan(cfg, "main")
+        self.assertEqual(plan["kept"], ["A-1"])  # newest by its last child: 2026-12-09
+        self.assertEqual([g["group"] for g in plan["archive"]], ["B-1", "C-1"])
+        self.assertEqual(plan["waiting"], [{"group": "D-1", "ids": ["D-1", "D-1.1", "D-1.2"],
+                                            "waiting_on": ["D-1 (broken-down)", "D-1.2 (in-review)"]}])
+
+    def test_keep_published_and_the_gitignore_line(self):
+        with self.assertRaisesRegex(ConfigError, "housekeeping.keep_published must be 0 or more"):
+            cfgmod.validate({"housekeeping": {"keep_published": -1}})
+        w = Workspace(self.tmp)
+        self.assertIn(".software-factory/intents/_archive/*/attachments/", (w.ws / ".gitignore").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

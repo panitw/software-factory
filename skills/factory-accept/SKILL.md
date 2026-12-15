@@ -100,6 +100,8 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
 
 The Intent's trail and the ledgers it changed are on its Intent Branch, and teammates' Intents read them only once it merges into the Base Branch (ADR-0012). Run `factoryctl pr workspace <ID>`. On GitHub it pushes the branch and opens the workspace pull request, or gives the one already open. With `git_host = "none"` it names the branch to merge. Report it and stop. Merging is done by people.
 
+End the report with one line, without asking anything: "Once the workspace pull request has merged, `/factory housekeeping` archives older Intents and deletes the merged branches." (v2.7)
+
 It refuses in these cases:
 - **The branch doesn't contain the latest Base Branch:** another Intent merged first. Rebase as in Publish step 3, keeping the Base Branch's ledgers, then run `factoryctl publish plan <ID>`. When the rebase dropped this Intent's part of an App's Technical Record, planning sets that App's target back to pending: write its pages again (step 5, or `publish local`), then run `pr workspace` again. For a Child Intent, it also completes the parent when this was the last child to publish.
 - **Another Intent Branch has a Technical Record change not merged yet:** wait for it to merge, then rebase and run it again.

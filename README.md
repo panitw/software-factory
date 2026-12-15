@@ -1,4 +1,4 @@
-# Software Factory v2.6: the Development Loop as agent skills
+# Software Factory v2.7: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v2.6-development-loop.md](docs/spec/v2.6-development-loop.md).
+- **Design:** [docs/spec/v2.7-development-loop.md](docs/spec/v2.7-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -101,6 +101,7 @@ Run `/factory` inside a Factory Workspace:
 /factory PAY-123 publish
 /factory PAY-123 reopen                a technical decision proved wrong after delivery
 /factory status
+/factory housekeeping                  archive older published Intents, delete merged branches here
 ```
 
 - **Plain language works too.** If a request is ambiguous, the factory asks first.
@@ -244,6 +245,10 @@ Rounded boxes are where a person decides. Everything else is AI work or the help
 
 A wrong business decision isn't a Reopen: the PO corrects it as a new Story ([ADR-0007](docs/adr/0007-reopen-keeps-the-same-intent.md)).
 
+**Housekeeping: keep the workspace tidy** ([ADR-0014](docs/adr/0014-housekeeping-archives-trails-and-deletes-only-local-branches.md)). `/factory housekeeping` first shows what it would do, and acts after one yes:
+- **Older published Intents move to `intents/_archive/`,** with their Child Intents. The newest `[housekeeping] keep_published` (5) stay at the top. The move is a workspace pull request, and an archived Intent is still found everywhere, Reopen included.
+- **Merged Intent Branches are deleted from your machine,** in the workspace and in each App repo. Only the branches the trails name are deleted, and only once their pull request merged with the branch's last commit. Remote branches are listed, never deleted: turn on GitHub's "Automatically delete head branches" to have them go by themselves.
+
 **Status Sync: Jira follows the Intent** ([ADR-0013](docs/adr/0013-status-sync-moves-the-jira-status-forward.md)). It is off unless a team turns it on. To turn it on, map Intent states to your workflow's statuses in `factory.toml`:
 
 ```toml
@@ -350,7 +355,7 @@ Skill scanners flag these skills for two reasons. Both come from what the factor
 
 **They change workspace and project state** (for example Snyk W013, "modify system services"). The helper commits the Intent Trail, creates branches and worktrees, refreshes the Tech Gov cache, and, when a team turns it on, moves a Jira status.
 - **All of it is plain git in the Factory Workspace and its App repos,** on the Intent's own branches. The helper pushes only through `pr open` and `pr workspace`.
-- **Nothing is deleted.** Technical Record pages are kept with a `[DELETED]` title, and a Jira status only moves forward, except at Reopen, which needs the DEV's yes.
+- **Nothing shared is deleted.** Technical Record pages are kept with a `[DELETED]` title, and a Jira status only moves forward, except at Reopen, which needs the DEV's yes. Housekeeping deletes only local branches whose pull request has merged, after the DEV's yes, and logs each one's last commit. It moves old trails to an archive through a pull request, and never deletes one.
 - **No credentials are read or stored.** Jira and Confluence are reached only through the agent's Atlassian MCP, and trail files that match `secret_patterns` aren't committed.
 
 ## Coming from BMAD

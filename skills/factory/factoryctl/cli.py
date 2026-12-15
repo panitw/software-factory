@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import commits, escalations, gates, gitutil, intentbranch, jirasync, preflight, prs, publish, review, workspace
+from . import commits, escalations, gates, gitutil, intentbranch, jirasync, paths, preflight, prs, publish, review, workspace
 from .trail import COMPLEXITY_RULES, LOCKED_CHANGE, STATES, Trail, all_intents, waiting_on
 from .util import FactoryError
 
@@ -93,7 +93,8 @@ def cmd_preflight(a: argparse.Namespace) -> Any:
 
 def _status_line(s: dict[str, Any]) -> str:
     reopened = f" (reopen {len(s['reopens'])})" if s.get("reopens") else ""
-    return f"{s['id']:<14} {s['state']:<18} waiting on: {s['waiting_on']}  — {s['title']}{reopened}"
+    archived = " (archived)" if s.get("archived") else ""
+    return f"{s['id']:<14} {s['state']:<18} waiting on: {s['waiting_on']}  — {s['title']}{reopened}{archived}"
 
 
 def _waiting_on(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
@@ -104,7 +105,7 @@ def _draft_note(cfg: cfgmod.Config, s: dict[str, Any]) -> str:
     """A warning while an escalated Intent's open round is still the helper's draft (v2.5)."""
     if s["state"] != "escalated":
         return ""
-    draft = escalations.draft_round(cfg.factory_dir / "intents" / s["id"] / escalations.FILE)
+    draft = escalations.draft_round(Trail(cfg, s["id"]).file(escalations.FILE))
     return (f"\n! {s['id']}: round {draft.n} of escalations.md is still the helper's draft: the stage rewrites its "
             "What happened and For DEV for people before the DEV answers") if draft else ""
 
@@ -124,6 +125,8 @@ def cmd_status(a: argparse.Namespace) -> Any:
     if a.id:
         t = Trail(cfg, a.id)
         state = t.load()
+        if paths.is_archived(cfg, a.id):
+            state["archived"] = True
         state["waiting_on"] = _waiting_on(cfg, state)
         state["changed_since_review"] = t.changed_since_review(state)
         state["locked_changes"] = t.locked_changes(state)
@@ -132,11 +135,14 @@ def cmd_status(a: argparse.Namespace) -> Any:
         return {"message": _status_line(state) + locked + _draft_note(cfg, state) + _jira_note(cfg, state)
                 + commits.unpushed_note(ahead) + intentbranch.unpushed_note(cfg),
                 **state, "trail_unpushed": ahead}
-    items = all_intents(cfg)
+    items = all_intents(cfg, archived=a.all)
     for s in items:
         s["waiting_on"] = _waiting_on(cfg, s)
     ahead = commits.unpushed(cfg)
     msg = ("\n".join(_status_line(s) for s in items) or "no Intents yet") + "".join(_draft_note(cfg, s) for s in items)
+    hidden = 0 if a.all else len(all_intents(cfg)) - len(items)
+    if hidden:
+        msg += f"\n{hidden} archived by Housekeeping (status --all lists them)"
     msg += "".join(_jira_note(cfg, s) for s in items)
     msg += commits.unpushed_note(ahead)
     msg += intentbranch.unpushed_note(cfg)
@@ -146,7 +152,15 @@ def cmd_status(a: argparse.Namespace) -> Any:
             f"  {e['id']:<14} {e['branch']} ({', '.join(e['where'])}"
             + (f"; worktree {e['worktree']}" if e.get("worktree") else "") + ")" for e in others)
     here = intentbranch.current(cfg) if intentbranch.active(cfg) else ""
-    return {"message": msg, "intents": items, "trail_unpushed": ahead, "branch": here, "in_progress": others}
+    return {"message": msg, "intents": items, "archived": hidden, "trail_unpushed": ahead, "branch": here,
+            "in_progress": others}
+
+
+def cmd_housekeeping(a: argparse.Namespace) -> Any:
+    from . import housekeeping
+    cfg = _cfg()
+    result = housekeeping.run(cfg, apply=a.apply)
+    return {"message": housekeeping.describe(result, cfg), **result}
 
 
 def cmd_intent(a: argparse.Namespace) -> Any:
@@ -395,7 +409,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("status", help="Intents and what they wait on")
     s.add_argument("id", nargs="?")
+    s.add_argument("--all", action="store_true", help="also list the Intents Housekeeping has archived")
     s.set_defaults(func=cmd_status)
+
+    hk = sub.add_parser("housekeeping", help="archive older published Intents and delete merged Intent Branches "
+                        "(a dry run without --apply)")
+    hk.add_argument("--apply", action="store_true", help="do what the dry run listed")
+    hk.set_defaults(func=cmd_housekeeping)
 
     i = sub.add_parser("intent", help="new, checkout, migrate, set, advance, reopen, attachments")
     isub = i.add_subparsers(dest="action", required=True)

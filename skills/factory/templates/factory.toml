@@ -49,6 +49,9 @@ diagrams = "mermaid-macro"               # mermaid-macro | image (on Confluence;
 # mermaid_extension = ""                 # Confluence + mermaid-macro: your Mermaid app's extension key; /factory init finds it
 local_dir = "published"                  # local target: <local_dir>/<APP>/ holds each App's Technical Record
 
+[housekeeping]
+keep_published = 5                       # /factory housekeeping keeps the newest 5 published groups at the top of intents/
+
 # Apps are added by /factory add-app: each repo becomes a submodule at the workspace's top level.
 # [[apps]]
 # name = "PAY"

@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
-from . import commits, dfd, erd, escalations, frontmatter, gitutil, intentbranch, mapping
+from . import commits, dfd, erd, escalations, frontmatter, gitutil, housekeeping, intentbranch, mapping, paths
 from .config import Config, missing_gate_kinds
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, today, write_json
 
@@ -67,8 +67,16 @@ class Trail:
         self.cfg = cfg
         self.anywhere = anywhere
         self.id = check_id(intent_id)
-        self.dir = cfg.factory_dir / "intents" / intent_id
-        self.state_path = self.dir / "state.json"
+
+    @property
+    def dir(self) -> Path:
+        """Looked up on each use (v2.7): the trail may be archived, or moved back by a Reopen, as the workspace
+        switches branches."""
+        return paths.trail_dir(self.cfg, self.id)
+
+    @property
+    def state_path(self) -> Path:
+        return self.dir / "state.json"
 
     # --- state.json ---------------------------------------------------
     def exists(self) -> bool:
@@ -241,6 +249,7 @@ class Trail:
         if frm not in REOPENABLE:
             raise FactoryError(f"{self.id}: only a merged or published Intent is reopened (state is '{frm}'); before "
                                "its PRs merge, a problem is fixed in the open loop")
+        housekeeping.unarchive_group(self.cfg, self.id)  # an archived group comes back first, as one (v2.7)
         n = len(state.get("reopens", [])) + 1
         published_at = None
         for h in reversed(state["history"]):  # this cycle's publish, if it was published before this Reopen
@@ -1578,11 +1587,17 @@ TRANSITIONS: dict[tuple[str, str], tuple[Guard | None, str, bool]] = {
 }
 
 
-def all_intents(cfg: Config) -> list[dict[str, Any]]:
-    base = cfg.factory_dir / "intents"
+def all_intents(cfg: Config, archived: bool = True) -> list[dict[str, Any]]:
+    """Every Intent in the workspace, as of this checkout. An archived one (v2.7) is marked "archived": True, and
+    left out when `archived` is False."""
     out = []
-    for path in sorted(base.iterdir()) if base.is_dir() else []:
-        state = read_state(cfg, path / "state.json")
-        if state:
-            out.append(state)
+    for base, mark in ((paths.intents_dir(cfg), False), (paths.archive_dir(cfg), True)):
+        if mark and not archived:
+            continue
+        for path in sorted(base.iterdir()) if base.is_dir() else []:
+            state = read_state(cfg, path / "state.json")
+            if state:
+                if mark:
+                    state["archived"] = True
+                out.append(state)
     return out
