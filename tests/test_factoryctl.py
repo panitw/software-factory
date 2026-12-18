@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "skills" / "factory"))
 
 from factoryctl import config as cfgmod  # noqa: E402
 from factoryctl.cli import main  # noqa: E402
-from factoryctl import gitutil, mdhtml, openapi  # noqa: E402
+from factoryctl import gitutil, mdhtml, openapi, techrecord  # noqa: E402
 from factoryctl.trail import readiness_problems  # noqa: E402
 from factoryctl.util import ConfigError, glob_to_regex  # noqa: E402
 
@@ -950,6 +950,9 @@ class LifecycleTests(TempCase):
             state_file.write_text(json.dumps(state))
             w.write("delivery.md", f"# Delivery Record {iid}\n", iid)
             self.assertEqual(w.run("publish", "local", iid)["state"], "published")
+            parent_page = (w.ws / "published" / "PAY" / "intents" / "PAY-1.md").read_text()
+            # the Child Intent being published is still `merged` while its pages are built: shown as published
+            self.assertRegex(parent_page, rf"- \[{re.escape(iid)} · [^\]]+\]\({re.escape(iid)}\.md\) \(published\)")
             expected = "broken-down" if iid == "PAY-1.1" else "published"
             self.assertEqual(w.run("status", "PAY-1")["state"], expected)
         self.assertTrue((w.ws / "stories" / "PAY-1.PAY-1.2.delivery.md").exists())
@@ -1581,24 +1584,32 @@ class TechnicalRecordTests(TempCase):
         self.assertEqual([p["key"] for p in planned["pages"]["PAY"]],
                          ["architecture", "er", "apis", "api:pay-api", "api:pay-api:/payments", "intents", "intent:PAY-1"])
         self.assertIn("not written yet", w.run("publish", "mark", "PAY-1", "confluence:PAY", "ok", ok=False)["error"])
-        ids = {}
+        ids, order = {}, []
         while True:
             step = w.run("publish", "next", "PAY-1", "PAY")
             if step["done"]:
                 break
-            self.assertIsNone(step["page_id"])
+            order.append(step["key"])
+            self.assertEqual(step["page_id"], ids.get(step["key"]))  # a page written again is updated in place
             parent = {"architecture": "100", "er": "100", "apis": "100", "intents": "100",
                       "api:pay-api": ids.get("apis"), "api:pay-api:/payments": ids.get("api:pay-api"),
                       "intent:PAY-1": ids.get("intents")}[step["key"]]
             self.assertEqual(step["parent_id"], parent)
-            if step["key"] == "architecture":
+            intent_link = f'href="https://example.atlassian.net/wiki/pages/viewpage.action?pageId={ids.get("intent:PAY-1")}"'
+            if step["key"] == "architecture" and "intent:PAY-1" not in ids:
                 self.assertIn('data-extension-key="app-1/env-1/static/mermaid-diagram"', step["html"])
                 self.assertIn("&quot;index&quot;:0", step["html"])
                 self.assertIn('<code class="language-mermaid">flowchart LR', step["html"])
                 self.assertIn('<div data-type="panel-info">', step["html"])
                 self.assertNotIn("<a href", step["html"])  # the Intent's page has no page ID yet
-            ids[step["key"]] = str(200 + len(ids))
+            elif step["key"] in ids:  # written again, now that every page it links to exists
+                self.assertNotIn("pageId=None", step["html"])
+                if step["key"] in ("architecture", "intents"):
+                    self.assertIn(intent_link, step["html"])
+            ids.setdefault(step["key"], str(200 + len(ids)))
             w.run("publish", "page", "PAY-1", "PAY", step["key"], "--page-id", ids[step["key"]])
+        self.assertEqual(order, ["architecture", "er", "apis", "api:pay-api", "api:pay-api:/payments", "intents",
+                                 "intent:PAY-1", "architecture", "apis", "api:pay-api", "intents"])
         self.assertIn("already the page of", w.run("publish", "page", "PAY-1", "PAY", "er", "--page-id",
                                                     ids["architecture"], ok=False)["error"])
         w.run("publish", "mark", "PAY-1", "confluence:PAY", "ok")
@@ -3189,6 +3200,18 @@ class UnitTests(unittest.TestCase):
         self.assertIn("<ul><li><p>one [tr:PAY|er]x</p><ul><li><p>two</p></li></ul></li></ul>", out)
         self.assertIn("<td><p>1 | 2</p></td><td><p>snake_case_name</p></td>", out)
         self.assertIn('<details><summary>Spec</summary><pre><code class="language-yaml">a: 1</code></pre></details>', out)
+        # v2.7.1: a Technical Record link stays whole in a table cell, and a list right after a line is a list
+        row = f"| 2026-12-02 | {techrecord.link('PAY', 'intent:PAY-1', 'PAY-1')} | Retry | [PR](https://x/1) |"
+        out = mdhtml.render(f"| Date | Intent | Delivery | Pull requests |\n|---|---|---|---|\n{row}\n",
+                            link=lambda href, label: f"[{href}]{label}")
+        self.assertIn("<td><p>[tr:PAY/intent:PAY-1]PAY-1</p></td><td><p>Retry</p></td><td><p>[https://x/1]PR</p></td>", out)
+        self.assertEqual([m.groups() for m in techrecord.LINK_RE.finditer("[a](tr:PAY/api:x:/p) [b](tr:PAY|er)")],
+                         [("PAY", "api:x:/p"), ("PAY", "er")])  # the form before v2.7.1 is still read
+        self.assertEqual(mdhtml.render("**Rejected.**\n- one\n- two\n"),
+                         "<p><strong>Rejected.</strong></p><ul><li><p>one</p></li><li><p>two</p></li></ul>")
+        self.assertEqual(mdhtml.render("Steps:\n1. one\n2. two\n"),
+                         "<p>Steps:</p><ol start=\"1\"><li><p>one</p></li><li><p>two</p></li></ol>")
+        self.assertEqual(mdhtml.render("A line that wraps at\n12. and goes on\n"), "<p>A line that wraps at 12. and goes on</p>")
 
     def test_status_counts_open_questions_per_role(self):
         tmp = tempfile.TemporaryDirectory()

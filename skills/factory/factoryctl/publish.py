@@ -132,9 +132,10 @@ def plan(trail: Trail) -> dict[str, Any]:
         built = techrecord.build(trail, app, ledger, merged)
         techrecord.save_ledger(cfg, app, ledger)
         techrecord.save_manifest(cfg, iid, app, kind, built)
-        written = ledger["pages"][kind]
         pages[app] = [{"key": p.key, "title": p.title, "parent": p.parent,
-                       "action": "unchanged" if written.get(p.key, {}).get("digest") == p.digest else "write"}
+                       "action": "write" if techrecord.needs_write(p, lambda a: ledgers[a] if a in ledgers else
+                                                                   techrecord.load_ledger(cfg, a), app, kind)
+                       else "unchanged"}
                       for p in built]
         record["targets"][target]["pages"] = sum(1 for p in pages[app] if p["action"] == "write")
     write_json(trail.file("publish.json"), record)
@@ -150,10 +151,15 @@ def _in_ledger(cfg, app: str, iid: str, n: int) -> bool:
 
 
 def _pending(trail: Trail, app: str, kind: str) -> list[techrecord.Page]:
+    """The pages still to write, in the plan's order (parents first). A page written while a page it links to had no
+    page yet is written again once every new or changed page is written, so its links resolve and it is written again
+    at most once (v2.7.1)."""
     cfg = trail.cfg
-    ledger = techrecord.load_ledger(cfg, app)
-    written = ledger["pages"][kind]
-    return [p for p in techrecord.load_manifest(cfg, trail.id, app) if written.get(p.key, {}).get("digest") != p.digest]
+    ledgers = _ledgers(cfg)
+    pending = [p for p in techrecord.load_manifest(cfg, trail.id, app) if techrecord.needs_write(p, ledgers, app, kind)]
+    written = ledgers(app)["pages"][kind]
+    changed = [p for p in pending if written.get(p.key, {}).get("digest") != p.digest]
+    return changed or pending
 
 
 def _ledgers(cfg) -> Any:
@@ -223,6 +229,10 @@ def record_page(trail: Trail, app: str, key: str, page_id: str) -> dict[str, Any
         raise FactoryError(f"page {page_id} is already the page of {taken!r}; a page holds one part of the Technical Record")
     ledger["pages"]["confluence"][key] = {"id": page_id, "title": page.title, "digest": page.digest,
                                           "intent": trail.id, "at": now()}
+    others = _ledgers(cfg)
+    links = techrecord.unresolved(page.markdown, lambda a: ledger if a == app else others(a))
+    if links:
+        ledger["pages"]["confluence"][key]["unresolved"] = links
     techrecord.save_ledger(cfg, app, ledger)
     commits.commit_paths(cfg, [techrecord.ledger_file(cfg, app)], f"{trail.id}: {app} page {page.title}")
     left = len(_pending(trail, app, "confluence"))
