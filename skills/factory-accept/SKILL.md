@@ -93,7 +93,7 @@ Run `factoryctl pr status <ID>`. If every PR has merged, the state becomes `merg
    3. Run `factoryctl publish page <ID> <APP> <key> --page-id <the page's ID>`, then go back to step 1.
    4. Run `factoryctl publish mark <ID> confluence:<APP> ok`. It is refused while a page isn't recorded. If a write fails, run `factoryctl publish mark <ID> confluence:<APP> failed --detail "<error>"`; running this stage again continues from the pages not yet recorded.
 
-   Pages unchanged since they were last written are skipped, so most API pages aren't rewritten. Links to a page that has no ID yet are plain text until a later Publish.
+   Pages unchanged since they were last written are skipped, so most API pages aren't rewritten. A page written before a page it links to has an ID comes back from `publish next` once every new page is written, with the link in place: write it again as step 2 says (its `page_id` is set).
 6. **Report.** When every target is `ok`, the Intent becomes `published`. A parent becomes `published` when all its Child Intents are. Report what was written. If any target failed, say which; running this stage again retries only those. When every target is `ok`, merge the Intent Branch, below.
 
 ### `published`: merge the Intent Branch

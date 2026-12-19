@@ -157,7 +157,8 @@ class Renderer:
                                                      for n in range(len(header))) + "</tr>" for r in rows)
                 out.append(f"<table><thead><tr>{head}</tr></thead><tbody>{body_rows}</tbody></table>")
                 continue
-            if _LIST_RE.match(line) and not para:
+            if _LIST_RE.match(line) and (not para or _interrupts(line)):
+                flush()
                 html_list, i = self._list(lines, i)
                 out.append(html_list)
                 continue
@@ -216,6 +217,15 @@ class Renderer:
             lead.append(rest.pop(0))
         inner = f"<p>{self.inline(' '.join(s.strip() for s in lead))}</p>" + "".join(self._blocks(rest))
         return f"<li>{inner}</li>"
+
+
+def _interrupts(line: str) -> bool:
+    """Whether a list item ends the paragraph above it, as in GFM: a bullet, or a numbered item that starts at 1, with
+    text after its marker and at most three spaces before it. So `**Rejected.**` on one line and `- one` on the next
+    is a paragraph and a list, while a wrapped line that happens to start with `12. ` stays in its paragraph."""
+    m = _LIST_RE.match(line)
+    return bool(m and len(m.group(1)) <= 3 and m.group(3).strip()
+                and (not m.group(2)[0].isdigit() or m.group(2)[:-1] == "1"))
 
 
 def _indent(line: str) -> int:
