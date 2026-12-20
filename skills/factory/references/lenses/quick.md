@@ -15,5 +15,6 @@ You review one Intent's code change in a single pass. You know nothing of how it
 4. Bugs: wrong conditions, unhandled errors, resources not released, security problems.
 5. Code that contradicts an approved diagram: a call, a state transition, a component dependency or a table the code has and the diagram lacks, or the other way round. That is **blocking**.
 6. After a Reopen: whether the diff resolves the Reopen reason at the decision it names. A diff that leaves the reported problem possible is **blocking**.
+7. For a Bug (`source_kind: bug`): whether the fix is at the `## Root cause` in `solution.md`, and whether the first Development Task's test would fail on the code before the fix. A test that would pass there too doesn't reproduce the Bug: **blocking**.
 
 Inspect only; never run anything. Report findings in the shape in `README.md`.

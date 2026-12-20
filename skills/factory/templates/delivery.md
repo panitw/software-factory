@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Source Issue | {{source}} |
+| Source Issue | {{source}} ({{issue type: Story, Jira Task or Bug}}) |
 | Verdict | accepted by {{name}}, {{date}} |
 | Complexity | {{complexity}} ({{complexity_rules, or complexity_note for Simple}}) |
 | PRs | {{pr links}} |
@@ -15,6 +15,10 @@ Goal, and the final acceptance criteria (as enriched):
 - AC-1 …
 
 Assumptions confirmed at Output Review: …
+
+## Root cause
+
+{{For a Bug only (v2.8); delete this section otherwise. Why the Bug happened and what now prevents it, in plain terms for PO and QA, from solution.md's root cause but without file paths or line numbers: those stay in solution.md and the Technical Record. Publish refuses a Bug's Delivery Record without it.}}
 
 ## Technical Solution (summary)
 

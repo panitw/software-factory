@@ -35,6 +35,19 @@ An **Intent** passes Intent Verification only when every item below is `OK`, `AS
 | 13 | Contradictions | Description, AC, comments and attachments agree. A later comment doesn't silently override the AC | Everything above | BLOCKER; quote both sides |
 | 14 | Unreadable inputs | Every referenced link and attachment was opened and read | Your own gathering log | CLARIFY (BLOCKER if it's the spec or BRS itself) |
 
+## Items for a Bug
+
+A **Bug** is checked against items 1–14 and these too (v2.8). QA raised the Bug, so QA owns all four. Items B1, B2 and B3 can **never** be `ASSUMED`, and B1 is never `N/A`: a Bug always comes from testing a Story. The helper refuses `verified` for a Bug while any of them has no status.
+
+| # | Item | Ready when… | Usually settled by | Severity if missing |
+|---|---|---|---|---|
+| B1 | Tested story | The Story (or Jira Task) whose testing found the Bug is known. It is a linked issue of either type, whatever the link type, or the Story a linked QA Task tests. Name every one you find; ask if it isn't clear which | Issue links; for a markdown Bug, its `tested` front matter | BLOCKER; propose the likeliest Story under the same Epic |
+| B2 | Reproduce steps | Someone could follow them and see the Bug: where it starts (the screen or menu, or the API method and path), the data used (user, record, input values), the steps in order, and the environment | Steps to reproduce, test data, the environment field; the code, for which screen or method is meant | BLOCKER |
+| B3 | Expected result | What should happen is an observable outcome ("Task IDs listed newest first"). "As the requirement says" or "works correctly" passes only when B1's Story has the acceptance criterion that says it: cite it | Expected result, the tested Story's acceptance criteria | BLOCKER |
+| B4 | Evidence | At least one artifact shows the actual result: a screenshot, a request and response, a log or an output file. It is saved in `attachments/` and `source.md` says what it shows. One you can't open is item 14 | Attachments, Actual result | CLARIFY: QA may answer that there is none and the steps reproduce it, which settles it. BLOCKER if the actual result isn't written down either |
+
+The Bug's expected result must agree with the tested Story's acceptance criteria. If it doesn't, that is item 13, for the PO.
+
 ## Check the code before asking anyone
 
 Settle **facts** from the code and the KBs, with a `repo/path:line` or page citation. "Which table stores the vendor status?" is a code search, not a question for the PO. Ask people only about **intent**, meaning what *should* happen.
@@ -43,10 +56,10 @@ Settle **facts** from the code and the KBs, with a `repo/path:line` or page cita
 
 | Role | Typically owns items |
 |---|---|
-| PO | 1, 2, 3, 7, 13, and 10 for *who may* do something (permissions, PII rules) |
+| PO | 1, 2 (QA's for a Bug), 3, 7, 13, and 10 for *who may* do something (permissions, PII rules) |
 | BA | 11, and 7 when a BRS exists |
 | DEV | 4, 5, 6, 9, and 10 for performance and audit mechanics |
-| QA | 8, 12 |
+| QA | 8, 12, and for a Bug 2, B1, B2, B3 and B4 |
 
 ## Writing a good question
 

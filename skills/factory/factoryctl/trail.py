@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import commits, dfd, erd, escalations, frontmatter, gitutil, housekeeping, intentbranch, mapping, paths
-from .config import Config, missing_gate_kinds
+from .config import KINDS, Config, missing_gate_kinds
 from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, today, write_json
 
 STATES = [
@@ -37,7 +37,11 @@ WAITING = {
 }
 
 READINESS_STATUSES = {"OK", "ASSUMED", "GAP-CLARIFY", "GAP-BLOCKER", "N/A"}
-NO_ASSUMPTION_ITEMS = ("acceptance criteria", "business rules")
+NO_ASSUMPTION_ITEMS = ("acceptance criteria", "business rules", "tested story", "reproduce steps", "expected result")
+# Items that always apply to a Bug, so never N/A: a Bug always comes from testing a Story (v2.8).
+NO_NA_BUG_ITEMS = ("tested story",)
+# The Definition of Ready items only a Bug is checked against (v2.8): the checklist's rows numbered B1, B2, …
+BUG_ITEM_RE = re.compile(r"B\d+")
 SEVERITIES = ("blocking", "advisory")
 # Triage routes (spec §9 build): fix it now, offer it to the PO, or take it to the DEV.
 ROUTES = ("patch", "defer", "intent-gap", "bad-plan")
@@ -98,23 +102,52 @@ class Trail:
         return self.dir / name
 
     # --- creation -------------------------------------------------------
-    def create(self, kind: str, title: str, source: str) -> dict[str, Any]:
+    def create(self, kind: str, title: str, source: str, issue_type: str = "") -> dict[str, Any]:
         if self.exists():
             raise FactoryError(f"Intent {self.id} already exists; to work on it, run 'factoryctl intent checkout {self.id}'")
-        if kind not in ("story", "jira-task"):
-            raise FactoryError("--kind must be 'story' or 'jira-task'")
         if not title.strip():
             raise FactoryError("--title must not be empty")
         if "." in self.id:
             raise FactoryError(f"{self.id} looks like a Child Intent; those are created from the parent's "
                                "approved breakdown.md (intent advance <parent> broken-down --by dev)")
         source_type, source_ref = self._classify_source(source or self.id)
-        state = self._new_state(kind, title.strip(), source_ref, source_type, None, [], "created")
+        kind = self._kind(kind, issue_type.strip(), source_type, source_ref)
+        state = self._new_state(kind, title.strip(), source_ref, source_type, None, [], "created",
+                                issue_type.strip())
         if intentbranch.active(self.cfg):
             self._start_branch(state)
         self.save(state)
         commits.commit_trails(self.cfg, [self.id], f"{self.id}: created (gathered)")
         return state
+
+    def _kind(self, kind: str, issue_type: str, source_type: str, source_ref: str) -> str:
+        """The kind of Source Issue (v2.8): a Jira issue's comes from its issue type and [sources]
+        jira_issue_types, which refuses any other type; a markdown issue's from its `issue_type` front matter."""
+        if kind and kind not in KINDS:
+            raise FactoryError(f"--kind must be one of {', '.join(KINDS)}")
+        if issue_type:
+            if source_type != "jira":
+                raise FactoryError("--issue-type is for a Jira Source Issue; a markdown one says it in its front matter")
+            found = self.cfg.issue_kind(issue_type)
+            if not found:
+                named = ", ".join(f"{n} ({k})" for n, k in self.cfg.get("sources", "jira_issue_types").items())
+                raise FactoryError(f"a Jira {issue_type!r} isn't a Source Issue in this workspace, which takes {named}. "
+                                   f"To take it, add it to [sources] jira_issue_types, such as {issue_type} = \"story\"")
+            if kind and kind != found:
+                raise FactoryError(f"--kind {kind} doesn't match a Jira {issue_type!r}, which is a {found} here")
+            return found
+        if source_type == "markdown":
+            path = Path(source_ref) if Path(source_ref).is_absolute() else self.cfg.root / source_ref
+            meta, _ = frontmatter.parse(path.read_text(encoding="utf-8"))
+            declared = meta.get("issue_type", "").strip().lower() or "story"
+            if declared not in ("story", "bug"):
+                raise FactoryError(f"{source_ref}: issue_type {declared!r} must be story or bug")
+            if kind and kind != declared:
+                raise FactoryError(f"--kind {kind} doesn't match {source_ref}, whose issue_type is {declared}")
+            return declared
+        if not kind:
+            raise FactoryError("give --issue-type: the Jira issue type, as Jira names it (or --kind)")
+        return kind
 
     def _start_branch(self, state: dict[str, Any], start: str | None = None) -> None:
         """Create the Intent's branch in the workspace and switch to it (ADR-0012): never a second one for an
@@ -131,9 +164,9 @@ class Trail:
         state["workspace_branch"] = name
 
     def _new_state(self, kind: str, title: str, source: str, source_type: str, parent: str | None,
-                   depends_on: list[str], note: str) -> dict[str, Any]:
+                   depends_on: list[str], note: str, issue_type: str = "") -> dict[str, Any]:
         return {
-            "id": self.id, "kind": kind, "title": title, "state": "gathered",
+            "id": self.id, "kind": kind, "issue_type": issue_type, "title": title, "state": "gathered",
             "source": source, "source_type": source_type, "parent": parent, "children": [],
             "depends_on": depends_on, "complexity": None, "repos": {}, "review_rounds": 0, "last_review": None,
             "repair_rounds": 0, "gate_runs": 0, "rejections": 0, "verdict": None,
@@ -150,7 +183,8 @@ class Trail:
         for row in rows:
             child = Trail(self.cfg, row["id"], anywhere=True)  # on the parent's branch; its own comes at checkout
             child.save(child._new_state(state["kind"], row["title"], state["source"], state["source_type"],
-                                        self.id, row["depends_on"], f"created from {self.id} breakdown.md"))
+                                        self.id, row["depends_on"], f"created from {self.id} breakdown.md",
+                                        state.get("issue_type", "")))
             if self.file("source.md").exists():
                 shutil.copyfile(self.file("source.md"), child.file("source.md"))
             created.append(row["id"])
@@ -347,6 +381,9 @@ class Trail:
         state = self.load()
         if state["state"] != "verified":
             raise FactoryError(f"complexity is set while 'verified' (state is '{state['state']}')")
+        if value == "complicated" and state.get("kind") == "bug":
+            raise FactoryError(f"{self.id} is a Bug, and a fix that fires {', '.join(rules)} is new work, not a Bug "
+                               "fix (ADR-0015): it stays 'verified'. Tell the DEV to ask the PO for a Story")
         settled = [r for r in rules if r in PARENT_ONLY_RULES]
         if state.get("parent") and settled:
             raise FactoryError(f"{settled} was settled when {state['parent']} was broken down; a Child Intent is "
@@ -1116,17 +1153,18 @@ def _needs(*files: str) -> Guard:
     return guard
 
 
-def checklist_items(text: str) -> dict[str, str]:
-    """Item number -> name, from the checklist's table rows whose first cell is a number."""
+def checklist_items(text: str, bug: bool = False) -> dict[str, str]:
+    """Item number -> name, from the checklist's table rows whose first cell is a number, and for a Bug also
+    those numbered B1, B2, … (v2.8)."""
     items = {}
     for row in text.splitlines():
         cells = [c.strip() for c in row.strip().strip("|").split("|")] if row.strip().startswith("|") else []
-        if len(cells) >= 2 and cells[0].isdigit():
+        if len(cells) >= 2 and (cells[0].isdigit() or (bug and BUG_ITEM_RE.fullmatch(cells[0]))):
             items[cells[0]] = cells[1]
     return items
 
 
-def readiness_problems(text: str, required: dict[str, str] | None = None) -> list[str]:
+def readiness_problems(text: str, required: dict[str, str] | None = None, bug: bool = False) -> list[str]:
     problems = []
     seen = False
     rated: set[str] = set()
@@ -1144,6 +1182,8 @@ def readiness_problems(text: str, required: dict[str, str] | None = None) -> lis
             problems.append(f"Definition of Ready item '{item}' is {status}")
         if status == "ASSUMED" and any(k in item.lower() for k in NO_ASSUMPTION_ITEMS):
             problems.append(f"'{item}' may not be ASSUMED")
+        if bug and status == "N/A" and any(k in item.lower() for k in NO_NA_BUG_ITEMS):
+            problems.append(f"'{item}' may not be N/A for a Bug: name the Story whose testing found it, or ask QA")
     if not seen:
         problems.append("readiness.md has no Definition of Ready table with statuses")
     for number, name in (required or {}).items():
@@ -1152,23 +1192,24 @@ def readiness_problems(text: str, required: dict[str, str] | None = None) -> lis
     return problems
 
 
-def _readiness(t: "Trail") -> list[str]:
-    required = checklist_items(t.cfg.checklist.read_text(encoding="utf-8")) if t.cfg.checklist.is_file() else {}
-    return readiness_problems(without_history(t.file("readiness.md").read_text(encoding="utf-8")), required)
+def _readiness(t: "Trail", state: dict) -> list[str]:
+    bug = state.get("kind") == "bug"
+    required = checklist_items(t.cfg.checklist.read_text(encoding="utf-8"), bug) if t.cfg.checklist.is_file() else {}
+    return readiness_problems(without_history(t.file("readiness.md").read_text(encoding="utf-8")), required, bug)
 
 
 def _verified(t: Trail, state: dict, by: str) -> list[str]:
     missing = _needs("source.md", "intent.md", "readiness.md")(t, state, by)
     if missing:
         return missing
-    return _readiness(t) + matrix_problems(t)
+    return _readiness(t, state) + matrix_problems(t) + bug_matrix_problems(t, state)
 
 
 def _needs_enrichment(t: Trail, state: dict, by: str) -> list[str]:
     missing = _needs("source.md", "readiness.md", "questions.md")(t, state, by)
     if missing:
         return missing
-    if not _readiness(t):
+    if not _readiness(t, state):
         return ["readiness.md has no gaps; move to 'verified' instead"]
     return []
 
@@ -1515,9 +1556,60 @@ def reopen_problems(t: Trail, state: dict) -> list[str]:
     return problems
 
 
+def _from_source(row: dict[str, str]) -> bool:
+    return row["origin"].split(" ")[0].lower() == "source"
+
+
+def bug_matrix_problems(t: Trail, state: dict) -> list[str]:
+    """A Bug's first Edge-Case Matrix row is the one that reproduces it, as the Bug gives it (Origin `source`)."""
+    if state.get("kind") != "bug":
+        return []
+    rows, problems = _parse_matrix(t)
+    if problems or not rows or _from_source(rows[0]):
+        return []
+    return [f"a Bug's first Edge-Case Matrix row reproduces it, as the Bug gives it: {rows[0]['ec']} has Origin "
+            f"{rows[0]['origin']!r}, not 'source'. Put the reproduce steps as Given and When, and the expected result "
+            "as Then, in the first row"]
+
+
+def root_cause_text(t: Trail) -> str:
+    """The `## Root cause` of solution.md, or '' when there is none."""
+    path = t.file("solution.md")
+    return (_section(without_history(path.read_text(encoding="utf-8")), "Root cause") or "").strip() if path.exists() else ""
+
+
+def bug_problems(t: Trail, state: dict) -> list[str]:
+    """A Bug's design names the root cause in the code, and its first Development Task is the regression test that
+    reproduces it: the first Edge-Case Matrix row (v2.8, ADR-0015)."""
+    if state.get("kind") != "bug":
+        return []
+    problems = []
+    cause = root_cause_text(t)
+    if not cause:
+        problems.append("solution.md needs a '## Root cause' section: why the Bug happens, citing repo/path:line")
+    elif not EVIDENCE_RE.search(cause):
+        problems.append("solution.md '## Root cause' must cite the code at fault as repo/path:line")
+    tasks = read_json(t.file("plan.json"), {}).get("tasks", [])
+    first = tasks[0] if isinstance(tasks, list) and tasks and isinstance(tasks[0], dict) else None
+    rows, _ = _parse_matrix(t)
+    sources = {row["ec"] for row in rows if _from_source(row)}
+    named = first.get("reproduces") if first else None
+    if not (isinstance(named, list) and named and all(isinstance(ec, str) for ec in named)):
+        problems.append("a Bug's first Development Task is the regression test that reproduces it: give it "
+                        "reproduces, a list of the EC-n rows (Origin 'source') its test fails on before the fix, "
+                        "starting with the first row")
+        return problems
+    problems += [f"Development Task {first.get('id')} reproduces {ec}, which is not an Edge-Case Matrix row with "
+                 "Origin 'source'" for ec in named if ec not in sources]
+    if rows and rows[0]["ec"] not in named:
+        problems.append(f"Development Task {first.get('id')} must reproduce {rows[0]['ec']}, the first Edge-Case Matrix "
+                        "row: the one that reproduces the Bug")
+    return problems
+
+
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
-    return (_needs("solution.md")(t, state, by) + t.plan_problems() + reopen_problems(t, state)
-            + change_history_problems(t, state))
+    return (_needs("solution.md")(t, state, by) + t.plan_problems() + bug_problems(t, state)
+            + reopen_problems(t, state) + change_history_problems(t, state))
 
 
 def dev_approval_reason(t: Trail) -> str:

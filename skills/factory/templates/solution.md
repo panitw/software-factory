@@ -4,6 +4,10 @@
 
 {{One paragraph: how the change meets the Goal, and the main choice made.}}
 
+## Root cause
+
+{{For a Bug only (v2.8); delete this section otherwise. Why the Bug happens, citing the code at fault as `repo/path:line`. The helper refuses the solution for a Bug without it.}}
+
 ## Changes per repo
 
 ### {{repo}}
@@ -23,6 +27,8 @@ The tasks themselves are in `plan.json` (`DT-1`, `DT-2`, …), ordered by depend
 | Task | Action | Serves |
 |---|---|---|
 | DT-1 | {{one line}} | AC-1 |
+
+For a Bug, DT-1 is the regression test that reproduces it: in `plan.json` it has `"reproduces": ["EC-n"]`, the matrix rows with Origin `source` its test fails on before the fix.
 
 ## Boundaries
 

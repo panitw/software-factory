@@ -3675,5 +3675,198 @@ class HousekeepingTests(TempCase):
         self.assertIn(".software-factory/intents/_archive/*/attachments/", (w.ws / ".gitignore").read_text())
 
 
+
+BUG_READY = READY + textwrap.dedent("""\
+
+    | # | Item | Status | Evidence |
+    |---|---|---|---|
+    | B1 | Tested story | OK | blocks PAY-1 |
+    | B2 | Reproduce steps | OK | x |
+    | B3 | Expected result | OK | x |
+    | B4 | Evidence | OK | screenshot |
+    """)
+BUG_SOLUTION = "# Solution\n\n## Root cause\n\nThe list is read unsorted at pay-api/src/app.py:2.\n"
+BUG_SYNC = STATUS_SYNC + textwrap.dedent("""\
+
+    [sources.jira_status.Bug]
+    order = ["Open", "Analysis", "Fixing", "CODE REVIEW", "Done"]
+    map = { verified = "Analysis", solution-approved = "Fixing", in-review = "CODE REVIEW" }
+    """)
+
+
+class BugTests(TempCase):
+    """v2.8, ADR-0015: a Bug is a Source Issue of its own kind, fixed as an Intent of its own."""
+
+    def bug(self, w: Workspace, iid: str = "QAM-1") -> dict:
+        return w.run("intent", "new", iid, "--issue-type", "Bug", "--title", "Task IDs not newest first")
+
+    def verified(self, w: Workspace, iid: str = "QAM-1") -> None:
+        self.bug(w, iid)
+        w.write("source.md", "bug", iid)
+        w.write("intent.md", intent_md(iid), iid)
+        w.write("readiness.md", BUG_READY, iid)
+        w.run("intent", "advance", iid, "verified")
+
+    def analysed(self, w: Workspace, iid: str = "QAM-1") -> None:
+        self.verified(w, iid)
+        w.run("intent", "set", iid, "--complexity", "simple")
+        w.write("impact.md", w.impact(), iid)
+        w.run("intent", "advance", iid, "analysed")
+
+    def test_the_issue_type_decides_the_kind_and_other_types_are_refused(self):
+        w = Workspace(self.tmp)
+        created = self.bug(w)
+        self.assertEqual((created["kind"], created["issue_type"]), ("bug", "Bug"))
+        merged = w.merge()
+        self.assertTrue(merged)
+        self.assertEqual(w.run("intent", "new", "VR-2", "--issue-type", "task", "--title", "T")["kind"], "jira-task")
+        w.merge()
+        error = w.run("intent", "new", "VR-3", "--issue-type", "Sub-task", "--title", "T", ok=False)["error"]
+        self.assertIn("a Jira 'Sub-task' isn't a Source Issue in this workspace", error)
+        self.assertIn("add it to [sources] jira_issue_types", error)
+        error = w.run("intent", "new", "VR-3", "--issue-type", "Bug", "--kind", "story", "--title", "T", ok=False)["error"]
+        self.assertIn("--kind story doesn't match a Jira 'Bug'", error)
+        error = w.run("intent", "new", "VR-3", "--title", "T", ok=False)["error"]
+        self.assertIn("give --issue-type", error)
+
+    def test_a_workspace_adds_its_own_issue_types(self):
+        w = Workspace(self.tmp, knowledge='[sources]\njira_issue_types = { Defect = "bug" }\n')
+        self.assertEqual(w.run("intent", "new", "QAM-1", "--issue-type", "Defect", "--title", "T")["kind"], "bug")
+        w.merge()
+        self.assertEqual(w.run("intent", "new", "VR-2", "--issue-type", "Story", "--title", "T")["kind"], "story")
+        w = Workspace(self.tmp / "own", knowledge='[sources]\njira_issue_types = { bug = "story" }\n')
+        self.assertEqual(w.run("intent", "new", "QAM-1", "--issue-type", "Bug", "--title", "T")["kind"], "story")
+        w = Workspace(self.tmp / "bad", knowledge='[sources]\njira_issue_types = { Defect = "defect" }\n')
+        self.assertIn("sources.jira_issue_types.Defect = 'defect' must be one of", w.run("config", "check", ok=False)["error"])
+
+    def test_a_markdown_bug_says_so_in_its_front_matter(self):
+        w = Workspace(self.tmp)
+        path = w.ws / "stories" / "BUG-1.md"
+        path.write_text("---\nstory_key: BUG-1\nissue_type: bug\ntested: [PAY-1]\n---\n## Problem\n")
+        self.assertEqual(w.run("intent", "new", "BUG-1", "--title", "T", "--source", str(path))["kind"], "bug")
+        w.merge()
+        self.assertEqual(w.run("intent", "new", "PAY-1", "--title", "T", "--source", str(w.source))["kind"], "story")
+        w.merge()
+        path.write_text("---\nstory_key: BUG-2\nissue_type: epic\n---\n")
+        error = w.run("intent", "new", "BUG-2", "--title", "T", "--source", str(path), ok=False)["error"]
+        self.assertIn("issue_type 'epic' must be story or bug", error)
+
+    def test_a_bug_is_checked_against_the_bug_items(self):
+        w = Workspace(self.tmp)
+        self.bug(w)
+        w.write("source.md", "bug", "QAM-1")
+        w.write("intent.md", intent_md("QAM-1"), "QAM-1")
+        w.write("readiness.md", READY, "QAM-1")
+        error = w.run("intent", "advance", "QAM-1", "verified", ok=False)["error"]
+        for item in ("B1 Tested story", "B2 Reproduce steps", "B3 Expected result", "B4 Evidence"):
+            self.assertIn(f"'{item}' has no status", error)
+        w.write("readiness.md", BUG_READY.replace("| B2 | Reproduce steps | OK", "| B2 | Reproduce steps | ASSUMED"), "QAM-1")
+        self.assertIn("'B2 Reproduce steps' may not be ASSUMED", w.run("intent", "advance", "QAM-1", "verified", ok=False)["error"])
+        w.write("readiness.md", BUG_READY, "QAM-1")
+        w.write("intent.md", intent_md("QAM-1", rows="| EC-1 | a list | it is shown | AC-1 holds | AC-1 | assumed |\n"),
+                "QAM-1")
+        error = w.run("intent", "advance", "QAM-1", "verified", ok=False)["error"]
+        self.assertIn("a Bug's first Edge-Case Matrix row reproduces it, as the Bug gives it: EC-1 has Origin 'assumed'", error)
+        w.write("intent.md", intent_md("QAM-1", rows="| EC-1 | a list | it is shown | AC-1 holds | AC-1 | assumed |\n"
+                                                      "| EC-2 | steps | followed | AC-1 holds | AC-1 | source |\n"), "QAM-1")
+        self.assertIn("first Edge-Case Matrix row reproduces it", w.run("intent", "advance", "QAM-1", "verified", ok=False)["error"])
+        w.write("readiness.md", BUG_READY.replace("| B1 | Tested story | OK", "| B1 | Tested story | N/A"), "QAM-1")
+        w.write("intent.md", intent_md("QAM-1"), "QAM-1")
+        self.assertIn("'B1 Tested story' may not be N/A for a Bug", w.run("intent", "advance", "QAM-1", "verified", ok=False)["error"])
+        w.write("readiness.md", BUG_READY, "QAM-1")
+        w.run("intent", "advance", "QAM-1", "verified")
+
+    def test_a_story_needs_no_bug_items(self):
+        w = Workspace(self.tmp)
+        w.to_verified()  # READY has no B rows
+        self.assertEqual(w.run("status", "PAY-1")["state"], "verified")
+
+    def test_a_complicated_bug_is_new_work(self):
+        w = Workspace(self.tmp)
+        self.verified(w)
+        error = w.run("intent", "set", "QAM-1", "--complexity", "complicated", "--rule", "new-integration", ok=False)["error"]
+        self.assertIn("a fix that fires new-integration is new work", error)
+        self.assertEqual(w.run("status", "QAM-1")["state"], "verified")
+
+    def test_a_bug_design_names_the_root_cause_and_reproduces_it_first(self):
+        w = Workspace(self.tmp)
+        self.analysed(w)
+        w.write("solution.md", "# Solution\n", "QAM-1")
+        w.plan("QAM-1")
+        error = w.run("intent", "advance", "QAM-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("solution.md needs a '## Root cause' section", error)
+        self.assertIn("a Bug's first Development Task is the regression test", error)
+        w.write("solution.md", "# Solution\n\n## Root cause\n\nThe list is unsorted.\n", "QAM-1")
+        w.plan("QAM-1", tasks=[task(1, reproduces=["EC-9"])])
+        error = w.run("intent", "advance", "QAM-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("'## Root cause' must cite the code at fault as repo/path:line", error)
+        self.assertIn("Development Task DT-1 reproduces EC-9, which is not an Edge-Case Matrix row", error)
+        w.write("solution.md", BUG_SOLUTION, "QAM-1")
+        w.plan("QAM-1", tasks=[task(1, reproduces=[{"row": "EC-1"}])])  # a clear refusal, not a crash
+        error = w.run("intent", "advance", "QAM-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("give it reproduces, a list of the EC-n rows", error)
+        w.write("intent.md", intent_md("QAM-1", acs=("AC-1", "AC-2")), "QAM-1")
+        w.plan("QAM-1", tasks=[task(1, reproduces=["EC-2"], serves=("AC-1", "AC-2"))])
+        error = w.run("intent", "advance", "QAM-1", "solution-proposed", ok=False)["error"]
+        self.assertIn("Development Task DT-1 must reproduce EC-1, the first Edge-Case Matrix row", error)
+        w.write("intent.md", intent_md("QAM-1"), "QAM-1")
+        w.plan("QAM-1", tasks=[task(1, reproduces=["EC-1"])])
+        self.assertEqual(w.run("intent", "advance", "QAM-1", "solution-proposed")["state"], "solution-proposed")
+
+    def test_a_bug_follows_its_own_workflow(self):
+        w = Workspace(self.tmp, knowledge=BUG_SYNC)
+        created = self.bug(w)
+        self.assertNotIn("jira", created)  # nothing is mapped to gathered in the Bug workflow
+        w.write("source.md", "bug", "QAM-1")
+        w.write("intent.md", intent_md("QAM-1"), "QAM-1")
+        w.write("readiness.md", BUG_READY, "QAM-1")
+        self.assertIn("jira: QAM-1 should be 'Analysis'", w.run("intent", "advance", "QAM-1", "verified")["jira"])
+        self.assertEqual(w.run("jira", "plan", "QAM-1", "--current", "Open")["steps"], ["Analysis"])
+        unknown = w.run("jira", "plan", "QAM-1", "--current", "Reject")
+        self.assertEqual(unknown["action"], "unknown")
+        self.assertIn("[sources.jira_status.Bug]", unknown["reason"])
+        w.merge()
+        w.run("intent", "new", "VR-2", "--issue-type", "Story", "--title", "T")  # the main workflow
+        self.assertEqual(w.run("jira", "plan", "VR-2", "--current", "Backlog")["steps"], ["Requirement Analysis"])
+
+    def test_a_workflow_for_an_issue_type_the_workspace_doesnt_take_is_refused(self):
+        w = Workspace(self.tmp, knowledge=BUG_SYNC.replace("[sources.jira_status.Bug]", "[sources.jira_status.Spike]"))
+        error = w.run("config", "check", ok=False)["error"]
+        self.assertIn("sources.jira_status.Spike: 'Spike' is not an issue type in [sources] jira_issue_types", error)
+        only_bugs = "[sources]\ntracker = \"jira\"\n" + BUG_SYNC[BUG_SYNC.index("\n[sources.jira_status.Bug]"):]
+        w = Workspace(self.tmp / "bugs", knowledge=only_bugs)  # Status Sync only for Bugs
+        w.run("config", "check")
+        self.bug(w)
+        w.write("source.md", "bug", "QAM-1")
+        w.write("intent.md", intent_md("QAM-1"), "QAM-1")
+        w.write("readiness.md", BUG_READY, "QAM-1")
+        self.assertIn("jira: QAM-1 should be 'Analysis'", w.run("intent", "advance", "QAM-1", "verified")["jira"])
+
+    def test_a_bug_publishes_its_root_cause(self):
+        w = Workspace(self.tmp)
+        path = w.ws / "stories" / "BUG-1.md"
+        path.write_text("---\nstory_key: BUG-1\nissue_type: bug\ntested: [PAY-1]\n---\n## Problem\n")
+        w.run("intent", "new", "BUG-1", "--title", "Task IDs not newest first", "--source", str(path))
+        state_file = w.trail("BUG-1") / "state.json"
+        state = json.loads(state_file.read_text())
+        sha = git(w.ws / "pay-api", "rev-parse", "HEAD").strip()
+        state.update(state="merged", repos={"pay-api": {"branch": "feature/BUG-1", "base_branch": "main", "base_sha": sha,
+                                                         "pr": "feature/BUG-1 merged into main"}})
+        state_file.write_text(json.dumps(state))
+        w.write("intent.md", "# BUG-1\n\n## Goal\n\nList Task IDs newest first.\n", "BUG-1")
+        w.write("solution.md", BUG_SOLUTION, "BUG-1")
+        w.write("delivery.md", "# Delivery Record BUG-1\n", "BUG-1")
+        error = w.run("publish", "local", "BUG-1", ok=False)["error"]
+        self.assertIn("a Bug's Delivery Record needs a '## Root cause' section", error)
+        w.write("delivery.md", "# Delivery Record BUG-1\n\n## Root cause\n\nUnsorted read.\n", "BUG-1")
+        self.assertEqual(w.run("publish", "local", "BUG-1")["state"], "published")
+        record = w.ws / "published" / "PAY"
+        page = (record / "intents" / "BUG-1.md").read_text()
+        for part in ("# BUG-1 · Bug · Task IDs not newest first", "(Bug)", "## Root cause",
+                     "The list is read unsorted at pay-api/src/app.py:2."):
+            self.assertIn(part, page)
+        self.assertIn("BUG-1 · Bug · Task IDs not newest first", (record / "intents" / "index.md").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

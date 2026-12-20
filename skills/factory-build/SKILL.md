@@ -47,6 +47,8 @@ Load **every** entry in `factory.toml` `[knowledge] tech_gov`, which is a list. 
 
 The Development Tasks are already in `plan.json`: design wrote them, and the DEV approved them with the Technical Solution. Don't add, split, merge or reword them. If a Development Task can't be done as written, that's a `bad-plan`: record it as a Finding, triage and escalate it (step 4).
 
+**A Bug's regression test that passes** on the code before the fix (v2.8) means the Bug isn't reproduced, or the root cause is wrong. That's a `bad-plan`: record it as a blocking Finding with what the test showed, triage and escalate it. The DEV decides whether design looks again or QA checks the Bug, which may end with QA rejecting it as not reproducible.
+
 Run `factoryctl plan check <ID>`, then `factoryctl branch create <ID>`. That switches each plan repo to the Intent branch, started from the latest Base Branch (fetched from `origin` when the repo has one), and moves the Intent to `building`. If it refuses because the fetch failed or the local Base Branch has unpushed commits, show the DEV its message and stop. Never push, reset or discard their commits yourself.
 
 **Drift.** `branch create` also refuses, creating no branch, when files cited in `impact.md` or `solution.md` changed on the Base Branch after design read them (the commits in `impact.md` `## Read at`). The approved solution may rest on code that has since moved. Show the DEV the list and stop:
@@ -68,6 +70,8 @@ You coordinate; you don't write the code. The approved trail is the whole hand-o
 > 2. Copy any repo-bound Design Artifact (`design/api/<repo>/…`) into that repo at its `api_spec` path, with the task that implements it.
 > 3. Commit in each repo you changed: `<ID>: <task title> [DT-n]`.
 > 4. Set the task's `status` to `done` in `plan.json`. Change nothing else in the trail.
+>
+> A task with `reproduces` is a regression test: write only the test, run it, and check that it fails on the code as it is, for the reason the Edge-Case Matrix rows it names give, before you commit it. If it passes, stop and say so.
 >
 > If a Development Task can't be done as written, stop and say which one and why. Never push. Report the commits you made.
 

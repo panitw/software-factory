@@ -14,11 +14,18 @@ tracker = "markdown"                     # jira | markdown
 # atlassian_site = "your-site.atlassian.net"  # needed for Jira or Confluence; /factory init helps you choose
 # jira_ac_field = "Acceptance Criteria"  # display name of your Jira acceptance-criteria field, if any
 # jira_reopen_status = "In Progress"     # the status Reopen moves the issue to (ADR-0008); unset: comment only
+# The Jira issue types taken as Source Issues (v2.8): Story = "story", Task = "jira-task" and Bug = "bug" by default.
+# Add your own, or change a default's kind; a Jira issue of any other type is refused.
+# jira_issue_types = { Defect = "bug", Improvement = "story" }
 
 # Status Sync (ADR-0013): move each Jira Source Issue forward to the status mapped to its Intent's state. Off unless set.
 # [sources.jira_status]
 # order = ["Backlog", "Requirement Analysis", "Ready for Dev", "In Progress", "CODE REVIEW", "Done"]  # the workflow, in order
 # map = { gathered = "Requirement Analysis", verified = "Ready for Dev", solution-approved = "In Progress", in-review = "CODE REVIEW" }
+# An issue type with a workflow of its own gets its own table (v2.8); any other type uses the one above.
+# [sources.jira_status.Bug]
+# order = ["Open", "Analysis", "Fixing", "CODE REVIEW", "Ready to Test", "SIT Testing", "Done"]
+# map = { verified = "Analysis", solution-approved = "Fixing", in-review = "CODE REVIEW" }
 
 [knowledge]
 tech_gov = [
