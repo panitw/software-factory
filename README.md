@@ -1,4 +1,4 @@
-# Software Factory v2.7: the Development Loop as agent skills
+# Software Factory v2.8: the Development Loop as agent skills
 
 Software Factory takes each Story or Jira Task (a **Source Issue**) through the Development Loop to merged code, and records the result in Jira and Confluence. AI does the work at every stage. People decide only at fixed points: answering questions, approving the solution, the Output Review Verdict, merging PRs and saying yes to Publish.
 
@@ -7,7 +7,7 @@ Source Issue ─▶ intake ─▶ scope ─▶ design ─▶ build ─▶ accept
 ```
 
 - **Vocabulary:** [GLOSSARY.md](GLOSSARY.md).
-- **Design:** [docs/spec/v2.7-development-loop.md](docs/spec/v2.7-development-loop.md).
+- **Design:** [docs/spec/v2.8-development-loop.md](docs/spec/v2.8-development-loop.md).
 - **Decisions:** [docs/adr/](docs/adr/).
 - **Pre-development** (Brainstorming → BRS → Stories) lives in Prologue, a separate app ([ADR-0002](docs/adr/0002-pre-development-lives-in-prologue.md)). The factory reads Prologue's Story format, as a markdown file or a Jira issue.
 - **History:** v0.3 replaced the v0.2 engine (Codex in Docker) with these skills ([ADR-0001](docs/adr/0001-replace-v02-engine-with-skills.md)).
@@ -94,7 +94,7 @@ Run `/factory` inside a Factory Workspace:
 ```
 /factory init [--deep]                 check this machine and workspace, and set up what's missing
 /factory add-app PAY                   add an App's repos
-/factory PAY-123 [PAY-124 …]           start or resume (Story paths work too: stories/PAY-1.md)
+/factory PAY-123 [PAY-201 …]           start or resume a Story, Task or Bug (paths work too: stories/PAY-1.md)
 /factory epic PAY-100                  every issue in the epic, in Jira rank order
 /factory PAY-123 <reply>               answer questions, approve, or ask for changes ("approved")
 /factory PAY-123 accept | reject: <reason>
@@ -107,6 +107,7 @@ Run `/factory` inside a Factory Workspace:
 - **Plain language works too.** If a request is ambiguous, the factory asks first.
 - **It keeps going** until an Intent waits on a person, then says who it waits on and what comes next.
 - **Every call checks** whether accepted PRs have merged, and offers to publish them.
+- **A Bug is an Intent of its own** (v2.8). It is checked for the Story whose testing found it, clear reproduce steps, an expected result and evidence, then designed from its root cause and built regression test first.
 
 ## Try the demo
 
@@ -120,7 +121,7 @@ claude
 > /factory stories/PAY-1.md stories/PAY-2.md
 ```
 
-[docs/walkthrough.md](docs/walkthrough.md) takes the demo Stories from a markdown file to `published`. It is a manual walkthrough of the skills, not automated proof that the AI behaves correctly.
+[docs/walkthrough.md](docs/walkthrough.md) takes the demo Stories from a markdown file to `published`. Once PAY-1 is published, `stories/BUG-1.md` is a Bug to try against it. It is a manual walkthrough of the skills, not automated proof that the AI behaves correctly.
 
 ## How it works
 

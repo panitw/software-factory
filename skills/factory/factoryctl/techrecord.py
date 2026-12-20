@@ -26,8 +26,8 @@ from typing import Any, Callable
 
 from . import gitutil, mapping, mdhtml, openapi
 from .config import Config
-from .trail import (Trail, _section, all_intents, cycle, diagram_kind, field_mappings, latest_reopen, section_table,
-                    short_reason, without_history)
+from .trail import (Trail, _section, all_intents, cycle, diagram_kind, field_mappings, latest_reopen, root_cause_text,
+                    section_table, short_reason, without_history)
 from .util import FactoryError, read_json, today, write_json, write_text
 
 APP_DIAGRAMS = ("component", "er")
@@ -230,6 +230,8 @@ def apply_delivery(trail: Trail, ledger: dict[str, Any], app: str, date: str, ev
     known = cur["intents"].get(iid, {})
     cur["intents"][iid] = {"title": state["title"], "parent": state.get("parent"), "apps": apps_of(cfg, state),
                            "date": known.get("date") or date, "children": known.get("children", [])}
+    if state.get("kind") == "bug":
+        cur["intents"][iid]["kind"] = "bug"
     if state.get("parent"):
         parent = Trail(cfg, state["parent"]).load()
         p = cur["intents"].get(parent["id"], {})
@@ -377,15 +379,20 @@ def nest(text: str, depth: int) -> str:
     return "\n".join(out).strip("\n")
 
 
+def _named(iid: str, info: dict[str, Any]) -> str:
+    """An Intent as readers see it: a Bug says so, so a fix reads apart from new behaviour (v2.8)."""
+    return f"{iid} · " + ("Bug · " if info.get("kind") == "bug" else "") + info.get("title", "")
+
+
 def intent_label(cur: dict[str, Any], iid: str) -> str:
     info = cur["intents"].get(iid)
-    return f"{iid} · {info['title']}" if info else iid
+    return _named(iid, info) if info else iid
 
 
 def intent_title(cur: dict[str, Any], app: str, iid: str) -> str:
     info = cur["intents"].get(iid, {})
     multi = len(info.get("apps", [])) > 1
-    return _title(f"{iid} · {info.get('title', '')}" + (f" · {app}" if multi else ""))
+    return _title(_named(iid, info) + (f" · {app}" if multi else ""))
 
 
 def _by(app: str, cur: dict[str, Any], item: dict[str, Any]) -> str:
@@ -625,10 +632,16 @@ def _goal(trail: Trail) -> str:
 
 
 def _source_line(cfg: Config, state: dict[str, Any]) -> str:
+    kind = " (Bug)" if state.get("kind") == "bug" else ""
     if state["source_type"] == "jira":
         site = re.sub(r"^https?://", "", cfg.get("sources", "atlassian_site")).strip("/")
-        return f"[{state['source']}](https://{site}/browse/{state['source']})" if site else state["source"]
-    return f"`{state['source']}`"
+        return (f"[{state['source']}](https://{site}/browse/{state['source']})" if site else state["source"]) + kind
+    return f"`{state['source']}`" + kind
+
+
+def root_cause(trail: Trail) -> str:
+    """A Bug's root cause, from solution.md: '' for any other Intent, or when there is none."""
+    return root_cause_text(trail) if trail.load().get("kind") == "bug" else ""
 
 
 def _parent_page(cfg: Config, app: str, parent: str, cur: dict[str, Any]) -> str:
@@ -661,6 +674,9 @@ def _intent_page(trail: Trail, app: str, cur: dict[str, Any]) -> str:
     out.append("- Apps: " + ", ".join(a if a == app else link(a, f"intent:{iid}", a) for a in apps))
     if state.get("parent"):
         out.append(f"- Part of {link(app, 'intent:' + state['parent'], intent_label(cur, state['parent']))}")
+    cause = root_cause(trail)
+    if cause:
+        out += ["", "## Root cause", "", nest(cause, 1)]
     changes = what_changed(trail)
     files = diagrams(trail)
     for kind, heading in (("component", "Component diagram"), ("er", "ER diagram")):

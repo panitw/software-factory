@@ -9,7 +9,7 @@ The stages before any Story reaches developers: Brainstorming, BRS, Solution & A
 _Avoid_: Upstream, discovery phase
 
 **Development Loop**:
-The stages that take one published **Story** to accepted software: from Input Gathering through Output Review.
+The stages that take one **Source Issue** to accepted software: from Input Gathering through Output Review.
 _Avoid_: Dev pipeline, delivery phase
 
 **Hand-off**:
@@ -34,14 +34,18 @@ The Business Requirements Specification of an **Initiative**, signed off by the 
 A business-facing grouping of **Stories** within an **Initiative**.
 
 **Story**:
-A business-facing unit of requested behaviour, published to Jira or as a markdown file; the input to the **Development Loop**.
+A business-facing unit of requested behaviour, published to Jira or as a markdown file; the usual input to the **Development Loop**.
 _Avoid_: Ticket, requirement
 
 **Jira Task**:
 A Jira issue of type Task, usually under a large **Story**, scoped to a smaller piece of work.
 
+**Bug**:
+A **Source Issue** raised by testing a **Story** already deployed for testing, that reports behaviour differing from what was expected; in Jira, usually an issue of type Bug. It is fixed as an **Intent** of its own against the latest merged code, independent of whichever Intent delivered the behaviour, never as a **Reopen** or a **Finding** of it.
+_Avoid_: Defect, incident, issue (alone)
+
 **Source Issue**:
-The **Story** or **Jira Task**, from Jira or a markdown file, that one **Intent** is gathered from.
+The **Story**, **Jira Task** or **Bug**, from Jira or a markdown file, that one **Intent** is gathered from. A Jira issue type the workspace hasn't named as one of these is not a Source Issue.
 _Avoid_: Ticket, input
 
 **Status Sync**:
@@ -156,14 +160,14 @@ The table that shows, for one API method, which table column each request and re
 _Avoid_: API field mapping, data mapping, dev reference
 
 **Delivery Record**:
-The permanent summary of an accepted **Intent**, written to its **Story**.
+The permanent summary of an accepted **Intent**, written to its **Source Issue**.
 
 **Technical Record**:
 The tree of pages under one **App**'s chosen root page that shows the App as built: its current architecture, its current ER diagram, a page per API path, and a page per **Intent** that changed it. The factory regenerates every page below the root; the root page and its text belong to people.
 _Avoid_: Tech spec, App page, design docs
 
 **Publish**:
-The final step of the **Development Loop**: writing the **Delivery Record** to the **Story** and the **Design Artifacts** to each affected **App**'s **Technical Record**, after the code has merged.
+The final step of the **Development Loop**: writing the **Delivery Record** to the **Source Issue** and the **Design Artifacts** to each affected **App**'s **Technical Record**, after the code has merged.
 _Avoid_: Sync, export
 
 ## Knowledge

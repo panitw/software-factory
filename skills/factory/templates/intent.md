@@ -1,7 +1,7 @@
 ---
 id: {{ID}}
 source: {{Jira key or path}}
-source_kind: {{story | jira-task}}
+source_kind: {{story | jira-task | bug}}
 parent: {{parent ID or empty}}
 complexity:
 title: {{title}}

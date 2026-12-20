@@ -167,8 +167,8 @@ def cmd_intent(a: argparse.Namespace) -> Any:
     cfg = _cfg()
     t = Trail(cfg, a.id)
     if a.action == "new":
-        state = t.create(a.kind, a.title, a.source or "")
-        return {"message": f"created {a.id} ({state['source_type']} source) at {t.dir}", **state}
+        state = t.create(a.kind or "", a.title, a.source or "", a.issue_type or "")
+        return {"message": f"created {a.id} ({state['kind']}, {state['source_type']} source) at {t.dir}", **state}
     if a.action == "set":
         rules = _split(a.rule) or []
         state = t.set_complexity(a.complexity, rules, a.note or "")
@@ -421,7 +421,10 @@ def build_parser() -> argparse.ArgumentParser:
     isub = i.add_subparsers(dest="action", required=True)
     n = isub.add_parser("new")
     n.add_argument("id")
-    n.add_argument("--kind", required=True, choices=["story", "jira-task"])
+    n.add_argument("--issue-type", help="a Jira Source Issue's issue type, as Jira names it (Story, Task, Bug, …): "
+                   "[sources] jira_issue_types says which kind it is, and refuses a type it doesn't name")
+    n.add_argument("--kind", choices=list(cfgmod.KINDS), help="the kind, when there is no --issue-type; a markdown "
+                   "Source Issue's comes from its issue_type front matter")
     n.add_argument("--title", required=True)
     n.add_argument("--source")
     st = isub.add_parser("set")

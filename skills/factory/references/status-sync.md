@@ -11,6 +11,16 @@ map = { gathered = "Requirement Analysis", verified = "Ready for Dev", solution-
 - `order` lists the workflow's statuses in the order Jira moves through them.
 - `map` names the status for each Intent state that should move the issue. A state that isn't in the map keeps the status of the last mapped state before it.
 
+An issue type with a workflow of its own, such as Bug, gets its own table of the same shape (v2.8). Any other type uses the main one:
+
+```toml
+[sources.jira_status.Bug]
+order = ["Open", "Analysis", "Fixing", "CODE REVIEW", "Ready to Test", "SIT Testing", "Done"]
+map = { verified = "Analysis", solution-approved = "Fixing", in-review = "CODE REVIEW" }
+```
+
+The helper picks the table from the issue type `intent new --issue-type` recorded, so you sync a Bug the same way as a Story. A status that's in neither table's `order`, such as Reject or Deferred, is `unknown`: tell the DEV, and move nothing.
+
 Turning it on is the team's consent, so you don't ask the DEV before a move.
 
 ## When to sync

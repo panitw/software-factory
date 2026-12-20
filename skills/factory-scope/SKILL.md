@@ -46,6 +46,8 @@ When no rule fires, it's **Simple**.
 - **Simple:** run `factoryctl intent set <ID> --complexity simple --note "<one line: why no rule fired>"`, then continue with `factory-design`. Don't ask the DEV anything.
 - **Complicated:** run `factoryctl intent set <ID> --complexity complicated --rule <rule>[,<rule>] --note "<one line>"`, naming every rule that fired. Then go to step 3.
 
+**A Bug** (`source_kind: bug`) is never Complicated (v2.8, ADR-0015). If a rule fires, the fix is new work, not a Bug fix. Don't set the complexity: the helper refuses `complicated` for a Bug, and the Intent stays `verified`. Tell the DEV which rule fired and why, and that the PO decides whether to raise it as a Story, which comes in through intake. Stop.
+
 ## 3. Propose a breakdown (Complicated)
 
 Write `breakdown.md` from `../factory/templates/breakdown.md`.

@@ -12,7 +12,7 @@ from typing import Any
 
 from . import commits, intentbranch, mapping, techrecord
 from .techrecord import APP_DIAGRAMS
-from .trail import Trail, _first_statement, change_history_problems, cycle, without_history
+from .trail import Trail, _first_statement, _section, change_history_problems, cycle, without_history
 from .util import FactoryError, now, read_json, today, write_json, write_text
 
 
@@ -99,6 +99,9 @@ def plan(trail: Trail) -> dict[str, Any]:
     if not delivery.exists():
         raise FactoryError("delivery.md (the Delivery Record) must be written before Publish")
     problems = change_history_problems(trail, state)
+    if state.get("kind") == "bug" and not (_section(without_history(delivery.read_text(encoding="utf-8")),
+                                                    "Root cause") or "").strip():
+        problems.append("a Bug's Delivery Record needs a '## Root cause' section: the root cause from solution.md")
     if problems:
         raise FactoryError(f"{iid}: cannot publish:\n  - " + "\n  - ".join(problems))
     if intentbranch.active(cfg):  # build on every ledger change merged so far, and on no unmerged one (ADR-0012)

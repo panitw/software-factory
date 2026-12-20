@@ -22,7 +22,7 @@ SECTIONS: dict[str, dict[str, type]] = {
     "workspace": {"name": str, "git_host": str, "git_org": str, "base_branch": str,
                   "branch_pattern": str, "language": str},
     "sources": {"tracker": str, "atlassian_site": str, "jira_ac_field": str, "jira_reopen_status": str,
-                "jira_status": dict},
+                "jira_issue_types": dict, "jira_status": dict},
     "knowledge": {"tech_gov": list, "existing_apps": str, "gate_rules": dict},
     "readiness": {"checklist": str},
     "loop": {"confirm_solution": bool, "max_review_rounds": int, "max_repair_rounds": int, "code_review": str},
@@ -49,7 +49,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "workspace": {"git_host": "none", "git_org": "", "base_branch": "",
                   "branch_pattern": "feature/{key}-{slug}", "language": "en"},
     "sources": {"tracker": "markdown", "atlassian_site": "", "jira_ac_field": "", "jira_reopen_status": "",
-                "jira_status": {}},
+                "jira_issue_types": {}, "jira_status": {}},
     "knowledge": {"tech_gov": [], "existing_apps": "local"},
     "readiness": {"checklist": "default"},
     "loop": {"confirm_solution": True, "max_review_rounds": 2, "code_review": "auto"},
@@ -57,6 +57,11 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "publish": {"target": "local", "diagrams": "mermaid-macro", "local_dir": "published", "mermaid_extension": ""},
     "housekeeping": {"keep_published": 5},
 }
+# The kinds of Source Issue (v2.8), and the Jira issue types a workspace takes as one of them by default. A
+# workspace's [sources] jira_issue_types adds types, or changes a default's kind; a Jira issue of any other type is
+# not a Source Issue.
+KINDS = ("story", "jira-task", "bug")
+DEFAULT_ISSUE_TYPES = {"Story": "story", "Task": "jira-task", "Bug": "bug"}
 # The gate kind that validates a repo's API spec (api_spec), required wherever one is set.
 API_SPEC_GATE = "api-spec"
 # The language of what people read (questions, escalations, review packs): a code such as en, th or pt-BR.
@@ -136,6 +141,11 @@ class Config:
         value = self.get("readiness", "checklist")
         return BUNDLED_CHECKLIST if value == "default" else (self.root / value).resolve()
 
+    def issue_kind(self, issue_type: str) -> str:
+        """The kind of Source Issue a Jira issue type is, or '' when the workspace doesn't take that type."""
+        types = self.get("sources", "jira_issue_types") or DEFAULT_ISSUE_TYPES
+        return next((k for name, k in types.items() if name.casefold() == issue_type.strip().casefold()), "")
+
     def branch_name(self, key: str, title: str) -> str:
         return self.get("workspace", "branch_pattern").format(key=key, slug=slugify(title))
 
@@ -196,9 +206,16 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
                       "the extension key of the site's Mermaid app (/factory init finds it), or use diagrams = 'image'")
     if not safe_relative(data["publish"]["local_dir"]):
         errors.append("publish.local_dir must be a relative path inside the workspace")
+    types = data["sources"]["jira_issue_types"]
+    for name, kind in types.items():
+        if not name.strip() or kind not in KINDS:
+            errors.append(f"sources.jira_issue_types.{name} = {kind!r} must be one of {list(KINDS)}")
+    named = {n.casefold() for n in types}  # a workspace entry replaces the default of the same name, in any case
+    data["sources"]["jira_issue_types"] = {**{n: k for n, k in DEFAULT_ISSUE_TYPES.items() if n.casefold() not in named},
+                                           **types}
     if data["sources"]["jira_status"]:
         from .jirasync import config_problems  # here: jirasync reads the lifecycle, which needs this module
-        errors.extend(config_problems(data["sources"]["jira_status"]))
+        errors.extend(config_problems(data["sources"]["jira_status"], data["sources"]["jira_issue_types"]))
     if type(data["housekeeping"]["keep_published"]) is int and data["housekeeping"]["keep_published"] < 0:
         errors.append("housekeeping.keep_published must be 0 or more")
     if type(data["loop"]["max_review_rounds"]) is int and data["loop"]["max_review_rounds"] < 1:

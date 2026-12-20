@@ -20,6 +20,15 @@ Checked: {{date}} · Checklist: {{default | path}}
 | 13 | Contradictions | | |
 | 14 | Unreadable inputs | | |
 
+<!-- For a Bug only (v2.8): the Items for a Bug. Delete these rows for any other Source Issue. -->
+
+| # | Item | Status | Evidence, default or reason |
+|---|---|---|---|
+| B1 | Tested story | | |
+| B2 | Reproduce steps | | |
+| B3 | Expected result | | |
+| B4 | Evidence | | |
+
 ## Changed since last check
 
 - {{item: old status → new status, because …}}
