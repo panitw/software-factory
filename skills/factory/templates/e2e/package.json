@@ -1,0 +1,13 @@
+{
+  "name": "e2e-suite",
+  "private": true,
+  "description": "End-to-End Suite of this Factory Workspace: API and UI tests that exercise the Apps from outside",
+  "scripts": {
+    "test:api": "playwright test --project api",
+    "test:ui": "playwright test --project ui"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12"
+  }
+}

@@ -106,30 +106,32 @@ def untracked(repo: Path) -> list[str]:
     return [p for p in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
 
 
-def snapshot(repo: Path) -> str:
+def snapshot(repo: Path, *pathspec: str) -> str:
     """A tree object of the working tree as it is now: tracked and untracked files, ignored ones left out.
     Built in a throwaway index, so the repo's own index and staging are untouched. The index starts from HEAD, so an
     unchanged file keeps its recorded mode and line endings where the repo's core.fileMode or core.autocrlf would
-    otherwise record it differently (on Windows: an executable bit lost, CRLF normalised)."""
+    otherwise record it differently (on Windows: an executable bit lost, CRLF normalised). With `pathspec`, only those
+    paths are taken from the working tree; everything else stays as in HEAD."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         start = [["read-tree", "HEAD"]] if ok(repo, "rev-parse", "--verify", "--quiet", "HEAD") else []
-        for args in (*start, ["add", "-A", "--", "."], ["write-tree"]):
+        for args in (*start, ["add", "-A", "--", *(pathspec or (".",))], ["write-tree"]):
             proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
             if proc.returncode != 0:
                 raise FactoryError(f"git {args[0]} failed in {repo.name}: {proc.stderr.strip()[:300]}")
     return proc.stdout.strip()
 
 
-def patch(repo: Path, start: str, end: str) -> str:
-    """A unified diff between two commits or trees (see snapshot)."""
-    return git(repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", start, end)
+def patch(repo: Path, start: str, end: str, *pathspec: str) -> str:
+    """A unified diff between two commits or trees (see snapshot), with file names as they are, not octal-quoted, so a
+    Review Lens can name them in its Checked list (v2.27)."""
+    return git(repo, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", start, end, "--", *pathspec)
 
 
-def line_counts(repo: Path, start: str, end: str) -> dict[str, int]:
+def line_counts(repo: Path, start: str, end: str, *pathspec: str) -> dict[str, int]:
     """Changed lines (added + deleted) per file between two commits or trees; binary files count 0."""
     counts: dict[str, int] = {}
-    for entry in git(repo, "diff", "--numstat", "--no-renames", "-z", start, end).split("\0"):
+    for entry in git(repo, "diff", "--numstat", "--no-renames", "-z", start, end, "--", *pathspec).split("\0"):
         if not entry:
             continue  # -z: one "<added>\t<deleted>\t<path>" per entry, the path unquoted
         added, deleted, rel = entry.split("\t", 2)

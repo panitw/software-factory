@@ -7,16 +7,17 @@ git_host = "none"                        # github | none
 # git_org = "your-org"                   # required for github
 # base_branch = "develop"                # Base Branch add-app gives new repos; else each repo's default branch
 branch_pattern = "feature/{key}-{slug}"
-language = "en"                          # what people read (questions, escalations, Review Pack, Delivery Record)
+language = "en"                          # what the factory says to the DEV and writes in the trail, except design/ (v2.10)
 
 [sources]
 tracker = "markdown"                     # jira | markdown
 # atlassian_site = "your-site.atlassian.net"  # needed for Jira or Confluence; /factory init helps you choose
 # jira_ac_field = "Acceptance Criteria"  # display name of your Jira acceptance-criteria field, if any
+# jira_squad_field = "customfield_10001"  # v2.16: the field whose value is the Squad / Team on the SDS (default: Team)
 # jira_reopen_status = "In Progress"     # the status Reopen moves the issue to (ADR-0008); unset: comment only
 # The Jira issue types taken as Source Issues (v2.8): Story = "story", Task = "jira-task" and Bug = "bug" by default.
 # Add your own, or change a default's kind; a Jira issue of any other type is refused.
-# jira_issue_types = { Defect = "bug", Improvement = "story" }
+# jira_issue_types = { Defect = "bug", Improvement = "story" }  # added by hand: /factory init doesn't ask (v2.11)
 
 # Status Sync (ADR-0013): move each Jira Source Issue forward to the status mapped to its Intent's state. Off unless set.
 # [sources.jira_status]
@@ -29,7 +30,8 @@ tracker = "markdown"                     # jira | markdown
 
 [knowledge]
 tech_gov = [
-  # { kind = "skill", name = "your-standards-skill", source = "where to get it" },  # must already be installed
+  # { kind = "skill", name = "go-service-standards", source = "your-org/agent-skills" },  # /factory init installs it (v2.9)
+  # { kind = "skill", name = "your-standards-skill", source = "where to get it" },  # any other text: the DEV installs it
   # { kind = "git", url = "https://example.com/tech-gov.git", ref = "main" },
   # { kind = "path", path = "../tech-gov" },
 ]
@@ -50,29 +52,48 @@ max_review_rounds = 2                    # AI Technical Review rounds before the
 # secret_patterns = ['internal-token-[0-9a-f]{32}']
 # gate_timeout_seconds = 600
 
+# The End-to-End Suite (v2.12, ADR-0016): API and UI tests under the workspace's tests/, run by the Quality Gate after
+# every repo gate passes. argv arrays, no shell, run at the workspace's top level. stop always runs. /factory init sets it up.
+# [e2e]
+# setup = [["npm", "ci", "--prefix", "tests"], ["npx", "--prefix", "tests", "playwright", "install", "chromium"]]  # /factory init runs it on each machine
+# start = ["docker", "compose", "up", "-d", "--build", "--wait"]  # bring the Apps up from their working trees
+# stop = ["docker", "compose", "down"]
+# api = ["npx", "--prefix", "tests", "playwright", "test", "--config", "tests/playwright.config.ts", "--project", "api"]
+# ui = ["npx", "--prefix", "tests", "playwright", "test", "--config", "tests/playwright.config.ts", "--project", "ui"]
+# env = { API_BASE_URL = "http://localhost:8080", BASE_URL = "http://localhost:3000" }  # api, ui; no secrets: the gate refuses a value that matches a secret pattern
+
+# [proof]
+# max_file_mb = 50                       # a Proof file larger than this isn't attached to Jira (v2.24)
+
 [publish]
-target = "local"                         # confluence | local: where each App's Technical Record is written
+target = "local"                         # confluence | local: where each App's SDS is written (v2.16: in its own space)
 diagrams = "mermaid-macro"               # mermaid-macro | image (on Confluence; the local target writes Mermaid)
-# mermaid_extension = ""                 # Confluence + mermaid-macro: your Mermaid app's extension key; /factory init finds it
-local_dir = "published"                  # local target: <local_dir>/<APP>/ holds each App's Technical Record
+# mermaid_extension = "..."             # target confluence with mermaid-macro: the site's Mermaid app; /factory init finds it
+local_dir = "published"                  # local target: <local_dir>/<APP>/ holds each App's SDS
+children = "with-parent"                 # with-parent | each: a Child Intent's Confluence pages wait for its last sibling (v2.19)
+warn_page_kb = 50                        # publish plan warns about a page whose body is larger than this; 0: never
+max_page_kb = 100                        # publish plan refuses a page larger than this: an agent can't carry it; 0: no limit
+max_comment_chars = 30000                # a longer Delivery Record is shortened for the Jira comment, which takes 32767 at most (v2.25)
 
 [housekeeping]
-keep_published = 5                       # /factory housekeeping keeps the newest 5 published groups at the top of intents/
+keep_published = 5                       # /factory housekeeping keeps the newest 5 published groups out of intents/_archive/
 
 # Apps are added by /factory add-app: each repo becomes a submodule at the workspace's top level.
 # [[apps]]
 # name = "PAY"
 # prefix = "pay-"
-# confluence_root = "123456"           # the root page of the App's Technical Record: a page link or ID
+# confluence_space = "PAY"            # v2.16: the Confluence space of the App's SDS, one App per space
+# confluence_root = "123456"           # the root page of the App's SDS: a page link or ID
 #
 # [repos.pay-api]
 # app = "PAY"
 # mode = "write"                         # write | read (default read)
-# api_spec = "api/openapi.yaml"
+# api_spec = "api/openapi.yaml"          # the OpenAPI file(s) the repo serves; add-app proposes them (v2.21)
+# api_spec = ["api/inbound/inbound-v1.yaml", "api/inbound/test-v1.yaml"]   # several: each with a file name of its own
 # tests = ["tests/**", "**/*_test.go"]   # what counts as test code when sizing a diff (default: common layouts)
 # gates = [
 #   { kind = "test", run = ["go", "test", "./..."] },
 #   { kind = "lint", run = ["golangci-lint", "run"] },
-#   # required for a repo with api_spec: the repo's own validator for that file (or ["spectral", "lint", …])
+#   # required for a repo with api_spec: the repo's own validator for its file(s) (or ["spectral", "lint", …])
 #   { kind = "api-spec", run = ["npx", "--no-install", "@redocly/cli", "lint", "api/openapi.yaml"] },
 # ]

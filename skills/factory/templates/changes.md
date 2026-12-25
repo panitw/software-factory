@@ -1,6 +1,6 @@
 # What changed: {{ID}}
 
-One section for each whole-App diagram in `design/` (`component-<APP>.mmd`, `er-<APP>.mmd`), headed with its file name. The diagram itself is the whole App after this change; this list says what the change was, for the Intent's page in the Technical Record. The helper refuses a whole-App diagram without its section.
+One section for each whole-App diagram in `design/` (`component-<APP>.mmd`, `er-<APP>.mmd`), headed with its file name. The diagram itself is the whole App after this change; this list says what the change was, for the Intent's page in the SDS. The helper refuses a whole-App diagram without its section.
 
 ## component-{{APP}}.mmd
 

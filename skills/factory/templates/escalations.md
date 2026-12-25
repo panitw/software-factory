@@ -17,6 +17,10 @@
    - (b) {{option}}: {{what happens}}
    - Proposed: {{option}}, because {{why}}
 
+### What was decided
+
+{{Only when the DEV's reject already says what to change (`finding escalate --decided`, v2.25), instead of every `### For <role>`; delete it otherwise. The reject quoted, each AC-n or row that changes with its new wording, and what stays as approved.}}
+
 ### Technical detail (for DEV)
 
 {{Only what a DEV needs: the Findings with their evidence (`repo/path:line`), the review checks, gate output. The only place for code references. Leave the section out when there is none.}}

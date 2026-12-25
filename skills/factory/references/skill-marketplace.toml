@@ -1,0 +1,10 @@
+# The Skill Marketplace: an organisation's shared repository of agent skills, where the Tech Gov KB's skills can
+# come from (v2.9). None is bundled: `/factory init` asks the DEV for it and passes it to `factoryctl knowledge
+# available --source`, then writes the skills the DEV picks to `[knowledge] tech_gov`. A fork of the factory for one
+# organisation can name its own here, so nobody has to give it.
+
+# Where its skills come from, as `npx skills add` takes it: owner/repo on GitHub, or a git URL.
+source = ""
+
+# Its skills that are Tech Gov: offered first, already ticked. The rest of its skills are tools for other work.
+recommended = []

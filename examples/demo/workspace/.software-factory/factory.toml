@@ -4,6 +4,7 @@
 name = "demo"
 git_host = "none"
 branch_pattern = "feature/{key}-{slug}"
+# language = "th"                       # try the demo in Thai: the factory speaks it and writes the trail in it (v2.10)
 
 [sources]
 tracker = "markdown"
@@ -15,6 +16,16 @@ existing_apps = "local"
 [loop]
 confirm_solution = true
 max_review_rounds = 2
+
+# An End-to-End Suite under the workspace's tests/ (v2.12, ADR-0016). The demo has none, unless setup.sh --with-e2e
+# adds a stand-in in Python. /factory init offers to scaffold one with Playwright, which needs Node.js. With one,
+# uncomment and adjust:
+# [e2e]
+# setup = [["npm", "ci", "--prefix", "tests"], ["npx", "--prefix", "tests", "playwright", "install", "chromium"]]  # /factory init runs it on each machine
+# start = ["docker", "compose", "up", "-d", "--build", "--wait"]   # how the Apps start and stop: your team's own
+# stop = ["docker", "compose", "down"]
+# api = ["npx", "--prefix", "tests", "playwright", "test", "--config", "tests/playwright.config.ts", "--project", "api"]
+# env = { BASE_URL = "http://localhost:8080" }
 
 [publish]
 target = "local"

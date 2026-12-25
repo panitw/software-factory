@@ -17,7 +17,7 @@ You now have:
 
 ```text
 /tmp/factory-demo/
-  demo-workspace/        Factory Workspace: factory.toml, stories/PAY-{1,2,3}.md, tech-gov/, published/PAY/index.md
+  demo-workspace/        Factory Workspace: factory.toml, stories/PAY-{1,2,3,4}.md and BUG-1.md, tech-gov/, published/PAY/index.md
     pay-api/             App PAY, write repo (Python, stdlib unittest), a submodule
     pay-config/          App PAY, read repo, a submodule
   remotes/               bare repos standing in for the team's Git server (origin of each submodule)
@@ -32,13 +32,16 @@ The demo workspace is already configured. Check it with:
 `workspace init` finds nothing missing, and `workspace checkout` finds both repos already on `main`, so only the checks run. Every check is ✓ or –: there's no GitHub, Jira or Confluence, so those are "not needed", and `deep:pay-api` runs the demo's tests and lint once on `main`. Things to try:
 - **A missing tool:** in `factory.toml`, change a `pay-api` gate command to `["no-such-tool"]`. Run `/factory init` again: `gates:pay-api` is ✗, with a fix. Change it back.
 - **Off the Base Branch:** run `git -C pay-config switch -c experiment`, then `/factory init`. It puts `pay-config` back on `main` without asking. Try it again with an uncommitted change in `pay-config`: init leaves the repo alone and says why.
+- **In Thai** (v2.10): in `factory.toml`, uncomment `language = "th"` under `[workspace]` before you start an Intent. `/factory` then speaks Thai to you from its first reply, and writes the text of `intent.md`, `readiness.md`, `questions.md`, `impact.md`, `solution.md`, `tech-review.md`, `escalations.md`, `review.md` and `delivery.md` in Thai. Headings, IDs such as `AC-1`, status words, technical terms, `design/` and the JSON files stay in English, and so do the helper's own messages, which the agent explains in Thai.
 - **A teammate's first day:** in another folder, run `git -c protocol.file.allow=always clone --recurse-submodules /tmp/factory-demo/demo-workspace teammate`, then open `teammate` and run `/factory init`. Each repo is moved from the detached HEAD a submodule clone leaves onto `main`. The `-c` is needed only because the demo's remotes are local folders.
 
 In a real team repo the first `/factory init` also asks for the settings and adds the Apps as submodules. After that, everyone clones the workspace and runs `/factory init`.
 
-Each Intent's trail is in `.software-factory/intents/<ID>/`, on the Intent's own **Intent Branch** of the workspace (ADR-0012). `intent new` creates it from `main` and switches the workspace to it, with the same name the App branches get later, such as `feature/PAY-1-payment-reference`. The helper commits the trail there on every transition: `git log --oneline -- .software-factory/intents/PAY-1` shows one commit per step (`PAY-1: verified → analysed`, …). Nothing is pushed. To work on another Intent, `/factory` runs `factoryctl intent checkout <ID>`, which switches the workspace and the App repos to that Intent's branches. Try `factoryctl intent new PAY-1 …` from another branch: it's refused, because PAY-1 is already under way, and it points to `intent checkout`. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
+Each Intent's trail is in its Epic's folder, `.software-factory/intents/<EPIC>/<ID>/` (`intents/PAY-E1/PAY-1/` here: every demo Story is in Epic `PAY-E1`), on the Intent's own **Intent Branch** of the workspace (ADR-0012). `intent new` creates it from `main` and switches the workspace to it, with the same name the App branches get later, such as `feature/PAY-1-payment-reference`. The helper commits the trail there on every transition: `git log --oneline -- .software-factory/intents/PAY-1` shows one commit per step (`PAY-1: verified → analysed`, …). Nothing is pushed. To work on another Intent, `/factory` runs `factoryctl intent checkout <ID>`, which switches the workspace and the App repos to that Intent's branches. Try `factoryctl intent new PAY-1 …` from another branch: it's refused, because PAY-1 is already under way, and it points to `intent checkout`. You can check the helper's view at any point with `/path/to/software-factory/skills/factory/scripts/factoryctl status`. That's the same thing `/factory status` reports.
 
 **Shortcut to build:** `examples/demo/setup.sh --seed-solution /tmp/factory-build` creates PAY-1 already at `solution-approved`, as if sections 2 and 3 had run. Start at section 4 with `/factory PAY-1`.
+
+**With an End-to-End Suite:** `examples/demo/setup.sh --with-e2e /tmp/factory-e2e` also gives the workspace `tests/` and its `[e2e]` table, a stand-in for a Playwright suite in Python's standard library, so it needs no Node.js. `tests/stack.py` starts pay-api itself, as the workspace has it checked out (`pay-api/src/pay/server.py`, `GET /payments/{id}` with its test data), on `localhost:28765` (`DEMO_E2E_PORT` changes it; run by hand, `stack.py` reads the port from `factory.toml`), and the Quality Gate's `e2e` check runs `tests/api/` against it. `factoryctl e2e run <ID>` runs the same suite without recording a gate round. It can be combined with `--seed-solution`. Section 11 uses it.
 
 ## 2. Start a batch
 
@@ -108,7 +111,7 @@ Things to check:
   factoryctl finding escalate PAY-1 --group stored-range --ask "stored order number out of range: no reference, or 500?"
   ```
 
-  The escalation is refused: `write round 1 of escalations.md first`. Write it in `.software-factory/intents/PAY-1/escalations.md`, from `skills/factory/templates/escalations.md`. Head it `## Round 1 · <today> · build · intent-gap`. Under `### What happened`, say in plain terms that some stored payments have an order number outside the range the Story allows, and the Story doesn't say what to show for them. Under `### For PO`, ask: (a) show the payment without a reference, or (b) return an error. Under `### Technical detail (for DEV)`, cite the Finding. Run `finding escalate` again.
+  The escalation is refused: `write round 1 of escalations.md first`. Write it in `.software-factory/intents/PAY-E1/PAY-1/escalations.md`, from `skills/factory/templates/escalations.md`. Head it `## Round 1 · <today> · build · intent-gap`. Under `### What happened`, say in plain terms that some stored payments have an order number outside the range the Story allows, and the Story doesn't say what to show for them. Under `### For PO`, ask: (a) show the payment without a reference, or (b) return an error. Under `### Technical detail (for DEV)`, cite the Finding. Run `finding escalate` again.
 
   PAY-1 is `escalated` at once, and `factoryctl status PAY-1` waits on `DEV: stored order number out of range: no reference, or 500? (escalations.md, round 1)`. `factoryctl status PAY-1 --json` shows `repair_rounds: 0`: no Repair Round was spent. Answer with `/factory PAY-1 (a)`. An answer that adds behaviour (here, a new matrix row for a stored out-of-range order) changes approved content, so build resumes to design (`escalated → solution-proposed`): design adds the row and its task, and you approve again. The helper resolves the group's Findings with your answer and the question as it resumes, and appends `**Answer** (<your git name>, <date>): (a)` to round 1 of `escalations.md`.
 - **A deferred Finding:** if a lens reports something worth doing outside PAY-1 (say, logging the order number), Triage routes its group `defer` with one candidate Story, carried by the group's first Finding. It appears under For PO in the Review Pack, and after Publish in the Deferred Work section of `stories/PAY-1.delivery.md`, which the helper writes, one Story per group.
@@ -153,7 +156,7 @@ Now run any `/factory` command, for example:
 
 Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged, so `/factory` offers to publish it. Say `yes`. Publish then:
 - writes `delivery.md`
-- writes `stories/PAY-1.delivery.md` beside the Source Issue
+- writes `stories/PAY-1.delivery.md` beside the Source Issue, and commits it on PAY-1's Intent Branch (v2.15)
 - records the delivery in the App's ledger, `.software-factory/technical-record/PAY.json`, and commits it on PAY-1's Intent Branch (`git log -1 -- .software-factory/technical-record`)
 - writes PAY's Technical Record beside the root page, which stays unchanged:
 
@@ -169,7 +172,7 @@ Every invocation checks `pr status` for accepted Intents first. PAY-1 has merged
     intents/PAY-1.md            summary, the API change ("GET /payments/{id} (pay-api, changed)"), decisions
   ```
 
-Every page but `index.md` opens with a banner saying the factory regenerates it. With `publish.target = "confluence"` the same pages are created under the App's root page instead, titled `PAY · Architecture`, `PAY · pay-api /payments/{id}` and so on.
+The pages it wrote are committed with the ledger (v2.15), so `git status` is clean and the workspace pull request carries them. Every page but `index.md` opens with a banner saying the factory regenerates it. With `publish.target = "confluence"` the same pages are created under the App's root page instead, titled `PAY · Architecture`, `PAY · pay-api /payments/{id}` and so on.
 
 Things to try:
 - **Your page is yours.** Add a line to `published/PAY/index.md`. Later Publishes leave it as you wrote it.
@@ -210,12 +213,15 @@ Scope finds it **Complicated**, because two rules fire:
 It writes `breakdown.md` and stops with a proposal like this:
 
 ```
-PAY-3.1  Receipt endpoint     AC-1, AC-2, AC-3                 depends on –
-PAY-3.2  Email the receipt    AC-4, AC-5, AC-6, AC-7, AC-8     depends on PAY-3.1
+PAY-3.1  Receipt endpoint     AC-1, AC-2, AC-3                 4 tasks  ~250  pay-api              ok           depends on –
+PAY-3.2  Email the receipt    AC-4, AC-5, AC-6, AC-7, AC-8     5 tasks  ~300  pay-api, pay-config  integration  depends on PAY-3.1
 ```
 
+The numbers are the factory's rough estimates, so yours will differ. Each child is worth its own loop (v2.17): about 3 Development Tasks or more, or, for PAY-3.2, the child that builds the new integration.
+
 Things to try before approving:
-- **Ask for a change:** `/factory PAY-3 put AC-3 in its own child`. `breakdown.md` is edited, with the previous version kept as `breakdown.prev.md`, and shown again. Nothing is created yet: `/factory status` still lists only PAY-3.
+- **Ask for a change:** `/factory PAY-3 put AC-3 in its own child`. `breakdown.md` is edited, with the previous version kept as `breakdown.prev.md`, and shown again. AC-3 alone is likely below the minimum size, so the factory says so and asks your reason, which goes into its Min size as `DEV: <your reason>`. Nothing is created yet: `/factory status` still lists only PAY-3. Ask for the earlier proposal back before approving.
+- **Try a child too small for its own loop:** set PAY-3.1's Tasks to `2` and run `factoryctl intent advance PAY-3 broken-down --by dev --note test`. The helper refuses: PAY-3.1 is below the minimum of 3 and marked `ok`. Marking it `data-store` is refused too, because PAY-3 didn't fire `new-data-store`. Put it back.
 - **Try to skip approval:** `factoryctl intent advance PAY-3 broken-down` without `--by dev` is refused.
 - **Try a bad split:** remove `AC-6` from the table and run `factoryctl intent advance PAY-3 broken-down --by dev --note test`. The helper refuses, because AC-6 isn't assigned to any child. Put it back.
 
@@ -233,7 +239,7 @@ Things to watch:
 
 **The parent's branch merges first.** The children were created on PAY-3's Intent Branch, and each one gets its own branch from `main`, as in `pay-api`. So once the children's `intent.md` files are written, scope runs `factoryctl pr workspace PAY-3`, which names the branch to merge (there's no remote). Merge it: `git switch main && git merge --no-ff feature/PAY-3-…`. Before that, `factoryctl intent checkout PAY-3.1` is refused and says why. After it, `/factory PAY-3.1` gives PAY-3.1 its own Intent Branch and runs intake on it.
 
-Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`. The helper marks PAY-3 `published` after the last child.
+Each child goes through Output Review and Publish on its own, as in sections 5 and 6. Its Delivery Record is written as `stories/PAY-3.PAY-3.1.delivery.md`, with a `## Size: estimated and actual` table (v2.17): the Tasks and ~Lines from the breakdown against the tasks in its plan and the lines its branches changed. The helper marks PAY-3 `published` after the last child.
 
 **Two Intents in one Technical Record.** PAY-3.2 calls the Notification service, which `pay-api` has never called, so design writes a component diagram, `design/component-PAY.mmd`, as well as the sequence diagram of the email call. The component diagram is the **whole App after the change**: design starts from the current one in `published/PAY/architecture.md`, if an earlier Intent left one, and adds the new dependency, without highlighting it. What it added goes in `design/changes.md`, under `## component-PAY.mmd`. Try deleting that section and running `factoryctl plan check PAY-3.2`: it's refused. If the email is sent while handling one API call, the Diagrams table names it in the API column (`pay-api POST /payments/{id}/receipt/email`, say); `plan check` refuses a method the spec doesn't have.
 
@@ -242,7 +248,7 @@ After PAY-3.1 and PAY-3.2 have both published, `published/PAY/` shows:
 - `apis/pay-api/`: a page per path of the merged spec, including PAY-3.1's receipt path. A sequence diagram named in the API column appears on its path's page as that method's current sequence diagram
 - `intents/PAY-3.md`, `intents/PAY-3.1.md` and `intents/PAY-3.2.md`: PAY-3.2's page shows its component diagram with its What changed list, its API changes and its sequence diagram. In Confluence the children's pages sit under PAY-3's
 
-Each Intent's own diagrams also stay in its committed trail (`git log -- .software-factory/intents/PAY-3.2/design`).
+Each Intent's own diagrams also stay in its committed trail (`git log -- .software-factory/intents/PAY-E1/PAY-3.2/design`).
 
 **What the demo doesn't show on its own.** Two cases need a teammate, and the demo has one DEV:
 - **A diagram conflict.** If another Intent publishes a new component or ER diagram after PAY-3.2's design read it, `publish plan` stops and names it. Accept then writes one diagram holding both changes to `reconciled/component-PAY.mmd`, shows it to you, and only on your yes runs `factoryctl publish reconcile PAY-3.2 PAY component --by dev`.
@@ -293,3 +299,49 @@ Things to try:
 ```
 
 Every Intent is listed with its state and what it waits on, grouped as waiting on you, waiting on others, ready for the factory, and done. Child Intents appear under their parent. `status` only reads; it changes nothing.
+
+## 11. A Test Backfill: PAY-4 and BUG-1
+
+A **Test Backfill** (v2.13, ADR-0017) adds End-to-End Suite tests for behaviour the Apps already have, and changes no App repo. Set up with both flags, and take PAY-1 to `published` first (sections 4 to 6), so there is an earlier Intent whose rows have only unit tests:
+
+```bash
+examples/demo/setup.sh --seed-solution --with-e2e /tmp/factory-backfill
+```
+
+Then:
+
+```
+> /factory coverage
+```
+
+PAY's Tests page (`published/PAY/tests.md`) lists PAY-1's five rows, each with unit tests only. `.software-factory/technical-record/test-coverage.md` holds the same view for the workspace.
+
+```
+> /factory tests stories/PAY-4.md
+```
+
+`stories/PAY-4.md` asks for what pay-api already does: `GET /payments/{id}` returns the payment, so try it as a Test Backfill once PAY-1 is published. (Start it with `/factory stories/PAY-4.md` instead, and intake should find that pay-api already does it, stop before creating anything, and ask you to answer `/factory tests stories/PAY-4.md` or `/factory stories/PAY-4.md`.) What to expect:
+
+1. **Intake** runs `intent new PAY-4 … --backfill --by dev`. `factoryctl status` marks it "(Test Backfill)". Without `--by dev` the helper refuses: only the DEV decides an Intent is a backfill. In a workspace without `[e2e]` it refuses too, and the agent offers `/factory init`.
+2. **The Edge-Case Matrix describes pay-api as it is.** Rows the Story doesn't settle are read from the code, with Origin `code pay-api/src/pay/payments.py:<line>`, such as the zero-padding for payment 3 (order 7). A last `Covers` column names the PAY-1 rows a row tests, such as `PAY-1/EC-1, PAY-1/EC-5`. Try `PAY-1/EC-9`: `verified` is refused, since PAY-1 has no such row.
+3. **Design** writes `plan.json` with `"repos": []`, `"workspace": {"paths": ["tests/api/…"]}` and `"apps": ["PAY"]`, and `## Test levels` with at least one API row. A Unit row names a unit test pay-api already has, such as `tests/test_payments.py test_reference_format`. An acceptance criterion whose rows are all Unit needs no Development Task. Check 14 of the Technical Review covers the rest.
+4. **Build** writes the API tests in `tests/api/`, runs them with `factoryctl e2e run PAY-4` before the gate, and commits them on the workspace's Intent Branch: `branch create` says "in the workspace only". `coverage.json` names each workspace test, and for the Unit row pay-api's test, which the gate finds on pay-api's `main` without running it. The gate's `e2e` check starts the demo App, runs `tests/api/`, and stops it. **Try a wrong row:** change a test to expect `PAY-20261128-7` for payment 3. The suite fails, and build doesn't change the test to pass. It records a Finding, triages it `intent-gap` and escalates: you decide whether the row is wrong (design corrects it) or pay-api is (a Bug, as Deferred Work, and the row is dropped).
+5. **Accept.** `pr open` names the workspace's Intent Branch to merge, the first of two. Merge it (`git switch main && git merge --no-ff feature/PAY-4-…`, then switch back). The next `/factory` command records `merged` and brings the branch up to `main`.
+6. **Publish** writes PAY-4's Intent page, marked a Test Backfill, with the workspace pull request. The Tests page now lists PAY-4's tests under PAY-1/EC-1 and EC-5 too, marked "(from PAY-4)", and the summary counts those rows as tested from outside. `pr workspace` names the branch again, for the ledgers: the second merge.
+
+**A Bug's backfill:** `stories/BUG-1.md` is the padding Bug that PAY-1's code already fixes. `/factory tests stories/BUG-1.md` checks it like any Bug (B1 to B4), and its first row still follows the reproduce steps, for payment 3. Design writes `## Earlier fix` instead of `## Root cause`: PAY-1 and why the Bug happened. No task has `reproduces`, because the test passes on the current code. Publish refuses a Delivery Record with a `## Root cause` instead of `## Earlier fix`.
+
+## 12. A later Story changes an earlier one: PAY-5
+
+`stories/PAY-5.md` raises PAY-1's limit: order numbers now go up to 9,999,999, and a seven-digit one is written in full. PAY-1's row EC-4 (order 1000000 gives a `ValueError`) no longer holds. Start from a workspace where PAY-1 is published, then:
+
+```
+> /factory stories/PAY-5.md
+```
+
+1. **Intake** reads `.software-factory/technical-record/test-coverage.md` and finds PAY-1's rows. The row for order 1000000 has Origin `source` and `PAY-1/EC-4` in its last `Supersedes` column, with the whole new outcome, `PAY-20261128-1000000`, in its Then. Item 13 of `readiness.md` cites PAY-1/EC-4 and the Story's words that change it. Try `PAY-1/EC-9`, or the column on a row with Origin `assumed`: `verified` is refused. PAY-1/EC-1 (order 42) and EC-3 (order 0) still hold, and PAY-5 doesn't name them.
+2. **Design** plans a task that changes PAY-1's unit test for EC-4, naming its file. Check 15 of the Technical Review asks that nothing else of PAY-1 is made untrue. If design finds an earlier row the Story doesn't mention, it asks you rather than superseding it.
+3. **Build.** `factoryctl coverage report PAY-5` lists the PAY-1 tests whose own lines PAY-5 changed, each `changed` or `gone`, and whether its row is superseded. A PAY-1 test in the same file that PAY-5 didn't touch isn't listed (v2.15). **Try removing another PAY-1 test,** such as the one for EC-3: the gate's `coverage` check fails, naming PAY-1/EC-3, because that row still holds. A PAY-1 test that fails for a row PAY-5 doesn't supersede is triaged `intent-gap`, never changed to pass.
+4. **Accept.** The Review Pack's **Behaviour this changes** (for the PO) and **Rows this replaces** (for QA) show PAY-1/EC-4's old outcome next to the new one.
+5. **Publish.** PAY's Tests page shows PAY-1/EC-4 as "Superseded by PAY-5/EC-n", without its tests, and the summary counts one row superseded. PAY-1's own Intent page stays as it was delivered. A later Story that changes the limit again names PAY-5's row, not PAY-1/EC-4: the helper refuses a row that is already superseded.
+

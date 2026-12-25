@@ -1,6 +1,6 @@
 """Markdown to the HTML the Atlassian MCP takes for a Confluence page (its ADF-backed HTML, not storage XML).
 
-A Technical Record page is written once, as Markdown; the local target writes it as it is, and Confluence gets this
+An SDS page is written once, as Markdown; the local target writes it as it is, and Confluence gets this
 rendering. The subset covers what the factory writes and what design files hold: headings, paragraphs, bullet and
 numbered lists, fenced code, tables, rules, block quotes, and inline code, bold, italic and links. Two additions:
 

@@ -31,7 +31,7 @@ The place holding all **Pre-development** artifacts of one **Initiative**, kept 
 The Business Requirements Specification of an **Initiative**, signed off by the BU before solution design starts.
 
 **Epic**:
-A business-facing grouping of **Stories** within an **Initiative**.
+A business-facing grouping of **Source Issues** (**Stories**, **Jira Tasks**, Bugs) within an **Initiative**. Every Source Issue the **Development Loop** takes has one. An **Intent** belongs to the Epic of its Source Issue, and a **Child Intent** to its parent's.
 
 **Story**:
 A business-facing unit of requested behaviour, published to Jira or as a markdown file; the usual input to the **Development Loop**.
@@ -57,11 +57,16 @@ The development-side contract derived from exactly one **Source Issue** (or from
 _Avoid_: Spec, requirement
 
 **Child Intent**:
-An **Intent** produced by breaking down a **Complicated** Intent, once the DEV approves the split. Each one is a separately shippable outcome. It may depend on earlier Child Intents of the same parent, and is then built only after they have merged.
+An **Intent** produced by breaking down a **Complicated** Intent, once the DEV approves the split. Each one ships on its own and is big enough to be worth a loop of its own; it may hold several small outcomes that would not be. It may depend on earlier Child Intents of the same parent, and is then built only after they have merged.
+_Avoid_: Bundle child, merged child
 
 **Development Task**:
 One broken-down action that implements part of an **Intent**; the smallest unit of implementation.
 _Avoid_: Task (alone, which reads as **Jira Task**), subtask, work order
+
+**Implementer**:
+The agent that writes the code of an **Intent**'s **Development Tasks**, or fixes its **Findings**, starting with no prior context and working from the **Intent Trail** alone.
+_Avoid_: Developer agent, coder, worker
 
 **Factory Workspace**:
 A shared, long-lived team repository that holds the repositories of the **Apps** it works on, as submodules, and the factory's configuration; the **Development Loop** is run from it.
@@ -77,6 +82,10 @@ A **Definition of Ready** gap the AI filled with a stated guess instead of a que
 **Edge-Case Matrix**:
 The table of concrete inputs and states for an **Intent**, each with its expected outcome and the acceptance criterion it refines. QA reviews the matrix, while the PO reviews the acceptance criteria.
 _Avoid_: Test matrix, I/O matrix, test cases
+
+**Superseded Row**:
+A row of a published **Intent**'s **Edge-Case Matrix** whose outcome a later Intent's row replaces, or whose behaviour it takes away, because the **Source Issue** or an answer changed what should happen. The later row names it, and holds from then on; the earlier Intent's record stays as it was delivered. A row that was wrong from the start is corrected by **Reopen** instead.
+_Avoid_: Obsolete row, invalid row, deprecated case
 
 ## Decisions in the loop
 
@@ -102,7 +111,7 @@ The AI's review of a **Technical Solution** against the **Intent**, the code and
 The deterministic pass/fail check of an **Intent**'s code, in every repo it changes, against its **Gate Rules**; no AI judgement decides it.
 
 **Review Lens**:
-One independent reviewer of an **Intent**'s code that looks from a single angle, such as the bare diff, edge cases, gaps in the tests or fit with the **Intent**, without knowing how the code was written.
+One independent reviewer of an **Intent**'s code that looks from a single angle, such as the bare diff, edge cases, gaps in the tests or fit with the **Intent**, without knowing how the code was written. It accounts for every changed file, checked or skipped with a reason, and hands its report over itself, from which its **Findings** are recorded; one that ends without a report has reviewed nothing.
 _Avoid_: Reviewer persona, agent
 
 **Finding**:
@@ -121,14 +130,22 @@ _Avoid_: Tech debt, backlog item, follow-up
 One pass of code review, issue fixing and **Quality Gate** without a human; after a configured number of failed rounds the **Intent** is handed to a developer.
 
 **Escalation**:
-A stop during design or build at which the factory hands the DEV a decision it may not make itself: a **Technical Review** question, a review or repair cap reached, or an intent gap or flawed **Technical Solution** found in build. Each one is a round of the **Intent**'s escalation record, with the DEV's answer.
+A stop during design or build at which the factory hands the DEV a decision it may not make itself: a **Technical Review** question, a review or repair cap reached, or an intent gap or flawed **Technical Solution** found in build. Each one is a round of the **Intent**'s escalation record, with the DEV's answer. When the DEV's rejecting **Verdict** already says what to change, that is the answer, and nobody is asked again.
 _Avoid_: Question (alone), blocker
 
+**Proof**:
+What shows people that one or more of an **Intent**'s acceptance criteria hold in the running **Apps**: a video, a screenshot, or requests with their responses. It is recorded from tests the **Quality Gate** passed, or else captured by the agent and labelled so.
+_Avoid_: Evidence (alone), demo
+
+**Proof Generation**:
+Making the **Proof** of each acceptance criterion, after the **Quality Gate** has passed and before **Output Review**.
+
 **Output Review**:
-The human acceptance of an **Intent**, given by the developer running the factory after they have agreed the outcome with PO, BA and QA outside the factory.
+The human acceptance of an **Intent**, given by the developer running the factory after they have agreed the outcome with PO, BA and QA outside the factory, from the **Review Pack** and its **Proofs**.
+_Avoid_: Proof Review
 
 **Review Pack**:
-What the developer shares for **Output Review**, in a section per audience: for the PO, each acceptance criterion and the evidence for it; for QA, the **Edge-Case Matrix** with the test behind each row and the **Assumptions** to confirm; for the DEV and BA, the approved diagrams and **Boundaries**, how the code was reviewed, the **Advisory Findings**, the **Quality Gate** results and a summary of what changed.
+What the developer shares for **Output Review**, in a section per audience: for the PO, each acceptance criterion with its **Proof** and the tests behind it; for QA, the **Edge-Case Matrix** with the test behind each row and the **Assumptions** to confirm; for the DEV and BA, the approved diagrams and **Boundaries**, how the code was reviewed, the **Advisory Findings**, the **Quality Gate** results and a summary of what changed.
 
 **Verdict**:
 The accept or reject that ends **Output Review**; a reject carries the reasons, which become **Blocking Findings**.
@@ -148,11 +165,27 @@ _Avoid_: Iteration, round
 The working and audit record of one **Intent**'s journey through the **Development Loop**: its analysis, solution, **Development Tasks**, **Findings** and **Verdicts**. It is kept in the **Factory Workspace** after **Publish**. Once it is older than the newest published Intents, **Housekeeping** moves it to the archive, where it is still found and read.
 
 **Housekeeping**:
-Tidying a **Factory Workspace** after **Publish**: the **Intent Trails** of older published Intents move to the archive, each with its parent and **Child Intents**, and **Intent Branches** whose pull requests have merged are deleted from the DEV's machine. It never changes what a trail says, and never deletes a branch from the shared remote.
+Tidying a **Factory Workspace** after **Publish**: the **Intent Trails** of older published Intents move to the archive, each with its parent and **Child Intents**, every published trail is filed under its **Epic**, and **Intent Branches** whose pull requests have merged are deleted from the DEV's machine. It never changes what a trail says, except to record the Epic of a trail that lacks one, and never deletes a branch from the shared remote.
 _Avoid_: Cleanup, archiving (as a separate term)
 
+**End-to-End Suite**:
+The API and UI tests that exercise the **Apps** from outside, as a caller or a user would, kept at the top of the **Factory Workspace** rather than in any App repository. An App's own unit tests stay in its repository.
+_Avoid_: Integration tests, system tests, acceptance tests
+
+**Test Backfill**:
+An **Intent** that adds **End-to-End Suite** tests for behaviour an **App** already has, and changes no App repository. Its **Source Issue** is a **Story**, **Jira Task** or **Bug** (one already fixed that still lacks an end-to-end test), and the DEV, not the issue's text, decides that the Intent is one. Its **Edge-Case Matrix** describes the behaviour as it is, so a test that fails shows the App or the row is wrong, never a test to change.
+_Avoid_: Retro test, regression test (a Bug's failing test before its fix)
+
+**Test Level**:
+Where an **Edge-Case Matrix** row is proven: Unit (inside one App, in its repository), API (one service's interface as a caller sees it) or UI (a user journey, or several Apps together), both in the **End-to-End Suite**. Design picks the lowest level that proves the row, together with a priority from P0 (critical, no safe workaround) to P3.
+_Avoid_: Test type, test layer
+
+**Upgrade**:
+Bringing a **Factory Workspace**'s factory skills, and the **Tech Gov KB** it reads from elsewhere, to their latest versions, as one change the team commits and pulls.
+_Avoid_: Update
+
 **Design Artifact**:
-A lasting design output of an **Intent**, such as an API spec, a diagram, a **Field Mapping** or an architecture decision; its permanent home is the affected **App**'s **Technical Record**.
+A lasting design output of an **Intent**, such as an API spec, a diagram, a **Field Mapping** or an architecture decision; its permanent home is the affected **App**'s **SDS**.
 _Avoid_: Design doc
 
 **Field Mapping**:
@@ -162,22 +195,38 @@ _Avoid_: API field mapping, data mapping, dev reference
 **Delivery Record**:
 The permanent summary of an accepted **Intent**, written to its **Source Issue**.
 
-**Technical Record**:
-The tree of pages under one **App**'s chosen root page that shows the App as built: its current architecture, its current ER diagram, a page per API path, and a page per **Intent** that changed it. The factory regenerates every page below the root; the root page and its text belong to people.
-_Avoid_: Tech spec, App page, design docs
+**SDS**:
+The System Design Spec of one **App**: the tree of pages under its root page, in the App's own Confluence space, laid out as the Template Application Structure, that shows the App as built. It holds the App's current architecture, ER diagram and data dictionary, an index of its API methods with a page per method (its fields, its sequence diagrams and its Field Mapping), an RFC and a change record per **Service Request** that changed it with a page per **Intent** under the change record, and the tests that cover every Intent's Edge-Case Matrix rows. The factory regenerates the sections it owns at each **Publish**, and the pages under 4.6 also when the DEV ties a sequence diagram to a method; the root page and the template's other sections belong to people.
+_Avoid_: Technical Record (the factory's name for it before v2.16), tech spec, App page, design docs
+
+**Service Request**:
+The business's request in the service desk, numbered `SR-…`, that one or more **Source Issues** deliver, usually through their Epic. In an **SDS** it groups the change record and the RFC of every **Intent** that delivers it; an Intent with no Service Request stands in for one under its own ID.
+_Avoid_: SR ticket, CR, RFC (the template's name for the same change's design record)
+
+**Change Number**:
+The service desk's record, such as `CHG-3001`, of a release to production; a **Service Request**'s change record names the Change Numbers that released it.
+_Avoid_: Change ticket, release ticket
 
 **Publish**:
-The final step of the **Development Loop**: writing the **Delivery Record** to the **Source Issue** and the **Design Artifacts** to each affected **App**'s **Technical Record**, after the code has merged.
+The final step of the **Development Loop**: writing the **Delivery Record** to the **Source Issue** and the **Design Artifacts** to each affected **App**'s **SDS**, after the code has merged. A **Child Intent**'s SDS pages are written once, with the last of its siblings to be delivered; its Delivery Record is still written on its own.
 _Avoid_: Sync, export
+
+**Controller**:
+A program outside the factory that drives it for people: it starts work in the coding agent, passes on their decisions and reads the helper's output. The factory works without one and doesn't know whether one is there.
+_Avoid_: Orchestrator
 
 ## Knowledge
 
 **Tech Gov KB**:
-Enterprise-wide technology governance: architecture standards, security rules and approved technology, shared by all projects.
+Enterprise-wide technology governance: architecture standards, security rules and approved technology, shared by all projects. Much of it can come as skills from a **Skill Marketplace**.
 _Avoid_: Standards doc, guidelines
 
+**Skill Marketplace**:
+An organisation's shared repository of agent skills, where the **Tech Gov KB**'s skills can come from. The factory bundles none; the DEV names it at `/factory init`. Only some of its skills are Tech Gov; the rest are tools a DEV may use for other work.
+_Avoid_: Skill repo, plugin marketplace
+
 **App**:
-A business application owned by the factory's teams, made up of one or more repositories that share the App's name as a prefix (App VRM → `vrm-*`); each App has its own **Technical Record**.
+A business application owned by the factory's teams, made up of one or more repositories that share the App's name as a prefix (App PAY → `pay-*`); each App has its own **SDS**.
 _Avoid_: Component, application, service, system
 
 **Base Branch**:
@@ -193,7 +242,7 @@ Passing an unfinished **Intent** to another DEV, who checks out its **Intent Bra
 _Avoid_: Reassignment, takeover
 
 **Existing Apps KB**:
-The description of each **App**'s purpose, structure and integrations, used for impact analysis; it is read from the App's **Technical Record**.
+The description of each **App**'s purpose, structure and integrations, used for impact analysis; it is read from the App's **SDS**.
 _Avoid_: System docs, app catalogue
 
 **Gate Rules**:

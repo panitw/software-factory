@@ -1,9 +1,9 @@
-# Software Factory v2.8
+# Software Factory v2.31
 
 When RTK is available, prefix shell commands with `rtk`; use `rtk proxy` for raw commands.
 
 This repository is the Software Factory plugin: the Development Loop as a set of agent skills, plus an offline demo.
-Design: `docs/spec/v2.8-development-loop.md`, vocabulary: `GLOSSARY.md`, decisions: `docs/adr/`.
+Design: `docs/spec/v2.31-development-loop.md`, vocabulary: `GLOSSARY.md`, decisions: `docs/adr/`.
 
 - `skills/` is the shipped bundle. It must stay self-contained: nothing in it may depend on files outside `skills/`.
   - `skills/factory/` holds the entry skill, the `factoryctl` helper (`scripts/factoryctl`, package `factoryctl/`,
@@ -27,6 +27,8 @@ Each release gets its own spec file; keep the previous one for history.
 - Workspace settings may only tighten enterprise Gate Rules, never loosen them.
 - Never log or store credentials. Jira and Confluence are reached only through the host agent's Atlassian MCP.
 - Skills are portable `SKILL.md` files: no instructions specific to one agent product.
+- The factory runs without a Controller and never names, detects or calls one (ADR-0036). The commands and JSON fields
+  one can rely on are listed in the spec, §7 "Driving the factory from a controller"; removing one is at least Minor.
 - Verify with `python3 -m unittest discover -s tests -v`.
 - Describe helper unit tests and skill walkthroughs separately; a walkthrough is not automated proof of AI behaviour.
 

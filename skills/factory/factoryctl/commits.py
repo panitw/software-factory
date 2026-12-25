@@ -27,6 +27,8 @@ def secret_matches(cfg: "Config", folders: list[Path]) -> list[str]:
     found = []
     for folder in folders:
         for path in [folder] if folder.is_file() else sorted(p for p in folder.rglob("*") if p.is_file()):
+            if (folder / "state.json").is_file() and path.relative_to(folder).parts[0] == "proofs":
+                continue  # Proof files are never committed (ADR-0026); their text was cleaned when recorded
             try:
                 text = path.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
@@ -46,11 +48,30 @@ def commit_trails(cfg: "Config", ids: list[str], message: str) -> None:
     commit_paths(cfg, folders, message)
 
 
+def committable(cfg: "Config", paths: list[Path]) -> list[Path]:
+    """The files among `paths` that the workspace repo can hold: inside the workspace and not gitignored. Publish
+    commits the local SDS pages and the Delivery Record it writes only then (v2.15)."""
+    root = cfg.root.resolve()
+    out = []
+    for p in paths:
+        try:
+            rel = p.resolve().relative_to(root).as_posix()
+        except ValueError:
+            continue
+        if gitutil.is_repo(root) and _git(root, "check-ignore", "-q", rel).returncode != 0:
+            out.append(cfg.root / rel)  # under cfg.root as given, as commit_paths takes it
+    return out
+
+
 def commit_paths(cfg: "Config", paths: list[Path], message: str) -> None:
-    """Commit these workspace files and folders (Intent Trails, Technical Record ledgers), and nothing else."""
+    """Commit these workspace files and folders (Intent Trails, SDS ledgers), and nothing else."""
     root = cfg.root
-    paths = [p for p in paths if p.exists()]
-    if not paths or not message or not gitutil.is_repo(root):
+    if not gitutil.is_repo(root):
+        return
+    # a tracked file that is gone is committed as deleted (v2.16: the ledger moved from technical-record/ to sds/)
+    paths = [p for p in paths if p.exists() or _git(root, "ls-files", "--error-unmatch", "--",
+                                                    p.relative_to(root).as_posix()).returncode == 0]
+    if not paths or not message:
         return
     rels = [p.relative_to(root).as_posix() for p in paths]
     ignored = [r for r in rels if _git(root, "check-ignore", "-q", r + ("/" if (root / r).is_dir() else "")).returncode == 0]
@@ -67,6 +88,12 @@ def commit_paths(cfg: "Config", paths: list[Path], message: str) -> None:
         WARNINGS.append("not committed, because a file holds a secret: " + "; ".join(secrets) +
                         ". Remove it; the next transition commits it")
         return
+    # a trail's attachments never go into git (ADR-0011), even before /factory init adds the v2.18 .gitignore lines;
+    # ones a team committed earlier stay tracked and move with their trail
+    # and neither do its Proof files (v2.24, ADR-0026): proofs.json has their hashes
+    # git add refuses an exclude that names an ignored folder, so one .gitignore already covers isn't named (v2.24)
+    kept_out = [f"{r}/{name}" for r in rels if (root / r / "state.json").is_file() for name in ("attachments", "proofs")]
+    rels += [f":(exclude){k}" for k in kept_out if _git(root, "check-ignore", "-q", k + "/").returncode != 0]
     added = _git(root, "add", "-A", "--", *rels)
     if added.returncode != 0:
         WARNINGS.append(f"not committed: git add failed: {added.stderr.strip()[:300]}")

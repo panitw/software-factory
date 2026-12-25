@@ -1,6 +1,6 @@
 # Field Mapping: {{repo}} {{METHOD}} {{path}}
 
-The whole method after this change: one row for each request and response field, not only the fields this Intent changes. Publish shows this table, without its AC column, as the method's current Field Mapping on its API path page.
+The whole method after this change: one row for each request and response field, not only the fields this Intent changes. Publish shows this table, without its AC column, as the method's current Field Mapping on its page under 4.6.
 
 - **Field:** where the field sits: `request.path.<name>`, `request.query.<name>`, `request.header.<name>`, `request.body.<path>` or `response.body.<path>`.
 - **Column:** `table.column`, an attribute of the App's ER diagram (several, comma-separated, when the field goes to more than one). For a field that comes from no column, write `computed: <how>` or `external: <system>`.

@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from . import config as cfgmod
-from . import gitutil
-from .gates import _run_command
+from . import e2e, gitutil, intentbranch, knowledge
+from .gates import _run_command, run_suite
 from .trail import DEPENDENCY_MET, Trail, all_intents
 from .util import ConfigError, FactoryError, read_json
-from .workspace import GITIGNORE_ARCHIVED_ATTACHMENTS, GITIGNORE_ATTACHMENTS, GITIGNORE_OFFICE, GITIGNORE_REQUIRED, GITMODULES, checkout_status, intent_branches, read_manifest
+from .workspace import GITIGNORE_ATTACHMENT_LINES, GITIGNORE_PROOF_LINES, GITIGNORE_OFFICE, GITIGNORE_REQUIRED, GITMODULES, checkout_status, intent_branches, read_manifest
 
 TIMEOUT = 30
 SYMBOL = {"ok": "✓", "fail": "✗", "warn": "!", "skip": "–"}
@@ -73,6 +73,7 @@ def run(start: Path, deep: bool = False) -> dict[str, Any]:
     else:
         _git_host(r, cfg)
         _repos(r, cfg, deep)
+        _suite(r, cfg, deep)
         _knowledge(r, cfg)
         _atlassian(r, cfg)
 
@@ -124,12 +125,17 @@ def _workspace_files(r: Report, here: Path, has_config: bool) -> None:
           ".gitignore keeps Office lock files out of git" if office else
           f".gitignore lacks ['{GITIGNORE_OFFICE}']: an open Office file's lock file (~$Master.xlsx) could be committed "
           "into a trail", "run /factory init (factoryctl workspace init)", required=False)
-    lacking = [ln for ln in (GITIGNORE_ATTACHMENTS, GITIGNORE_ARCHIVED_ATTACHMENTS) if ln not in lines]
+    lacking = [ln for ln in GITIGNORE_ATTACHMENT_LINES if ln not in lines]
     r.add("workspace", "gitignore-attachments", not lacking,
           ".gitignore keeps Source Issue attachments out of git (ADR-0011)" if not lacking else
           f".gitignore lacks {lacking}: a Source Issue's attachments could be committed into a trail, "
-          "archived or not, and they stay out of git (ADR-0011)", "run /factory init (factoryctl workspace init)",
+          "archived or not, in an Epic's folder or not, and they stay out of git (ADR-0011)", "run /factory init (factoryctl workspace init)",
           required=False)
+    unkept = [ln for ln in GITIGNORE_PROOF_LINES if ln not in lines]
+    r.add("workspace", "gitignore-proofs", not unkept,
+          ".gitignore keeps Proof files out of git (ADR-0026)" if not unkept else
+          f".gitignore lacks {unkept}: screenshots and videos of a Proof show as untracked files in a trail",
+          "run /factory init (factoryctl workspace init)", required=False)
     _skills(r, here)
 
 
@@ -291,6 +297,40 @@ def _deep(r: Report, cfg: cfgmod.Config, name: str, repo: dict[str, Any], branch
           required=False)
 
 
+def _suite(r: Report, cfg: cfgmod.Config, deep: bool) -> None:
+    """[e2e] (v2.12): its commands can be found; with --deep, the End-to-End Suite passes on the Base Branch."""
+    steps = e2e.suite_steps(cfg)
+    if not steps:
+        return
+    missing = sorted({argv[0] for _, argv in steps if not _executable(argv[0], cfg.root)})
+    found = r.add("e2e", "e2e-commands", not missing,
+                  ", ".join(f"{step}: {argv[0]}" for step, argv in steps) if not missing else f"not found: {', '.join(missing)}",
+                  "install the tools the [e2e] commands need (such as Node.js for Playwright: cd tests && npm ci), "
+                  "or fix [e2e] in factory.toml")
+    setup = e2e.setup_state(cfg)
+    if setup != "none":
+        r.add("e2e", "e2e-setup", setup == "ok",
+              {"ok": "the suite's dependencies are installed", "never": "the suite's dependencies were never installed "
+               "on this machine", "stale": "tests/ dependencies or [e2e] setup changed since they were installed"}[setup],
+              "run /factory init (factoryctl e2e setup); until then the e2e check fails", required=False)
+    if not deep or not found:
+        return
+    if setup in ("never", "stale"):
+        r.skip("e2e", "deep:e2e", "the suite's dependencies aren't installed: run factoryctl e2e setup first")
+        return
+    base = intentbranch.base(cfg) if intentbranch.active(cfg) else ""
+    here = gitutil.current_branch(cfg.root) if base else ""
+    if base and here != base:
+        r.skip("e2e", "deep:e2e", f"the workspace is on {here}, not {base}: switch to {base} to run the suite")
+        return
+    failed = [f"{x['kind'].removeprefix('e2e-')} ({x['reason']})" for x in run_suite(cfg, cfg.gate_rules(), [])
+              if not x["passed"]]
+    r.add("e2e", "deep:e2e", not failed,
+          "the End-to-End Suite passes" + (f" on {base}" if base else "") if not failed
+          else f"fails before any change: {', '.join(failed)}",
+          "fix the suite (or the Apps) first; until then the Quality Gate fails for every Intent", required=False)
+
+
 def _knowledge(r: Report, cfg: cfgmod.Config) -> None:
     entries = cfg.get("knowledge", "tech_gov")
     if not entries:
@@ -300,8 +340,12 @@ def _knowledge(r: Report, cfg: cfgmod.Config) -> None:
         cid = f"tech-gov[{idx}]"
         if entry["kind"] == "skill":
             r.agent(f"tech-gov-skill:{entry['name']}", f"the '{entry['name']}' skill is installed in this agent",
-                    f"install the '{entry['name']}' skill in your agent"
-                    + (f", from {entry['source']}" if entry.get("source") else ""))
+                    knowledge.fix_hint(entry))
+            if knowledge.installable(entry.get("source")):
+                here = knowledge.in_workspace(cfg, entry["name"])
+                r.add("knowledge", f"tech-gov-installed:{entry['name']}", here,
+                      "in the workspace" if here else "not installed in the workspace, so a clone of it lacks the skill",
+                      f"run /factory init to install it into the workspace from {entry['source']}", required=False)
             continue
         try:
             path = cfgmod.resolve_location(cfg, entry)
@@ -317,7 +361,7 @@ def _knowledge(r: Report, cfg: cfgmod.Config) -> None:
         exists = (cfg.root / rel).is_dir()
         r.add("knowledge", "app-pages", exists,
               f"{rel}/" if exists else f"{rel}/ doesn't exist yet: design writes an App overview from the code",
-              f"write each App's overview at {rel}/<APP>/index.md, the root of its Technical Record, or let Publish "
+              f"write each App's overview at {rel}/<APP>/index.md, the root of its SDS, or let Publish "
               "create the rest", required=False)
 
 
@@ -330,7 +374,7 @@ def atlassian_needed(cfg: cfgmod.Config) -> dict[str, bool]:
 def _atlassian(r: Report, cfg: cfgmod.Config) -> None:
     need = atlassian_needed(cfg)
     if not (need["jira"] or need["confluence"]):
-        r.skip("atlassian", "atlassian", "markdown Source Issues and local Technical Records: no Jira or Confluence")
+        r.skip("atlassian", "atlassian", "markdown Source Issues and local SDSs: no Jira or Confluence")
         return
     uses = " and ".join(k.capitalize() for k, v in need.items() if v)
     site = cfg.get("sources", "atlassian_site")
@@ -346,17 +390,18 @@ def _atlassian(r: Report, cfg: cfgmod.Config) -> None:
         r.agent("jira-ac-field", f"Jira has a field named '{field}'",
                 "fix [sources] jira_ac_field, or remove it to read ACs from the description")
     if need["confluence"]:
-        missing = [a["name"] for a in cfg.apps if not cfg.root_page(a["name"])]
+        missing = [a["name"] for a in cfg.apps if not cfg.root_page(a["name"]) or not cfg.space(a["name"])]
         r.add("atlassian", "confluence-roots", not missing,
-              "every App has the root page of its Technical Record" if not missing
-              else f"no confluence_root for {', '.join(missing)}",
-              "run /factory init to choose each App's page")
+              "every App has its space and the root page of its SDS" if not missing
+              else f"no confluence_space or confluence_root for {', '.join(missing)}",
+              "run /factory init (or /factory upgrade) to choose each App's space and root page")
         for app in cfg.apps:
             if cfg.root_page(app["name"]):
+                where = f" in space {cfg.space(app['name'])}" if cfg.space(app["name"]) else ""
                 r.agent(f"confluence-root:{app['name']}",
-                        f"Confluence page {cfg.root_page(app['name'])}, the root of {app['name']}'s Technical Record, "
-                        "is readable",
-                        f"fix confluence_root for {app['name']}, or ask for access to the page")
+                        f"Confluence page {cfg.root_page(app['name'])}, the root of {app['name']}'s SDS, "
+                        f"is readable{where}",
+                        f"fix confluence_root or confluence_space for {app['name']}, or ask for access to the page")
     r.notes.append("write access to Jira and Confluence is not checked: it is first used at Publish")
 
 

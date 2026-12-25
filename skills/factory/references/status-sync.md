@@ -33,12 +33,12 @@ Sync when a `factoryctl` command prints a line starting with `jira:`. This happe
 2. **Plan.** Run `factoryctl jira plan <ID> --current "<status>"`. It answers with one action:
    - **`move`**: go on to step 3.
    - **`none`**: the issue is already where it should be, or the factory put it further on. Record it (step 5) and say nothing.
-   - **`ahead`**: someone moved the issue past the target. Tell the DEV in one line, for example "VR-182 is already CODE REVIEW in Jira, so I left it there". Don't move it back. Record it (step 5).
+   - **`ahead`**: someone moved the issue past the target. Tell the DEV in one line, for example "PAY-182 is already CODE REVIEW in Jira, so I left it there". Don't move it back. Record it (step 5).
    - **`unknown`**: the issue's status isn't in `order`, such as Cancelled. Tell the DEV in one line, and don't move it. Record it (step 5).
 3. **Move, one status at a time.** Go through `steps` in order. For each step, read the issue's transitions through the MCP, then make the one transition that leads to that status. Never skip a status, and never use a transition that leads somewhere else.
-4. **Comment once.** After the last step, add the plan's `comment` to the issue as one comment. Write it in the workspace's language (`[workspace] language`), keeping the status names exactly as Jira shows them. Example: "Software Factory: VR-182 is verified. Moved Requirement Analysis → Ready for Dev."
+4. **Comment once.** After the last step, add the plan's `comment` to the issue as one comment. Write it in the workspace's language (`[workspace] language`), keeping the status names exactly as Jira shows them. Example: "Software Factory: PAY-182 is verified. Moved Requirement Analysis → Ready for Dev."
 5. **Record.** Run `factoryctl jira synced <ID> --status "<status the issue is at now>"`.
-6. **Tell the DEV** in one line what moved, for example "Jira VR-182: Requirement Analysis → Ready for Dev".
+6. **Tell the DEV** in one line what moved, for example "Jira PAY-182: Requirement Analysis → Ready for Dev".
 
 ## When a sync fails
 

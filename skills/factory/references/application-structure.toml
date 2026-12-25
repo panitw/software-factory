@@ -1,0 +1,314 @@
+# The Template Application Structure (v2.16, ADR-0019): the pages of an App's SDS that people own, and page 7, which
+# Publish owns. `factoryctl sds scaffold` creates the ones an App's space lacks, with the guidance here for people to
+# fill in. An organisation with a template of its own can change the people's pages in a fork: keep the keys
+# `4-implementation` and `7-change-history`, which the helper hangs its own pages under.
+# Every page has a body (v2.31): Confluence's MCP refuses a page without one.
+
+version = 1
+root_title = "Application Structure - {app}"
+
+[[pages]]
+key = "1-overview"
+section = "1"
+title = "1. Overview"
+parent = "root"
+body = """
+<What the application is, in a few sentences>
+"""
+
+[[pages]]
+key = "1-1-business-objective"
+section = "1.1"
+title = "1.1 Business Objective"
+parent = "1-overview"
+body = """
+<What the application is for, such as letting customers pay an order online>
+"""
+
+[[pages]]
+key = "1-2-application-details"
+section = "1.2"
+title = "1.2 Application Details"
+parent = "1-overview"
+body = """
+| Item | Detail |
+|---|---|
+| **Application code** | <code> |
+| **Application name** | <name> |
+| **Description** | <one sentence> |
+| **Technical owner** | <team> |
+| **Technical contact** | <name> |
+| **Business owner / Data owner** | <name>, <team> |
+| **Business domain** | <domain> |
+| **Service time** | <hh:mm – hh:mm>, <n days/week> |
+| **Maintenance time** | <hh:mm – hh:mm> |
+"""
+
+[[pages]]
+key = "2-application-feature"
+section = "2"
+title = "2. Application Feature"
+parent = "root"
+body = """
+One child page per feature, as the business sees it, each with a Business Flow/Process page under it.
+"""
+
+[[pages]]
+key = "3-approvals"
+section = "3"
+title = "3. Approvals"
+parent = "root"
+body = """
+The approvals the application's features needed before they were built, such as risk, compliance or data privacy.
+
+| Approval | Feature | Release / App version | Approved by | Date | Link |
+|---|---|---|---|---|---|
+| <approval> | <feature> | <release or app version> | <name> | <date> | <link> |
+"""
+
+[[pages]]
+key = "4-implementation"
+section = "4"
+title = "4. Implementation"
+parent = "root"
+body = """
+How the application is built, on the pages under this one.
+"""
+
+[[pages]]
+key = "4-1-implementation-guideline"
+section = "4.1"
+title = "4.1 Implementation Guideline"
+parent = "4-implementation"
+body = """
+The guidelines the application is designed and developed by, on the pages under this one.
+"""
+
+[[pages]]
+key = "4-1-1-design-guideline"
+section = "4.1.1"
+title = "4.1.1 Design Guideline"
+parent = "4-1-implementation-guideline"
+body = """
+<The design guidelines the application follows, such as the architecture standard>
+"""
+
+[[pages]]
+key = "4-1-2-development-guideline"
+section = "4.1.2"
+title = "4.1.2 Development Guideline"
+parent = "4-1-implementation-guideline"
+body = """
+<The development guidelines the application follows>
+"""
+
+[[pages]]
+key = "4-1-3-application-guideline"
+section = "4.1.3"
+title = "4.1.3 Application Guideline"
+parent = "4-1-implementation-guideline"
+body = """
+<Guidelines of this application only>
+"""
+
+[[pages]]
+key = "4-5-ui-ux-design"
+section = "4.5"
+title = "4.5 UI/UX Design"
+parent = "4-implementation"
+body = """
+<Links to the designs, such as Figma files, one row per feature>
+
+| Feature | Description | Product owner | Designer | Status | Target date | Link | Remark |
+|---|---|---|---|---|---|---|---|
+| <feature> | <short description> | <name> | <name> | <in progress / in review / up to date> | <date> | <link> | <remark> |
+"""
+
+[[pages]]
+key = "4-7-batch-process"
+section = "4.7"
+title = "4.7 Batch Process"
+parent = "4-implementation"
+body = """
+<The jobs that process data or commands in batches>
+
+| Batch | Direction (In/Out) | System | Description | Time (test) | Time (production) | Scheduler job | Source | Destination | Depends on | Remark |
+|---|---|---|---|---|---|---|---|---|---|---|
+| <name> | <In/Out> | <system> | <short description> | <hh:mm> | <hh:mm> | <job name> | <source> | <destination> | <job> | <remark> |
+"""
+
+[[pages]]
+key = "4-8-backup"
+section = "4.8"
+title = "4.8 Backup"
+parent = "4-implementation"
+body = """
+<What is backed up, how often, how long it is kept, and how it is restored>
+"""
+
+[[pages]]
+key = "5-operation-support"
+section = "5"
+title = "5. Operation Support"
+parent = "root"
+body = """
+How the application is operated and supported, on the pages under this one.
+"""
+
+[[pages]]
+key = "5-1-batch-schedule"
+section = "5.1"
+title = "5.1 Batch Schedule"
+parent = "5-operation-support"
+body = """
+| Job | Schedule | Window | Owner | Runbook | Escalation |
+|---|---|---|---|---|---|
+| <job name> | <cron / interval> | <hh:mm – hh:mm> | <owning team> | <link> | <who to call> |
+"""
+
+[[pages]]
+key = "5-2-start-stop-application"
+section = "5.2"
+title = "5.2 Start/Stop Application"
+parent = "5-operation-support"
+body = """
+| Component | Start | Stop | Health check | Order |
+|---|---|---|---|---|
+| <service / container> | <command or steps> | <command or steps> | <URL or command> | <order> |
+"""
+
+[[pages]]
+key = "5-3-rbac"
+section = "5.3"
+title = "5.3 RBAC"
+parent = "5-operation-support"
+body = """
+<The roles of the application and what each may do, or a link to the signed-off role matrix>
+"""
+
+[[pages]]
+key = "5-4-housekeeping"
+section = "5.4"
+title = "5.4 Housekeeping"
+parent = "5-operation-support"
+body = """
+<What is cleaned up, when, and how long each kind is kept>
+
+### Logs
+
+### Staging files
+
+### Reports
+
+### Data retention
+"""
+
+[[pages]]
+key = "5-5-monitoring-instructions"
+section = "5.5"
+title = "5.5 Monitoring Instructions"
+parent = "5-operation-support"
+body = """
+| What is watched | Tool / dashboard | Threshold | Alert goes to | Action |
+|---|---|---|---|---|
+| <metric / log> | <tool> | <threshold> | <channel> | <what to do on alert> |
+"""
+
+[[pages]]
+key = "5-6-service-inventory"
+section = "5.6"
+title = "5.6 Service Inventory"
+parent = "5-operation-support"
+body = """
+The services the application runs on or depends on, by layer: servers, databases, network, middleware and third parties.
+
+| Service | Description | Owner | Status (Active / In development / Retired) | Depends on | Version |
+|---|---|---|---|---|---|
+| <service> | <what it does> | <team> | <status> | <service> | <version> |
+"""
+
+[[pages]]
+key = "5-7-troubleshooting-faq"
+section = "5.7"
+title = "5.7 Troubleshooting / FAQ"
+parent = "5-operation-support"
+body = """
+| Symptom | Likely cause | Check | Fix | Escalate to |
+|---|---|---|---|---|
+| <symptom> | <likely cause> | <what to check> | <how to fix> | <who> |
+"""
+
+[[pages]]
+key = "5-8-contact-point"
+section = "5.8"
+title = "5.8 Contact Point"
+parent = "5-operation-support"
+body = """
+| Level | Name | Phone | Email | Support hours |
+|---|---|---|---|---|
+| **Technical owner** | | | | |
+| Level 1 | <name> | <phone> | <email> | <hours> |
+| Level 2 | <name> | <phone> | <email> | <hours> |
+| Level 3 | <name> | <phone> | <email> | <hours> |
+| **Business user** | | | | |
+| Level 1 | <name> | <phone> | <email> | <hours> |
+| Level 2 | <name> | <phone> | <email> | <hours> |
+| Level 3 | <name> | <phone> | <email> | <hours> |
+| **Vendor** | | | | |
+| Level 1 | <name> | <phone> | <email> | <hours> |
+| Level 2 | <name> | <phone> | <email> | <hours> |
+| Level 3 | <name> | <phone> | <email> | <hours> |
+"""
+
+[[pages]]
+key = "5-9-license-certificate"
+section = "5.9"
+title = "5.9 License & Certificate"
+parent = "5-operation-support"
+body = """
+| Type | Vendor | Used by | Serial number | Valid from | Expires | Common name |
+|---|---|---|---|---|---|---|
+| <license or certificate> | <vendor> | <server or service> | <serial number> | <date> | <date> | <common name> |
+"""
+
+[[pages]]
+key = "5-10-user-manual"
+section = "5.10"
+title = "5.10 User Manual"
+parent = "5-operation-support"
+body = """
+<Links to the user and system manuals>
+"""
+
+[[pages]]
+key = "6-sla"
+section = "6"
+title = "6. SLA"
+parent = "root"
+body = """
+<The service levels the application is held to>
+
+| Criticality | Service hours | Maintenance window | SLA (Monthly) |
+|---|---|---|---|
+| <high / medium / low> | <24x7> | <Sunday, 01:00–03:00> | <99.9%> |
+"""
+
+[[pages]]
+key = "7-change-history"
+section = "7"
+title = "7. Change History & Traceability"
+parent = "root"
+publish = true  # Publish owns this page: it adds a row per Service Request
+body = """
+**This SDS is a Live Document.** Each delivery updates the sections it changed and adds its change record here, so a
+reader can trace every change back to where it came from.
+
+* **Sections 1–6** are the current state and design of the application.
+* **Section 7** is the change history, one row per Service Request.
+
+**Status:** Pending Review / Approved / Live / Cancelled
+
+| SR No. | Change Title | PRD Deployment Date | Squad / Team | Impacted Areas | SDS Sections Updated | Status |
+|---|---|---|---|---|---|---|
+| <link to the change record> | <title> | <DD MMM YYYY> | <team> | <Function / Process, API / Integration> | <4.2, 4.6> | <Live> |
+"""

@@ -23,7 +23,7 @@ An **Intent** passes Intent Verification only when every item below is `OK`, `AS
 | 1 | Goal / user value | Who needs what, and why, fits in 1–2 sentences | Summary, description or Background, parent Epic | BLOCKER |
 | 2 | Acceptance criteria | Each criterion is an observable, testable business statement the PO would recognise. No "works properly". The precise inputs and outcomes go in the Edge-Case Matrix | Acceptance criteria field or section, comments | BLOCKER |
 | 3 | Scope boundary | What's in and what's explicitly out is clear. No "etc." hiding work | Description, linked issues | CLARIFY (BLOCKER if an AC depends on it) |
-| 4 | Target system | It's known which Apps and repos change | Components and labels, the Technical Records, a code search | CLARIFY; the code usually settles it |
+| 4 | Target system | It's known which Apps and repos change | Components and labels, the Apps' SDSs, a code search | CLARIFY; the code usually settles it |
 | 5 | API contract | For API work: method, path, request and response fields with types, error codes, auth, or a pointer to an OpenAPI spec | Attachments, the repo's existing OpenAPI files | BLOCKER for new or changed public endpoints |
 | 6 | Data | The source and target of every field are known (table and column, or upstream system). Schema changes are identified | DB migration repo, existing models | BLOCKER if a schema change or data source is unknown |
 | 7 | Business rules & validation | Calculations, thresholds, statuses and validation rules are written down, with examples. A rule that covers a group in reference data (a code list, a master table, a package type) covers **every** member of the group, not only the examples the Source Issue gives | Business logic section, description, BRS, comments | BLOCKER |
@@ -32,7 +32,7 @@ An **Intent** passes Intent Verification only when every item below is `OK`, `AS
 | 10 | Non-functional | Only when relevant: performance target, permissions, audit logging, PII handling | Description, Tech Gov KB | CLARIFY; BLOCKER for permission or PII rules |
 | 11 | UX reference | For UI work: a mockup, HTML or screenshot exists and matches the AC | Attachments, links | BLOCKER for UI work |
 | 12 | Test data & verification | QA can tell how to verify it: sample inputs and expected outputs, or an environment | AC, comments, QA sub-tasks | CLARIFY |
-| 13 | Contradictions | Description, AC, comments and attachments agree. A later comment doesn't silently override the AC | Everything above | BLOCKER; quote both sides |
+| 13 | Contradictions | Description, AC, comments and attachments agree. A later comment doesn't silently override the AC. Where this Intent changes behaviour an earlier published Intent specified, each row it changes is named in `Supersedes` and the Source Issue says so (v2.14) | Everything above; `sds/test-coverage.md` for the earlier rows | BLOCKER; quote both sides |
 | 14 | Unreadable inputs | Every referenced link and attachment was opened and read | Your own gathering log | CLARIFY (BLOCKER if it's the spec or BRS itself) |
 
 ## Items for a Bug

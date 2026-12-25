@@ -17,8 +17,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import gitutil, intentbranch, paths
-from .util import FactoryError, now, today
+from . import frontmatter, gitutil, intentbranch, paths
+from .util import EPIC_KEY_RE, ID_RE, FactoryError, local_date, now, today, write_json
 
 if TYPE_CHECKING:
     from .config import Config
@@ -62,29 +62,30 @@ def groups(states: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
     return out
 
 
-def _states_at(cfg: "Config", ref: str) -> tuple[dict[str, dict[str, Any]], set[str]]:
-    """Every Intent's state.json in commit `ref`, and the IDs archived there."""
+def _states_at(cfg: "Config", ref: str) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    """Every Intent's state.json in commit `ref`, and where its trail is there, as a git path (in every layout,
+    v2.18)."""
     states: dict[str, dict[str, Any]] = {}
-    archived: set[str] = set()
-    for folder, mark in ((paths.INTENTS, False), (f"{paths.INTENTS}/{paths.ARCHIVE}", True)):
-        listed = _git(cfg.root, "ls-tree", "--name-only", f"{ref}:{folder}")
-        for name in listed.stdout.split() if listed.returncode == 0 else []:
-            if name == paths.ARCHIVE:
+    where: dict[str, str] = {}
+    for iid, folder in intentbranch.trails_at(cfg, ref).items():
+        shown = _git(cfg.root, "show", f"{ref}:{folder}/state.json")
+        if shown.returncode == 0:
+            try:
+                states[iid] = json.loads(shown.stdout)
+            except json.JSONDecodeError:
                 continue
-            shown = _git(cfg.root, "show", f"{ref}:{folder}/{name}/state.json")
-            if shown.returncode == 0:
-                try:
-                    states[name] = json.loads(shown.stdout)
-                except json.JSONDecodeError:
-                    continue
-                if mark:
-                    archived.add(name)
-    return states, archived
+            where[iid] = folder
+    return states, where
+
+
+def _in_archive(folder: str) -> bool:
+    return folder.startswith(f"{paths.INTENTS}/{paths.ARCHIVE}/")
 
 
 def unarchive_group(cfg: "Config", iid: str) -> list[str]:
-    """Move the archived trails of `iid`'s group back to the top level and commit the move, before a Reopen starts
-    its new cycle (v2.7). A group is never split between the two. Returns the IDs moved."""
+    """Move the archived trails of `iid`'s group back out of the archive and commit the move, before a Reopen starts
+    its new cycle (v2.7): into its Epic's folder (v2.18), or where it was archived from when its Epic isn't
+    recorded. A group is never split between the two. Returns the IDs moved."""
     from .trail import Trail
 
     states: dict[str, dict[str, Any]] = {}
@@ -95,20 +96,25 @@ def unarchive_group(cfg: "Config", iid: str) -> list[str]:
             continue
         states[cur] = Trail(cfg, cur, anywhere=True).load()
         todo += [x for x in [states[cur].get("parent"), *states[cur].get("children", [])] if x]
-    members = groups(states).get(_root(states, iid), [iid])
+    root = _root(states, iid)
+    members = groups(states).get(root, [iid])
     moved = [m for m in members if paths.is_archived(cfg, m)]
     if not moved:
         return []
     top, archive = paths.intents_dir(cfg), paths.archive_dir(cfg)
     rels = []
     for m in moved:
+        here = paths.trail_dir(cfg, m)
+        there = (top / paths.epic_folder(states[root]["epic"]) / m if "epic" in states[root]
+                 else top / here.relative_to(archive))
+        there.parent.mkdir(parents=True, exist_ok=True)
         if gitutil.is_repo(cfg.root):
-            done = _git(cfg.root, "mv", str(archive / m), str(top / m))
+            done = _git(cfg.root, "mv", str(here), str(there))
             if done.returncode != 0:
                 raise FactoryError(f"cannot move {m} back from the archive: {done.stderr.strip()[:300]}")
         else:
-            shutil.move(str(archive / m), str(top / m))
-        rels += [f"{paths.INTENTS}/{paths.ARCHIVE}/{m}", f"{paths.INTENTS}/{m}"]
+            shutil.move(str(here), str(there))
+        rels += [here.relative_to(cfg.root).as_posix(), there.relative_to(cfg.root).as_posix()]
     if gitutil.is_repo(cfg.root):
         done = _git(cfg.root, "commit", "--quiet", "-m", f"{iid}: back from the archive ({', '.join(moved)})",
                     "--", *rels)
@@ -138,21 +144,82 @@ def _pending_branches(cfg: "Config", start: str) -> list[str]:
     return out
 
 
-def _archive_plan(cfg: "Config", start: str) -> dict[str, Any]:
-    states, archived = _states_at(cfg, start)
+def _source_epic(cfg: "Config", ref: str, state: dict[str, Any]) -> dict[str, str] | None:
+    """A markdown Source Issue's `epic` front matter in commit `ref` (v2.18), or None: the helper reads it itself."""
+    if state.get("source_type") != "markdown" or not state.get("source"):
+        return None
+    source = state["source"]
+    if Path(source).is_absolute():
+        text = Path(source).read_text(encoding="utf-8") if Path(source).is_file() else ""
+    else:
+        shown = _git(cfg.root, "show", f"{ref}:{source}")
+        text = shown.stdout if shown.returncode == 0 else ""
+    meta, _ = frontmatter.parse(text)
+    key = meta.get("epic", "").strip()
+    if not key or not EPIC_KEY_RE.match(key):
+        return None
+    return {"key": key, "title": meta.get("epic_title", "").strip() or key}
+
+
+def _plan(cfg: "Config", start: str, epics: dict[str, dict[str, str] | None]) -> dict[str, Any]:
+    """What to archive (v2.7), which trails to move into their Epic's folder and which Epics to record (v2.18).
+    Only a group whose every member is published moves, so a path never changes while an Intent is under way."""
+    states, where = _states_at(cfg, start)
     keep = cfg.get("housekeeping", "keep_published")
+    every = groups(states)
+    published = {root: all(states[m].get("state") == "published" for m in members) for root, members in every.items()}
+    records = []
+    for iid, epic in epics.items():
+        if iid not in states:
+            raise FactoryError(f"--epic {iid}: there is no such Intent on {intentbranch.base(cfg)}")
+        if states[iid].get("parent"):
+            raise FactoryError(f"--epic {iid}: a Child Intent takes its parent's Epic; give {_root(states, iid)}'s")
+        if states[iid].get("epic"):
+            raise FactoryError(f"--epic {iid}: its Epic {states[iid]['epic']['key']} is recorded already. A change "
+                               "of Epic is recorded at Publish ('factoryctl intent epic')")
+        if epic is None and "epic" in states[iid]:
+            raise FactoryError(f"--no-epic {iid}: it is recorded with no Epic already")
+        if not published[iid]:
+            raise FactoryError(f"--epic {iid}: not every Intent of its group is published, so its trail doesn't move "
+                               "yet. Its Publish records the Epic ('factoryctl intent epic')")
+        records.append({"group": iid, "epic": epic, "from": "given"})
+    for root in every:
+        if "epic" not in states[root] and root not in epics and published[root]:
+            found = _source_epic(cfg, start, states[root])
+            if found:
+                records.append({"group": root, "epic": found, "from": "front matter"})
+    epic_now = {root: states[root].get("epic") for root in every if "epic" in states[root]}
+    epic_now.update({r["group"]: r["epic"] for r in records})
+
     done, waiting = [], []
-    for root, members in groups(states).items():
-        if all(m in archived for m in members):
+    for root, members in every.items():
+        if all(_in_archive(where[m]) for m in members):
             continue
         open_ = [f"{m} ({states[m]['state']})" for m in members if states[m].get("state") != "published"]
         if open_:
-            if states[root].get("state") == "published" or any(states[m].get("state") == "published" for m in members):
+            if any(states[m].get("state") == "published" for m in members):
                 waiting.append({"group": root, "ids": members, "waiting_on": open_})
             continue
         done.append({"group": root, "ids": members, "published_at": max(published_at(states[m]) for m in members)})
     done.sort(key=lambda g: (g["published_at"], g["group"]), reverse=True)
-    return {"keep": keep, "kept": [g["group"] for g in done[:keep]], "archive": done[keep:], "waiting": waiting}
+    archive = done[keep:]
+    archiving = {i for g in archive for i in g["ids"]}
+
+    moves, needs = [], []
+    for root, members in every.items():
+        if not published[root]:
+            continue
+        if root not in epic_now:
+            needs.append({"group": root, "ids": members, "source": states[root].get("source", root)})
+        for m in members:
+            base = f"{paths.INTENTS}/{paths.ARCHIVE}" if m in archiving or _in_archive(where[m]) else paths.INTENTS
+            to = f"{base}/{paths.epic_folder(epic_now[root])}/{m}" if root in epic_now else f"{base}/{m}"
+            if to != where[m]:
+                moves.append({"id": m, "group": root, "from": where[m], "to": to,
+                              "archive": m in archiving})
+    no_epic = sorted(root for root, epic in epic_now.items() if epic is None)
+    return {"keep": keep, "kept": [g["group"] for g in done[:keep]], "archive": archive, "waiting": waiting,
+            "moves": moves, "epics": records, "needs_epic": needs, "no_epic": no_epic}
 
 
 def _new_branch_name(cfg: "Config") -> str:
@@ -164,8 +231,11 @@ def _new_branch_name(cfg: "Config") -> str:
     return name
 
 
-def _do_archive(cfg: "Config", start: str, todo: list[dict[str, Any]]) -> dict[str, Any]:
-    ids = [i for g in todo for i in g["ids"]]
+def _do_moves(cfg: "Config", start: str, plan: dict[str, Any]) -> dict[str, Any]:
+    """One `chore: housekeeping` commit on a branch of its own, made in a temporary worktree from the Base Branch:
+    the archive and the moves into Epic folders, with `git mv`, and the Epics recorded in the groups' top-level
+    state.json (v2.18)."""
+    moves, records = plan["moves"], plan["epics"]
     branch = _new_branch_name(cfg)
     tree = cfg.factory_dir / "cache" / WORKTREE
     if tree.exists():  # left by a run that stopped half-way: it is only ever ours
@@ -175,47 +245,90 @@ def _do_archive(cfg: "Config", start: str, todo: list[dict[str, Any]]) -> dict[s
     added = _git(cfg.root, "worktree", "add", "--quiet", "-b", branch, str(tree), start)
     if added.returncode != 0:
         raise FactoryError(f"cannot start {branch} from {start}: {added.stderr.strip()[:300]}")
+    _, where = _states_at(cfg, start)
+    where.update({m["id"]: m["to"] for m in moves})
     try:
-        (tree / paths.INTENTS / paths.ARCHIVE).mkdir(parents=True, exist_ok=True)
-        for iid in ids:
-            moved = _git(tree, "mv", f"{paths.INTENTS}/{iid}", f"{paths.INTENTS}/{paths.ARCHIVE}/{iid}")
+        for m in moves:
+            (tree / m["to"]).parent.mkdir(parents=True, exist_ok=True)
+            moved = _git(tree, "mv", m["from"], m["to"])
             if moved.returncode != 0:
-                raise FactoryError(f"cannot archive {iid}: {moved.stderr.strip()[:300]}")
-        body = "Archived, keeping the newest published Intents at the top of intents/: " + ", ".join(ids)
+                raise FactoryError(f"cannot move {m['id']}: {moved.stderr.strip()[:300]}")
+        for r in records:
+            path = tree / where[r["group"]] / "state.json"
+            state = json.loads(path.read_text(encoding="utf-8"))
+            state["epic"] = r["epic"]
+            state.setdefault("epic_changes", []).append(
+                {"from": None, "to": r["epic"]["key"] if r["epic"] else None, "at": now(), "by": "ai",
+                 "note": f"recorded by Housekeeping, from {'the Source Issue' if r['from'] == 'given' else 'its epic front matter'}"})
+            write_json(path, state)
+            _git(tree, "add", "--", f"{where[r['group']]}/state.json")
+        body = _commit_body(plan)
         committed = _git(tree, "commit", "--quiet", "-m", COMMIT_MESSAGE, "-m", body)
         if committed.returncode != 0:
-            raise FactoryError(f"cannot commit the archive: {committed.stderr.strip()[:300]}")
+            raise FactoryError(f"cannot commit Housekeeping's changes: {committed.stderr.strip()[:300]}")
         sha = _tip(tree, "HEAD")
     except FactoryError:
         _git(cfg.root, "worktree", "remove", "--force", str(tree))
         _git(cfg.root, "branch", "-D", branch)
         raise
     _git(cfg.root, "worktree", "remove", "--force", str(tree))
-    _log(cfg, "archived", "workspace", branch, sha, ", ".join(ids))
+    ids = [m["id"] for m in moves]
+    _log(cfg, "moved", "workspace", branch, sha, ", ".join(ids))
+    for r in records:
+        _log(cfg, "recorded Epic", "workspace", r["group"], sha, r["epic"]["key"] if r["epic"] else "none")
     base = intentbranch.base(cfg)
+    out = {"branch": branch, "base": base, "ids": ids, "archived": [m["id"] for m in moves if m["archive"]],
+           "epics": [r["group"] for r in records]}
     if cfg.get("workspace", "git_host") != "github" or not gitutil.has_origin(cfg.root):
-        return {"branch": branch, "base": base, "ids": ids, "pr": f"local branch {branch} in the workspace (merge into {base})"}
+        return {**out, "pr": f"local branch {branch} in the workspace (merge into {base})"}
     gitutil.git(cfg.root, "push", "--quiet", "-u", "origin", branch)
     url = _gh(["pr", "create", "--base", base, "--head", branch, "--title", COMMIT_MESSAGE, "--body",
-               body + ".\n\nMade by `factoryctl housekeeping` (Software Factory v2.7). It only moves folders: no trail "
+               body + "\n\nMade by `factoryctl housekeeping` (Software Factory v2.18). It moves folders with `git mv`"
+               " and records each Epic listed in its group's top-level state.json; nothing else in a trail "
                "changes.\n"], cfg.root)
-    return {"branch": branch, "base": base, "ids": ids, "pr": url.splitlines()[-1], "pushed": True}
+    return {**out, "pr": url.splitlines()[-1], "pushed": True}
 
 
-# --- attachments -------------------------------------------------------------------------------------------------
+def _commit_body(plan: dict[str, Any]) -> str:
+    moves = plan["moves"]
+    archived = [m["id"] for m in moves if m["archive"]]
+    placed = [m["id"] for m in moves if not m["archive"]]
+    parts = []
+    if archived:
+        parts.append("Archived, keeping the newest published Intents at the top of intents/: " + ", ".join(archived))
+    if placed:
+        parts.append("Moved into their Epic's folder (v2.18): " + ", ".join(placed))
+    if plan["epics"]:
+        parts.append("Epics recorded: " + ", ".join(f"{r['group']} → {r['epic']['key'] if r['epic'] else 'none'}"
+                                                    for r in plan["epics"]))
+    return ".\n".join(parts) + "."
+
+
+# --- attachments and Proof files -------------------------------------------------------------------------------------------------
+# The folders of a trail that git doesn't have: attachments (ADR-0011) and Proof files (v2.24, ADR-0026).
+OUT_OF_GIT = ("attachments", "proofs")
+
+
 def _attachment_moves(cfg: "Config") -> list[dict[str, str]]:
-    """Attachments (kept out of git, ADR-0011) left where their trail no longer is, on this machine: after the move
-    to or from the archive merged, git moved the trail but not them."""
-    top, archive = paths.intents_dir(cfg), paths.archive_dir(cfg)
+    """Attachments and Proof files (kept out of git) left where their trail no longer is, on this machine: after a move
+    to or from the archive, or into an Epic's folder (v2.18), merged, git moved the trail but not them."""
     out = []
-    for here, there in ((top, archive), (archive, top)):
-        for folder in sorted(here.iterdir()) if here.is_dir() else []:
-            if folder.name == paths.ARCHIVE or (folder / "state.json").exists() or not (folder / "attachments").is_dir():
+    for depth in ("*", "*/*", f"{paths.ARCHIVE}/*/*"):
+        for folder in sorted(paths.intents_dir(cfg).glob(depth)):
+            kept = [name for name in OUT_OF_GIT if (folder / name).is_dir()]
+            if (folder / "state.json").exists() or not kept \
+                    or (folder.parent / "state.json").exists() or not ID_RE.match(folder.name):
                 continue
-            if (there / folder.name / "state.json").exists():
-                out.append({"id": folder.name, "from": (folder / "attachments").relative_to(cfg.root).as_posix(),
-                            "to": (there / folder.name / "attachments").relative_to(cfg.root).as_posix()})
+            there = paths.find(cfg, folder.name)
+            if there is not None and there != folder:
+                out += [{"id": folder.name, "from": (folder / name).relative_to(cfg.root).as_posix(),
+                         "to": (there / name).relative_to(cfg.root).as_posix()} for name in kept]
     return out
+
+
+def _untracked(cfg: "Config", folder: str) -> bool:
+    """Attachments git doesn't track, which `git mv` leaves behind; ones a team committed move with their trail."""
+    return bool(_git(cfg.root, "ls-files", "--others", "--", folder).stdout.strip())
 
 
 def _move_attachments(cfg: "Config", moves: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -227,10 +340,10 @@ def _move_attachments(cfg: "Config", moves: list[dict[str, str]]) -> list[dict[s
             continue
         shutil.move(str(src), str(dst))
         try:
-            src.parent.rmdir()  # the folder held only the attachments
+            src.parent.rmdir()  # the folder held only these
         except OSError:
             pass
-        _log(cfg, "moved attachments", "workspace", m["from"], "", m["to"])
+        _log(cfg, f"moved {src.name}", "workspace", m["from"], "", m["to"])
     return skipped
 
 
@@ -334,22 +447,30 @@ def _log(cfg: "Config", action: str, where: str, what: str, sha: str, note: str 
 
 
 # --- the command -------------------------------------------------------------------------------------------------
-def run(cfg: "Config", apply: bool = False) -> dict[str, Any]:
+def run(cfg: "Config", apply: bool = False, epics: dict[str, dict[str, str] | None] | None = None) -> dict[str, Any]:
+    """`epics`: the Epic of a top-level Intent from before v2.18, as the AI read it from Jira, or None for one
+    the DEV agrees has none (v2.18)."""
     if not intentbranch.active(cfg):
         raise FactoryError("Housekeeping needs the Factory Workspace to be a git repo")
     start = intentbranch.start_point(cfg)
     pending = _pending_branches(cfg, start)
-    archive = _archive_plan(cfg, start)
+    archive = _plan(cfg, start, epics or {})
     archive["blocked"] = (f"Housekeeping's earlier branch {pending[0]} isn't merged into {intentbranch.base(cfg)} "
-                          "yet: merge its pull request first, then run this again") if pending else ""
+                          "yet: merge it first (its pull request, or the local branch when the workspace has no "
+                          "GitHub), then run this again. Until then nothing under Archive or Epic folders is done"
+                          ) if pending else ""
     attachments = _attachment_moves(cfg)
+    done_already = {m["from"] for m in attachments}
+    later = [{"id": m["id"], "from": f"{m['from']}/{name}", "to": f"{m['to']}/{name}"}
+             for m in archive["moves"] for name in OUT_OF_GIT if (cfg.root / m["from"] / name).is_dir()
+             and f"{m['from']}/{name}" not in done_already and _untracked(cfg, f"{m['from']}/{name}")]
     branches = _branch_plan(cfg, start)
     result: dict[str, Any] = {"applied": apply, "start": start, "archive": archive, "attachments": attachments,
-                              "branches": branches}
+                              "attachments_later": later, "branches": branches}
     if not apply:
         return result
-    if archive["archive"] and not archive["blocked"]:
-        result["archived"] = _do_archive(cfg, start, archive["archive"])
+    if (archive["moves"] or archive["epics"]) and not archive["blocked"]:
+        result["archived"] = _do_moves(cfg, start, archive)
     result["attachments_skipped"] = _move_attachments(cfg, attachments)
     deleted, failed, pruned = [], [], set()
     for b in branches:
@@ -382,22 +503,49 @@ def describe(result: dict[str, Any], cfg: "Config") -> str:
     applied = result["applied"]
     lines = ["Housekeeping" + ("" if applied else " (dry run: nothing changed; --apply does what is listed)")]
     a = result["archive"]
-    lines.append(f"\nArchive (the newest {a['keep']} published groups stay at the top of intents/):")
-    if a["blocked"] and a["archive"]:
+    lines.append(f"\nArchive (the newest {a['keep']} published groups stay out of the archive):")
+    if a["blocked"] and (a["archive"] or a["moves"] or a["epics"]):
         lines.append(f"  ! {a['blocked']}")
+    dest = {m["id"]: m["to"].removeprefix(paths.INTENTS + "/").rsplit("/", 1)[0] + "/" for m in a["moves"]}
     for g in a["archive"]:
         others = [i for i in g["ids"] if i != g["group"]]
         lines.append(f"  {'archived' if applied and not a['blocked'] else 'archive'} {g['group']}"
-                     + (f" with {', '.join(others)}" if others else "") + f", published {g['published_at'][:10]}")
+                     + (f" with {', '.join(others)}" if others else "") + f", published {local_date(g['published_at'])}"
+                     + (f", into {dest[g['group']]}" if g["group"] in dest else ""))
     for g in a["waiting"]:
         lines.append(f"  stays: {g['group']}, waiting on {', '.join(g['waiting_on'])}")
     if not a["archive"] and not a["waiting"]:
         lines.append("  nothing to archive")
+    done_ = applied and not a["blocked"]
+    archiving = {i for g in a["archive"] for i in g["ids"]}
+    placed = [m for m in a["moves"] if m["id"] not in archiving]
+    lines.append("\nEpic folders (v2.18: every trail in its Epic's folder, once its group is published):")
+    for r in a["epics"]:
+        epic = f"{r['epic']['key']} \"{r['epic']['title']}\"" if r["epic"] else "none (intents/_no-epic/)"
+        lines.append(f"  {'recorded' if done_ else 'record'} {r['group']}'s Epic: {epic}"
+                     + (" (its epic front matter)" if r["from"] == "front matter" else ""))
+    for m in placed:
+        lines.append(f"  {'moved' if done_ else 'move'} {m['from'].removeprefix(paths.INTENTS + '/')} → "
+                     f"{m['to'].removeprefix(paths.INTENTS + '/')}")
+    for g in a["needs_epic"]:
+        others = [i for i in g["ids"] if i != g["group"]]
+        lines.append(f"  waiting for its Epic: {g['group']}" + (f" with {', '.join(others)}" if others else "")
+                     + f". Read the parent Epic of {g['source']} in Jira, then run this again with "
+                     f"--epic {g['group']} <KEY> \"<issue type>\" \"<summary>\" (or --no-epic {g['group']} if it has none)")
+    for root in a["no_epic"]:
+        lines.append(f"  ! {root} has no Epic (intents/_no-epic/): every Source Issue belongs to one. Once Jira "
+                     f"gives it one, run this again with --epic {root} <KEY> Epic \"<summary>\"")
+    if not (a["epics"] or placed or a["needs_epic"] or a["no_epic"]):
+        lines.append(f"  every trail merged into {intentbranch.base(cfg)} is in its Epic's folder (an Intent Branch "
+                     "not merged yet isn't read here)")
     done = result.get("archived")
     if done:
         lines.append(f"  on {done['branch']}: {done['pr']}")
     for m in result["attachments"]:
-        lines.append(f"  {'moved' if applied else 'move'} attachments {m['from']} → {m['to']} (not in git)")
+        lines.append(f"  {'moved' if applied else 'move'} {Path(m['from']).name} {m['from']} → {m['to']} (not in git)")
+    for m in result.get("attachments_later", []):
+        lines.append(f"  then, once merged: move {Path(m['from']).name} {m['from']} → {m['to']} on this machine (not in git: "
+                     "run this again after the merge)")
     local = [b for b in result["branches"] if b["local"]]
     skipped = [b for b in result["branches"] if b["reason"]]
     lines.append("\nLocal branches" + (" deleted:" if applied else " to delete:"))

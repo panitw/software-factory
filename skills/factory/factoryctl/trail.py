@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from . import commits, dfd, erd, escalations, frontmatter, gitutil, housekeeping, intentbranch, mapping, paths
 from .config import KINDS, Config, missing_gate_kinds
-from .util import FactoryError, check_id, now, path_matches, read_json, safe_relative, today, write_json
+from .util import FactoryError, check_epic_key, check_id, now, path_matches, read_json, safe_relative, today, write_json
 
 STATES = [
     "gathered", "needs-enrichment", "verified", "broken-down", "analysed", "solution-proposed",
@@ -28,7 +28,7 @@ WAITING = {
     "solution-proposed": "Technical Review / DEV approval",
     "solution-approved": "build",
     "building": "build",
-    "gate-passed": "Review Pack",
+    "gate-passed": "Proof and Review Pack",
     "escalated": "DEV",
     "in-review": "DEV accept or reject",
     "accepted": "PR merge",
@@ -46,6 +46,7 @@ SEVERITIES = ("blocking", "advisory")
 # Triage routes (spec §9 build): fix it now, offer it to the PO, or take it to the DEV.
 ROUTES = ("patch", "defer", "intent-gap", "bad-plan")
 ESCALATING_ROUTES = ("intent-gap", "bad-plan")
+CODE_REF_RE = re.compile(r"[\w-]+\.[A-Za-z]\w*:\d+")  # v2.25: 'server.py:46', which text for the PO leaves out
 EVIDENCE_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)/(.+):(\d+)")
 SOURCES = ("code-review", "gate", "output-review")
 # The Complexity rules from the spec; any one of them makes an Intent Complicated.
@@ -61,7 +62,11 @@ REOPENABLE = ("merged", "published")
 UNANNOTATED = ("source.md", "tech-review.md", escalations.FILE)
 # What a Reopen clears, so the next cycle is reviewed, approved, built and judged afresh.
 CYCLE_KEYS = ("plan_fingerprint", "content_fingerprint", "reviewed_digest", "review_depth", "reviewed_trees",
-              "drift_found", "drift_accepted", "escalation")
+              "lens_reports", "drift_found", "drift_accepted", "escalation")
+
+
+# What an entry of `finding triage --file` may say (v2.30): the same as the options of `finding triage`.
+TRIAGE_KEYS = ("id", "verdict", "route", "group", "note", "title", "app", "why", "ac", "evidence")
 
 
 class Trail:
@@ -71,12 +76,13 @@ class Trail:
         self.cfg = cfg
         self.anywhere = anywhere
         self.id = check_id(intent_id)
+        self.home: Path | None = None  # where a new trail goes (v2.18): its Epic's folder, or beside its parent
 
     @property
     def dir(self) -> Path:
         """Looked up on each use (v2.7): the trail may be archived, or moved back by a Reopen, as the workspace
-        switches branches."""
-        return paths.trail_dir(self.cfg, self.id)
+        switches branches, or moved into its Epic's folder by Housekeeping (v2.18)."""
+        return paths.trail_dir(self.cfg, self.id, self.home)
 
     @property
     def state_path(self) -> Path:
@@ -89,7 +95,7 @@ class Trail:
     def load(self) -> dict[str, Any]:
         state = read_state(self.cfg, self.state_path)
         if state is None:
-            raise FactoryError(f"Intent {self.id} not found (no {self.state_path})")
+            raise FactoryError(f"Intent {self.id} not found (no state.json for it under .software-factory/intents/)")
         return state
 
     def save(self, state: dict[str, Any]) -> None:
@@ -102,7 +108,8 @@ class Trail:
         return self.dir / name
 
     # --- creation -------------------------------------------------------
-    def create(self, kind: str, title: str, source: str, issue_type: str = "") -> dict[str, Any]:
+    def create(self, kind: str, title: str, source: str, issue_type: str = "", backfill: bool = False,
+               by: str = "ai", epic: str = "", epic_type: str = "", epic_title: str = "") -> dict[str, Any]:
         if self.exists():
             raise FactoryError(f"Intent {self.id} already exists; to work on it, run 'factoryctl intent checkout {self.id}'")
         if not title.strip():
@@ -110,10 +117,22 @@ class Trail:
         if "." in self.id:
             raise FactoryError(f"{self.id} looks like a Child Intent; those are created from the parent's "
                                "approved breakdown.md (intent advance <parent> broken-down --by dev)")
+        if backfill:
+            from . import backfill as bf
+            if by != "dev":
+                raise FactoryError("a Test Backfill is the DEV's decision, never the Source Issue's text: "
+                                   "record it with --by dev")
+            bf.check_can_start(self.cfg)
         source_type, source_ref = self._classify_source(source or self.id)
         kind = self._kind(kind, issue_type.strip(), source_type, source_ref)
-        state = self._new_state(kind, title.strip(), source_ref, source_type, None, [], "created",
-                                issue_type.strip())
+        found = self._epic(epic.strip(), epic_type.strip(), epic_title.strip(), source_type, source_ref)
+        state = self._new_state(kind, title.strip(), source_ref, source_type, None, [],
+                                "created as a Test Backfill" if backfill else "created", issue_type.strip())
+        state["epic"] = found
+        self.home = paths.intents_dir(self.cfg) / found["key"] / self.id
+        if backfill:
+            state["backfill"] = True
+            state["history"][-1]["by"] = "dev"
         if intentbranch.active(self.cfg):
             self._start_branch(state)
         self.save(state)
@@ -149,6 +168,69 @@ class Trail:
             raise FactoryError("give --issue-type: the Jira issue type, as Jira names it (or --kind)")
         return kind
 
+    def _epic(self, key: str, epic_type: str, title: str, source_type: str, source_ref: str) -> dict[str, str]:
+        """The Epic of a new Intent (v2.18, ADR-0021): every Source Issue has one. A Jira issue's is its parent, as
+        the AI read it (--epic, --epic-type, --epic-title); a markdown issue's is its `epic` front matter."""
+        if source_type == "markdown":
+            if epic_type:
+                raise FactoryError("--epic-type is for a Jira Source Issue; a markdown one names its Epic in its "
+                                   "epic front matter")
+            path = Path(source_ref) if Path(source_ref).is_absolute() else self.cfg.root / source_ref
+            meta, _ = frontmatter.parse(path.read_text(encoding="utf-8"))
+            declared = meta.get("epic", "").strip()
+            if not declared:
+                raise FactoryError(f"{source_ref} has no epic front matter: every Source Issue belongs to an Epic. "
+                                   "Add epic: <KEY> to it, then run this again")
+            if key and key != declared:
+                raise FactoryError(f"--epic {key} doesn't match {source_ref}, whose epic is {declared}")
+            return self._own_epic(declared, title or meta.get("epic_title", "").strip())
+        if not key:
+            raise FactoryError(f"give --epic, --epic-type and --epic-title: {self.id}'s parent in Jira, as Jira "
+                               "shows it. Every Source Issue belongs to an Epic: if it has none, ask the DEV to set "
+                               "its parent Epic in Jira, then run this again")
+        if epic_type.casefold() != "epic":
+            raise FactoryError(f"{self.id}'s parent {key} is {'a ' + repr(epic_type) if epic_type else 'of no type given'}"
+                               ", not an Epic (--epic-type): every Source Issue belongs to an Epic. Ask the DEV to "
+                               "set its parent Epic in Jira, then run this again")
+        return self._own_epic(key, title)
+
+    def _own_epic(self, key: str, title: str) -> dict[str, str]:
+        check_epic_key(key)
+        if key == self.id:
+            raise FactoryError(f"{self.id} can't be its own Epic: give its parent Epic's key")
+        return {"key": key, "title": title or key}
+
+    def set_epic(self, key: str, epic_type: str, title: str = "", by: str = "ai") -> dict[str, Any]:
+        """Record the Epic Jira shows at Publish (v2.18): a change is noted in `epic_changes`, and Housekeeping
+        moves the group's folders once every member is published. A new title only refreshes it. Only a
+        top-level Intent has one: a Child Intent takes its parent's."""
+        state = self.load()
+        if state.get("parent"):
+            top = _top(self.cfg, state)["id"]
+            raise FactoryError(f"{self.id} is a Child Intent and takes its parent's Epic: run this for {top}")
+        old = state.get("epic")
+        keeps = f"{self.id} keeps its Epic {old['key']}" if old else f"{self.id}'s Epic stays unrecorded"
+        if not key.strip():
+            raise FactoryError(f"Jira shows no parent for {self.id}: {keeps}. Tell the DEV, who sets its parent "
+                               "Epic in Jira")
+        if epic_type.strip().casefold() != "epic":
+            raise FactoryError(f"Jira shows {self.id}'s parent {key} as {epic_type.strip() or 'of no type given'}, "
+                               f"not an Epic: {keeps}. Tell the DEV, who sets its parent Epic in Jira")
+        new = self._own_epic(key.strip(), title.strip())
+        if old and old["key"] == new["key"]:
+            if old.get("title") == new["title"]:
+                return {**state, "changed": False}
+            state["epic"] = new
+            self.save(state)
+            commits.commit_trails(self.cfg, [self.id], f"{self.id}: Epic title refreshed")
+            return {**state, "changed": False}
+        state["epic"] = new
+        state.setdefault("epic_changes", []).append(
+            {"from": old["key"] if old else None, "to": new["key"], "at": now(), "by": by})
+        self.save(state)
+        commits.commit_trails(self.cfg, [self.id], f"{self.id}: Epic {old['key'] if old else 'none'} → {new['key']}")
+        return {**state, "changed": True}
+
     def _start_branch(self, state: dict[str, Any], start: str | None = None) -> None:
         """Create the Intent's branch in the workspace and switch to it (ADR-0012): never a second one for an
         Intent someone has already started."""
@@ -182,9 +264,13 @@ class Trail:
         created = []
         for row in rows:
             child = Trail(self.cfg, row["id"], anywhere=True)  # on the parent's branch; its own comes at checkout
-            child.save(child._new_state(state["kind"], row["title"], state["source"], state["source_type"],
-                                        self.id, row["depends_on"], f"created from {self.id} breakdown.md",
-                                        state.get("issue_type", "")))
+            child.home = self.dir.parent / row["id"]  # beside its parent (v2.18), whose Epic it takes
+            child_state = child._new_state(state["kind"], row["title"], state["source"], state["source_type"],
+                                           self.id, row["depends_on"], f"created from {self.id} breakdown.md",
+                                           state.get("issue_type", ""))
+            if state.get("backfill"):
+                child_state["backfill"] = True  # v2.13: a backfill's children add tests only, too
+            child.save(child_state)
             if self.file("source.md").exists():
                 shutil.copyfile(self.file("source.md"), child.file("source.md"))
             created.append(row["id"])
@@ -224,6 +310,8 @@ class Trail:
             raise FactoryError(f"{self.id}: cannot move to '{to}':\n  - " + "\n  - ".join(problems))
         redesign = (frm, to) == ("solution-approved", "solution-proposed")
         settles = frm == "escalated" and state.get("escalation")  # the DEV's answer to a Triage escalation
+        if settles and state["escalation"].get("decided") and to == "solution-proposed" and not note.strip():
+            note = state["escalation"]["decided"]  # v2.25: the DEV answered it in the reject, word for word
         if (redesign or frm == "escalated") and not note.strip():
             raise FactoryError(f"{self.id}: record the DEV's decision with --note "
                                + ("(why the design is redone)" if redesign else "(the answer to the escalation)"))
@@ -243,6 +331,8 @@ class Trail:
         if to == "solution-approved":
             state["plan_fingerprint"] = self.plan_fingerprint()
             state["content_fingerprint"] = self.content_fingerprint()
+            # v2.16: who approved, by name, for the approvers of the Service Request's RFC on the SDS
+            state["solution_approved"] = {"by": gitutil.user_name(self.cfg.root), "at": now()}
         if to == "broken-down" and frm == "verified":
             if not note.strip():
                 raise FactoryError(f"{self.id}: record the DEV's decision with --note (approved as proposed, or what changed)")
@@ -335,7 +425,7 @@ class Trail:
         return nxt["workspace_branch"]
 
     def read_diagrams(self) -> dict[str, dict[str, str | None]]:
-        """The digest of each planned App's current component and ER diagram in its Technical Record, as design
+        """The digest of each planned App's current component and ER diagram in its SDS, as design
         proposes the solution: Publish compares them, to find another Intent's change made since (ADR-0009)."""
         from . import techrecord  # techrecord builds on this module
         plan = read_json(self.file("plan.json"), {})
@@ -353,8 +443,11 @@ class Trail:
 
     def markdown_digests(self) -> dict[str, str]:
         """A hash of each markdown file that keeps a change history: all of the trail's, except the Source Issue
-        snapshot (data, never annotated) and tech-review.md (append-only: its rounds record each Reopen)."""
-        return self._digests([p for p in sorted(self.dir.rglob("*.md")) if p.name not in UNANNOTATED])
+        snapshot (data, never annotated), tech-review.md (append-only: its rounds record each Reopen) and the Review
+        Lenses' reports (v2.29: kept as given, a new file each time)."""
+        reports = self.file("review") / "reports"
+        return self._digests([p for p in sorted(self.dir.rglob("*.md"))
+                              if p.name not in UNANNOTATED and p.parent != reports])
 
     def design_digests(self) -> dict[str, str]:
         """A hash of each Design Artifact, so a reopened cycle republishes only what it changed."""
@@ -422,7 +515,7 @@ class Trail:
             self._check_round("question")
         digest = self.solution_digest()
         if result != "question" and state.get("last_review") == "fail" and state.get("reviewed_digest") == digest:
-            raise FactoryError(f"{self.id}: the last review failed and solution.md, plan.json and design/ are unchanged; "
+            raise FactoryError(f"{self.id}: the last review failed and intent.md, solution.md, plan.json and design/ are unchanged; "
                                "revise the solution before reviewing again (or record a question for the DEV)")
         state["last_review"] = result
         state["reviewed_digest"] = digest
@@ -454,43 +547,93 @@ class Trail:
         return read_json(self.file("findings.json"), [])
 
     def add_finding(self, severity: str, source: str, text: str) -> dict[str, Any]:
-        if severity not in SEVERITIES:
-            raise FactoryError(f"--severity must be one of {SEVERITIES}")
-        if source not in SOURCES:
-            raise FactoryError(f"--source must be one of {SOURCES}")
-        if not text.strip():
-            raise FactoryError("a Finding needs text")
-        self.load()
-        items = self.findings()
+        return self.add_findings([(severity, source, text)])[0]
+
+    def add_findings(self, given: list[tuple[str, str, str]]) -> list[dict[str, Any]]:
+        """Add Findings, each a severity, a source and a text: all of them or, when one is refused, none."""
+        for severity, source, text in given:
+            if severity not in SEVERITIES:
+                raise FactoryError(f"--severity must be one of {SEVERITIES}")
+            if source not in SOURCES:
+                raise FactoryError(f"--source must be one of {SOURCES}")
+            if not text.strip():
+                raise FactoryError("a Finding needs text")
         state = self.load()
-        finding = {
-            "id": f"F-{len(items) + 1:03d}", "severity": severity, "source": source, "text": text.strip(),
-            "round": state["repair_rounds"] + 1, "cycle": cycle(state), "status": "open", "at": now(),
-        }
-        items.append(finding)
-        write_json(self.file("findings.json"), items)
-        return finding
+        items = self.findings()
+        added = [{"id": f"F-{n:03d}", "severity": severity, "source": source, "text": text.strip(),
+                  "round": state["repair_rounds"] + 1, "cycle": cycle(state), "status": "open", "at": now()}
+                 for n, (severity, source, text) in enumerate(given, len(items) + 1)]
+        if added:
+            write_json(self.file("findings.json"), [*items, *added])
+        return added
 
     def resolve_finding(self, fid: str, note: str = "") -> dict[str, Any]:
+        return self.resolve_findings([fid], note)[0]
+
+    def resolve_findings(self, fids: list[str], note: str = "") -> list[dict[str, Any]]:
         items = self.findings()
-        for item in items:
-            if item["id"] == fid:
-                item["status"] = "resolved"
-                item["resolved_at"] = now()
-                if note:
-                    item["resolution"] = note
-                write_json(self.file("findings.json"), items)
-                return item
-        raise FactoryError(f"{self.id}: no Finding {fid}")
+        missing = [fid for fid in fids if fid not in {f["id"] for f in items}]
+        if missing:
+            raise FactoryError(f"{self.id}: no Finding {', '.join(missing)}")
+        done = [f for f in items if f["id"] in fids]
+        for item in done:
+            item.update(status="resolved", resolved_at=now(), **({"resolution": note} if note else {}))
+        write_json(self.file("findings.json"), items)
+        return done
 
     def triage_finding(self, fid: str, verdict: str, route: str = "", group: str = "", note: str = "",
                        story: dict[str, str] | None = None) -> dict[str, Any]:
         """Record Triage of one Finding: whether it is real when checked at the cited line, and for a real one
         its root-cause group and route. The route sets the severity; the lens's own severity is not kept."""
+        self._triaging()
+        items = self.findings()
+        item = self._triage(items, fid, verdict, route, group, note, story)
+        write_json(self.file("findings.json"), items)
+        return item
+
+    def triage_findings(self, entries: Any) -> list[dict[str, Any]]:
+        """Triage several Findings together (v2.30): all of them or, when one is refused, none. What an earlier Triage
+        said of them is dropped first, so a whole group can get a new route."""
+        self._triaging()
+        if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) for e in entries):
+            raise FactoryError("the triage file must hold a JSON list with an object per Finding: "
+                               f"{', '.join(TRIAGE_KEYS)}")
+        ids = [e.get("id") for e in entries]
+        for entry in entries:
+            unknown = sorted(set(entry) - set(TRIAGE_KEYS))
+            if unknown:
+                raise FactoryError(f"{entry.get('id')}: unknown {', '.join(unknown)}; expected {', '.join(TRIAGE_KEYS)}")
+            if not all(isinstance(v, str) for v in entry.values()):
+                raise FactoryError(f"{entry.get('id')}: every value in the triage file is a string")
+        twice = sorted({str(i) for i in ids if ids.count(i) > 1})
+        if twice:
+            raise FactoryError(f"{', '.join(twice)} is in the triage file more than once")
+        items = self.findings()
+        for item in items:
+            if item["id"] in ids:
+                for key in ("verdict", "route", "group", "story", "triage_note"):
+                    item.pop(key, None)
+        done, refused = [], []
+        for e in entries:
+            try:
+                done.append(self._triage(items, e.get("id", ""), e.get("verdict", ""), e.get("route", ""),
+                                         e.get("group", ""), e.get("note", ""),
+                                         {k: e.get(k, "") for k in ("title", "app", "why", "ac", "evidence")}))
+            except FactoryError as exc:
+                refused.append(f"{e.get('id', '(no id)')}: {exc}")
+        if refused:
+            raise FactoryError("nothing was recorded; put these right in the file and run it again:\n  - "
+                               + "\n  - ".join(refused))
+        write_json(self.file("findings.json"), items)
+        return done
+
+    def _triaging(self) -> None:
         state = self.load()
         if state["state"] != "building":
             raise FactoryError(f"Triage happens in 'building' (state is '{state['state']}')")
-        items = self.findings()
+
+    def _triage(self, items: list[dict[str, Any]], fid: str, verdict: str, route: str, group: str, note: str,
+                story: dict[str, str] | None) -> dict[str, Any]:
         item = next((f for f in items if f["id"] == fid), None)
         if item is None:
             raise FactoryError(f"{self.id}: no Finding {fid}")
@@ -519,14 +662,19 @@ class Trail:
                                    "one Story: record this Finding with just --route defer --group")
             if route == "defer" and not holder:
                 story = given
-                if not all(story.get(k) for k in ("title", "app", "ac", "evidence")):
-                    raise FactoryError("a deferred Finding needs --title, --app, --ac and --evidence: the candidate "
-                                       "Story for the PO, and where the review found it")
+                if not all(story.get(k) for k in ("title", "app", "why", "ac", "evidence")):
+                    raise FactoryError("a deferred Finding needs --title, --app, --why, --ac and --evidence: the "
+                                       "candidate Story for the PO, and where the review found it")
+                if story["why"] == item["text"] or CODE_REF_RE.search(story["why"]):  # v2.25: it goes to Jira
+                    raise FactoryError("--why is for the PO: say in plain terms what can go wrong and for whom, not the "
+                                       "Finding's own text, and without a file and line, which --evidence gives")
                 if story["app"] not in {a["name"] for a in self.cfg.data.get("apps", [])}:
                     raise FactoryError(f"{story['app']!r} is not an App in factory.toml")
                 where = EVIDENCE_RE.fullmatch(story["evidence"])
-                if not (where and where.group(1) in self.cfg.repos and safe_relative(where.group(2))):
-                    raise FactoryError(f"--evidence must be <repo>/<path>:<line> in a configured repo, "
+                in_suite = where and where.group(1) == WORKSPACE and where.group(2).startswith("tests/")
+                if not (where and (where.group(1) in self.cfg.repos or in_suite) and safe_relative(where.group(2))):
+                    raise FactoryError(f"--evidence must be <repo>/<path>:<line> in a configured repo, or "
+                                       f"workspace/tests/<path>:<line> in the End-to-End Suite, "
                                        f"not {story['evidence']!r}")
                 item["story"] = story
             item.update(verdict="real", route=route, group=group,
@@ -536,7 +684,6 @@ class Trail:
         else:
             raise FactoryError("--verdict must be 'real' or 'false'")
         item["triaged_at"] = now()
-        write_json(self.file("findings.json"), items)
         return item
 
     def _settle_escalation(self, state: dict[str, Any], to: str, note: str) -> None:
@@ -546,7 +693,8 @@ class Trail:
         items = self.findings()
         for f in items:
             if f["id"] in escalation["findings"] and f["status"] == "open":
-                f.update(status="resolved", resolved_at=now(), resolution=f"DEV: {note} (asked: {escalation['ask']})")
+                f.update(status="resolved", resolved_at=now(), resolution=f"DEV: {note} " + (
+                    "(the reject at Output Review)" if escalation.get("decided") else f"(asked: {escalation['ask']})"))
         write_json(self.file("findings.json"), items)
         state.setdefault("escalations", []).append({**escalation, "resolution": note, "resumed_to": to, "resolved_at": now()})
 
@@ -561,9 +709,9 @@ class Trail:
                  "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in files]
 
     # --- escalations.md --------------------------------------------------
-    def _check_round(self, kind: str) -> None:
+    def _check_round(self, kind: str, decided: bool = False) -> None:
         path = self.file(escalations.FILE)
-        problems = escalations.round_problems(path, kind)
+        problems = escalations.round_problems(path, kind, decided)
         if problems:
             raise FactoryError(f"{self.id}: cannot escalate:\n  - " + "\n  - ".join(problems))
         current = escalations.open_round(path)
@@ -597,18 +745,19 @@ class Trail:
                                      legacy["what"], legacy["ask"])
         escalations.append_answer(path, gitutil.user_name(self.cfg.root), today(), note)
 
-    def escalate_groups(self, groups: list[str], ask: str) -> dict[str, Any]:
+    def escalate_groups(self, groups: list[str], ask: str, decided: bool = False) -> dict[str, Any]:
         """Take the root-cause groups Triage routed to the DEV (intent gaps or a flawed Technical Solution) to
-        'escalated' together, without spending Repair Rounds on what no fix can solve."""
+        'escalated' together, without spending Repair Rounds on what no fix can solve. `decided` (v2.25, ADR-0027):
+        the DEV's reject already says what to change, so resuming to design needs no new answer."""
         groups, ask = list(dict.fromkeys(g.strip() for g in groups if g.strip())), ask.strip()  # each group once
         if not groups:
             raise FactoryError("finding escalate needs --group (repeat it to escalate several groups together)")
         if not ask:
             raise FactoryError("finding escalate needs --ask: the question for the DEV, with options (an intent gap), "
-                               "or what in the Technical Solution doesn't work and what to redo (a bad plan)")
-        if len(ask) > escalations.ASK_LIMIT:
-            commits.WARNINGS.append(f"--ask is {len(ask)} characters: status shows it on one line, so keep it to one "
-                                    f"short line (about {escalations.ASK_LIMIT}); the detail belongs in the round")
+                               "what the reject changes (--decided), or what in the Technical Solution doesn't work and what to redo (a bad plan)")
+        if len(ask) > escalations.ASK_LIMIT or "\n" in ask:  # refused since v2.30: a warning came after the commit
+            raise FactoryError(f"--ask is {len(ask)} characters: status shows it on one line, so keep it to one short "
+                               f"line of at most {escalations.ASK_LIMIT}; the detail belongs in the round")
         state = self.load()
         if state["state"] != "building":
             raise FactoryError(f"{self.id}: Triage escalates from 'building'; the Intent is not in 'building' "
@@ -631,9 +780,21 @@ class Trail:
         route = "bad-plan" if "bad-plan" in routes else "intent-gap"  # a flawed solution outweighs a question
         note = f"Triage {', '.join(f'{g} ({r})' for g, r in zip(groups, routes))}: {ask}; " + \
             "; ".join(f"{f['id']} {f['text'][:120]}" for f in pending)
-        self._check_round(route)
+        if decided:
+            other = [f["id"] for f in pending if f["source"] != "output-review"]
+            if other:
+                raise FactoryError(f"{self.id}: --decided is for the DEV's reject reasons, and {', '.join(other)} "
+                                   "came from elsewhere: escalate without it, and ask the DEV")
+            left = sorted({f["group"] for f in self.findings() if f.get("verdict") == "real" and f["status"] == "open"
+                           and f.get("route") in ESCALATING_ROUTES and f["group"] not in groups})
+            if left:
+                raise FactoryError(f"{self.id}: {', '.join(left)} also needs the DEV: escalate every group together, "
+                                   "without --decided when one of them is still a question")
+        self._check_round(route, decided)
         escalation = {"groups": groups, "route": route, "ask": ask,
                       "findings": [f["id"] for f in pending], "at": now()}
+        if decided:
+            escalation["decided"] = "; ".join(f["text"] for f in pending)
         return self.advance("escalated", "ai", note, internal=True, record={"escalation": escalation})
 
     def open_blocking(self) -> list[dict[str, Any]]:
@@ -647,6 +808,11 @@ class Trail:
         if state["state"] != "in-review":
             raise FactoryError(f"a Verdict is given in 'in-review' (state is '{state['state']}')")
         if result == "accept":
+            from . import proof
+            failed = proof.report(self)["failed"] if self.file(proof.FILE).exists() else []
+            if failed and not reason.strip():
+                raise FactoryError(f"{self.id}: the Proof of {', '.join(failed)} failed: reject, or accept with --note "
+                                   "saying why it is accepted all the same")
             state["verdict"] = {"result": "accept", "by": by_name, "at": now(), "note": reason}
             self.save(state)
             return state
@@ -670,10 +836,11 @@ class Trail:
             raise FactoryError(f"{self.id}: plan.json is missing")
         return plan
 
-    def solution_digest(self) -> str:
-        """Hash of what Technical Review looks at: solution.md, plan.json and every file in design/."""
+    def solution_digest(self, with_intent: bool = True) -> str:
+        """Hash of what Technical Review looks at: intent.md (v2.14), solution.md, plan.json and every file in
+        design/. `with_intent=False`: the digest before v2.14, which a review recorded before the upgrade holds."""
         h = hashlib.sha256()
-        files = [self.file("solution.md"), self.file("plan.json")]
+        files = ([self.file("intent.md")] if with_intent else []) + [self.file("solution.md"), self.file("plan.json")]
         design = self.file("design")
         files += sorted(p for p in design.rglob("*") if p.is_file()) if design.is_dir() else []
         for path in files:
@@ -681,8 +848,13 @@ class Trail:
                 h.update(str(path.relative_to(self.dir)).encode() + b"\0" + path.read_bytes() + b"\0")
         return h.hexdigest()
 
+    def reviewed_unchanged(self, state: dict[str, Any]) -> bool:
+        """The last review's digest still matches, with intent.md (v2.14) or, for a review recorded before v2.14,
+        without it."""
+        return state.get("reviewed_digest") in (self.solution_digest(), self.solution_digest(with_intent=False))
+
     def changed_since_review(self, state: dict[str, Any]) -> bool:
-        return bool(state.get("reviewed_digest")) and state["reviewed_digest"] != self.solution_digest()
+        return bool(state.get("reviewed_digest")) and not self.reviewed_unchanged(state)
 
     def plan_fingerprint(self) -> str:
         """Hash of the approved plan, Development Tasks included, ignoring each task's progress."""
@@ -695,7 +867,7 @@ class Trail:
     def content_fingerprint(self) -> dict[str, str]:
         """A hash per part of the content the DEV approves with the Technical Solution, so build can't
         change what was approved: intent.md's Goal, acceptance criteria, Edge-Case Matrix and Out of scope,
-        solution.md's Boundaries, and every file in design/. Line endings and surrounding blank lines don't count."""
+        solution.md's Boundaries and Test levels, and every file in design/. Line endings and surrounding blank lines don't count."""
         def digest(data: str | bytes | None) -> str:
             raw = (data or "").encode() if not isinstance(data, bytes) else data
             return hashlib.sha256(raw.replace(b"\r\n", b"\n").strip(b"\n")).hexdigest()
@@ -705,6 +877,10 @@ class Trail:
             text = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else ""
             for heading in headings:
                 parts[f"{name} {heading}"] = digest(_section(text, heading))
+            for heading in LOCKED_WHEN_PRESENT.get(name, ()):
+                body = _section(text, heading)
+                if body is not None:  # an Intent approved before the section existed keeps its fingerprint
+                    parts[f"{name} {heading}"] = digest(body)
         design = self.file("design")
         for path in sorted(p for p in design.rglob("*") if p.is_file()) if design.is_dir() else []:
             parts[path.relative_to(self.dir).as_posix()] = digest(path.read_bytes())  # byte for byte
@@ -731,10 +907,10 @@ class Trail:
         api_dir = self.file("design") / "api"
         out = []
         for repo_dir in sorted(p for p in api_dir.iterdir() if p.is_dir()) if api_dir.is_dir() else []:
-            spec = self.cfg.repos.get(repo_dir.name, {}).get("api_spec")
-            target = repo_dir / Path(spec).name if spec else None
-            if target and target.is_file() and target.suffix != ".json":
-                out.append(target.relative_to(self.dir).as_posix())
+            for spec in self.cfg.api_specs(repo_dir.name):
+                target = repo_dir / Path(spec).name
+                if target.is_file() and target.suffix != ".json":
+                    out.append(target.relative_to(self.dir).as_posix())
         return out
 
     def plan_problems(self) -> list[str]:
@@ -745,14 +921,21 @@ class Trail:
         problems: list[str] = []
         if not isinstance(plan, dict):
             return ["plan.json must be an object"]
-        unknown = set(plan) - {"repos", "dependency_changes", "read_overrides", "tasks"}
+        unknown = set(plan) - {"repos", "dependency_changes", "read_overrides", "tasks", "apps", WORKSPACE}
         problems += [f"unknown plan.json key '{k}'" for k in sorted(unknown)]
-        repos = plan.get("repos")
-        if not isinstance(repos, list) or not repos:
+        from . import backfill as bf
+        state = self.load()
+        problems += bf.plan_problems(self, plan, state)
+        repos = plan.get("repos", [] if bf.is_backfill(state) else None)
+        if not isinstance(repos, list) or not (repos or bf.is_backfill(state)):
             return problems + ["plan.json 'repos' must list at least one repo"]
         names = []
         for entry in repos:
             name = entry.get("name") if isinstance(entry, dict) else None
+            if name == WORKSPACE:
+                problems.append("the workspace is not a plan repo: give its suite paths as plan.json "
+                                "'workspace': {\"paths\": [...]}")
+                continue
             if name not in self.cfg.repos:
                 problems.append(f"plan repo {name!r} is not configured in factory.toml")
                 continue
@@ -774,25 +957,32 @@ class Trail:
                 if lacking:
                     problems.append(f"{name} has no gate of kind {', '.join(lacking)}, so a change to it could never pass the Quality "
                                     "Gate: run /factory init, which offers to set up its gates")
+        from . import e2e  # e2e reads the trail; imported here, not at the top, to keep the import order one-way
+        problems += e2e.workspace_problems(self, plan)
+        suite = [WORKSPACE] if WORKSPACE in plan else []
         manifests = set(self.cfg.gate_rules()["dependency_manifests"])
         for dep in plan.get("dependency_changes", []):
-            if not (isinstance(dep, dict) and dep.get("repo") in names and dep.get("file") and dep.get("reason")):
+            if not (isinstance(dep, dict) and dep.get("repo") in names + suite and dep.get("file") and dep.get("reason")):
                 problems.append(f"dependency_changes entry needs repo (in plan), file and reason: {dep!r}")
             elif Path(dep["file"]).name not in manifests:
                 problems.append(f"dependency_changes file {dep['file']!r} is not a dependency manifest {sorted(manifests)}")
         paths_of = {e["name"]: e.get("paths", []) for e in repos if isinstance(e, dict) and e.get("name") in names}
         api_dir = self.file("design") / "api"
         for repo_dir in sorted(p for p in api_dir.iterdir() if p.is_dir() and any(f.is_file() for f in p.rglob("*"))) if api_dir.is_dir() else []:
-            spec = self.cfg.repos.get(repo_dir.name, {}).get("api_spec")
-            if repo_dir.name not in names or not spec:
+            specs = self.cfg.api_specs(repo_dir.name)
+            if repo_dir.name not in names or not specs:
                 problems.append(f"design/api/{repo_dir.name}/ needs a plan repo with an api_spec in factory.toml")
                 continue
+            named = {Path(s).name for s in specs}
             for f in sorted(p for p in repo_dir.rglob("*") if p.is_file()):
-                if f.relative_to(repo_dir).as_posix() != Path(spec).name:
+                if f.relative_to(repo_dir).as_posix() not in named:
                     problems.append(f"design/api/{repo_dir.name}/{f.relative_to(repo_dir).as_posix()} must be named "
-                                    f"{Path(spec).name}, the file at api_spec = {spec!r}")
-            if not path_matches(spec, paths_of.get(repo_dir.name, [])):
-                problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
+                                    + " or ".join(sorted(named)) + ", the file name of "
+                                    + ("its api_spec " if len(specs) == 1 else "one of its api_spec files ")
+                                    + ", ".join(repr(s) for s in specs))
+            for spec in specs:
+                if not path_matches(spec, paths_of.get(repo_dir.name, [])):
+                    problems.append(f"plan paths for {repo_dir.name} must include its api_spec {spec!r}")
             for f in sorted(p for p in repo_dir.rglob("*.json") if p.is_file()):
                 try:
                     json.loads(f.read_text(encoding="utf-8"))
@@ -804,15 +994,17 @@ class Trail:
         if not plan.get("tasks"):
             problems.append("plan.json needs the Development Tasks: design writes them, and the DEV approves them "
                             "with the Technical Solution")
-        return problems + task_problems(plan.get("tasks", []), names, parent_acs(self)) + diagram_problems(self) \
-               + mapping_problems(self)
+        acs = parent_acs(self)
+        tested = bf.unit_only_acs(self) if state.get("backfill") else set()
+        return problems + task_problems(plan.get("tasks", []), names + suite, acs, tested) + diagram_problems(self) \
+               + mapping_problems(self) + e2e.level_problems(self, plan)
 
 
 # The diagram kinds of a Technical Solution and their file prefixes. Scope says where a diagram lives in the Technical
 # Record: "intent" diagrams only on the Intent's page (a sequence diagram tied to an API method also on that path's
 # page); "subject" is the entity in state-<entity>.mmd, or the business flow in dataflow-<flow>.mmd (v2.6), the
-# current one on the Architecture page; "app" is the whole
-# App's diagram, named for the App, and the current one on the Architecture or ER diagram page.
+# current one on 4.2 of the SDS; "app" is the whole
+# App's diagram, named for the App, and the current one on 4.2 or 4.3 of the SDS.
 # "data model" (data-<APP>.mmd) is the name the ER diagram had before v2.1, still read in older trails.
 DIAGRAM_KINDS = {
     "sequence": {"prefix": "sequence-", "scope": "intent"},
@@ -887,6 +1079,8 @@ def diagram_problems(t: Trail) -> list[str]:
                 problems.append(f"{name}: the entit{'ies' if len(bare) > 1 else 'y'} {', '.join(bare)} "
                                 f"ha{'ve' if len(bare) > 1 else 's'} no attributes: list every column, with its type, "
                                 "key and meaning, as the App's table and field dictionary")
+            else:  # v2.16: each table's type and description, for the SDS's Data Dictionary (4.4)
+                problems += erd.table_problems(name, (design / file).read_text(encoding="utf-8"))
         if kind == "data flow" and name in files:
             problems += dfd.problems(name, (design / file).read_text(encoding="utf-8"))
         api = row.get("api", "").strip("` ")
@@ -935,26 +1129,30 @@ def _method_problems(t: Trail, name: str, api: str, needs_spec: bool) -> list[st
     if not m:
         return [f"{name}: the API column is '<repo> <METHOD> <path>', such as 'pay-api POST /payments', not {api!r}"]
     repo, method, path = m.group(1), m.group(2).upper(), m.group(3)
-    spec = t.cfg.repos.get(repo, {}).get("api_spec")
+    specs = t.cfg.api_specs(repo)
     if repo not in t.cfg.repos:
         return [f"{name}: {repo!r} is not a repo {'with an api_spec ' if needs_spec else ''}in factory.toml"]
-    if needs_spec and not spec:
+    if needs_spec and not specs:
         return [f"{name}: {repo!r} is not a repo with an api_spec in factory.toml"]
     if method not in HTTP_METHODS:
         return [f"{name}: {method!r} is not an HTTP method"]
-    if not spec:
+    if not specs:
         return []  # a repo without a spec: there is nothing to check the method against
-    copy = t.file("design") / "api" / repo / Path(spec).name
-    source = copy if copy.is_file() else t.cfg.repo_path(repo) / spec
-    if not source.is_file():
-        return [f"{name}: {repo} has no {spec} to check {method} {path} against"]
-    paths = openapi.parse(source.read_text(encoding="utf-8"), spec).paths
-    if paths is None:
-        return []  # a spec the helper can't read: Technical Review checks the method
-    if method.lower() not in (paths.get(path).methods if path in paths else {}):
-        where = "this Intent's copy of " if copy.is_file() else ""
-        return [f"{name}: {method} {path} is not in {where}{repo}'s {spec}"]
-    return []
+    looked: list[str] = []
+    for spec in specs:  # v2.21: the method may be in any of the repo's spec files
+        copy = t.file("design") / "api" / repo / Path(spec).name
+        source = copy if copy.is_file() else t.cfg.repo_path(repo) / spec
+        if not source.is_file():
+            continue
+        paths = openapi.parse(source.read_text(encoding="utf-8"), spec).paths
+        if paths is None:
+            return []  # a spec the helper can't read: Technical Review checks the method
+        if method.lower() in (paths.get(path).methods if path in paths else {}):
+            return []
+        looked.append(("this Intent's copy of " if copy.is_file() else "") + f"{repo}'s {spec}")
+    if not looked:
+        return [f"{name}: {repo} has no {' or '.join(specs)} to check {method} {path} against"]
+    return [f"{name}: {method} {path} is not in {' or '.join(looked)}"]
 
 
 def api_key(api: str) -> str:
@@ -971,7 +1169,7 @@ def field_mappings(t: Trail) -> dict[str, str]:
 
 def app_er(t: Trail, app: str) -> dict[str, set[str]] | None:
     """The App's ER diagram as entity → attributes (lower case): this Intent's er-<APP>.mmd, else the current one in
-    the App's Technical Record. None: it has none."""
+    the App's SDS. None: it has none."""
     design = t.file("design")
     for name in (f"er-{app}.mmd", f"data-{app}.mmd"):
         if (design / name).is_file():
@@ -1036,28 +1234,38 @@ def coverage_problems(t: Trail, changes: dict[str, list[str]]) -> list[str]:
         return ["coverage.json is missing: build maps each Edge-Case Matrix row to the test that covers it"]
     if not isinstance(cover, dict):
         return ["coverage.json must map each EC-n to a list of {repo, file, test}"]
-    plan_repos = {r["name"] for r in t.plan()["repos"]}
+    plan = t.plan()
+    plan_repos = {r["name"] for r in plan.get("repos", [])} | ({WORKSPACE} if WORKSPACE in plan else set())
+    backfill = bool(t.load().get("backfill"))
     for ec in [r["ec"] for r in rows]:
         entries = cover.get(ec)
         if not entries:
             problems.append(f"{ec} has no test in coverage.json")
             continue
         for entry in entries if isinstance(entries, list) else [entries]:
-            problem = _coverage_entry_problem(t, entry, plan_repos, changes)
+            problem = _coverage_entry_problem(t, entry, plan_repos, changes, backfill)
             if problem:
                 problems.append(f"{ec}: {problem}")
     return problems
 
 
-def _coverage_entry_problem(t: Trail, entry: Any, plan_repos: set[str], changes: dict[str, list[str]]) -> str:
-    """What's wrong with one {repo, file, test} entry of coverage.json, or "" when it names a real test."""
+def _coverage_entry_problem(t: Trail, entry: Any, plan_repos: set[str], changes: dict[str, list[str]],
+                            backfill: bool = False) -> str:
+    """What's wrong with one {repo, file, test} entry of coverage.json, or "" when it names a real test. A Test
+    Backfill (v2.13) may name a unit test that already exists in an App repo outside its plan, on its Base Branch."""
     if not (isinstance(entry, dict) and all(entry.get(k) for k in ("repo", "file", "test"))):
         return f"each entry needs repo, file and test: {entry!r}"
     repo, rel, test = entry["repo"], entry["file"], entry["test"]
+    if backfill and repo != WORKSPACE and repo not in plan_repos and safe_relative(rel):
+        from . import backfill as bf
+        return bf.existing_test_problem(t.cfg, repo, rel, test)
     if repo not in plan_repos:
-        return f"{repo} is not a plan repo"
-    path = t.cfg.repo_path(repo) / rel
-    in_repo = rel in changes.get(repo, []) or gitutil.ok(t.cfg.repo_path(repo), "ls-files", "--error-unmatch", "--", rel)
+        return f"{repo} is not a plan repo" + (" (plan.json has no 'workspace' entry)" if repo == WORKSPACE else "")
+    root = repo_root(t.cfg, repo)
+    if repo == WORKSPACE and not str(rel).startswith("tests/"):
+        return f"workspace/{rel} is not under tests/, where the End-to-End Suite lives"
+    path = root / rel
+    in_repo = rel in changes.get(repo, []) or gitutil.ok(root, "ls-files", "--error-unmatch", "--", rel)
     if not (safe_relative(rel) and in_repo and path.is_file()):
         return f"{repo}/{rel} is not in the repo"
     if not re.search(r"(?<!\w)" + re.escape(test) + r"(?!\w)", path.read_text(encoding="utf-8", errors="replace")):
@@ -1079,13 +1287,23 @@ def cites(text: str, repo: str, path: str) -> bool:
     return re.search(r"(?<![\w./-])(?:" + re.escape(repo) + "/)?" + re.escape(path) + r"(?![\w/-])", text) is not None
 
 
+# plan.json, coverage.json and Development Tasks name the Factory Workspace's own End-to-End Suite this way (v2.12).
+WORKSPACE = "workspace"
+
+
+def repo_root(cfg: Config, repo: str) -> Path:
+    """Where a plan repo's files are: an App repo's clone, or the workspace itself for its End-to-End Suite."""
+    return cfg.root if repo == WORKSPACE else cfg.repo_path(repo)
+
+
 TASK_STATUSES = ("todo", "done")
 TASK_ID_RE = re.compile(r"DT-\d+")
 
 
-def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
+def task_problems(tasks: Any, repos: list[str], acs: list[str], tested: set[str] | None = None) -> list[str]:
     """Development Tasks: each names its repos, files and action, and serves acceptance criteria; together
-    they serve every AC-n. An empty list is allowed here; 'solution-proposed' requires tasks."""
+    they serve every AC-n, except `tested`: a Test Backfill's AC-n whose rows existing unit tests already prove
+    (v2.13.1). An empty list is allowed here; 'solution-proposed' requires tasks."""
     if not isinstance(tasks, list):
         return ["plan.json 'tasks' must be a list"]
     problems: list[str] = []
@@ -1122,13 +1340,14 @@ def task_problems(tasks: Any, repos: list[str], acs: list[str]) -> list[str]:
         problems += [f"Development Task {tid} serves {a}, which is not an acceptance criterion" for a in serves if a not in acs]
         served |= set(serves)
     if tasks:
-        problems += [f"{a} is not served by any Development Task" for a in acs if a not in served]
+        problems += [f"{a} is not served by any Development Task" for a in acs if a not in served | (tested or set())]
     return problems
 
 
 # What the DEV approves with the Technical Solution, besides plan.json and design/ (see content_fingerprint).
 LOCKED_SECTIONS = {"intent.md": ("Goal", "Acceptance criteria", "Edge-Case Matrix", "Out of scope"),
                    "solution.md": ("Boundaries",)}
+LOCKED_WHEN_PRESENT = {"solution.md": ("Test levels",)}  # v2.12: approved with the solution, where it has one
 LOCKED_STATES = ("solution-approved", "building", "gate-passed", "in-review", "accepted", "merged", "published")
 LOCKED_CHANGE = "{part} changed after the DEV approved it"
 CONFLICT_RE = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
@@ -1202,7 +1421,35 @@ def _verified(t: Trail, state: dict, by: str) -> list[str]:
     missing = _needs("source.md", "intent.md", "readiness.md")(t, state, by)
     if missing:
         return missing
-    return _readiness(t, state) + matrix_problems(t) + bug_matrix_problems(t, state)
+    return _readiness(t, state) + matrix_problems(t) + bug_matrix_problems(t, state) + service_request_problems(t)
+
+
+SR_RE = re.compile(r"^SR-\d+$")
+
+
+def service_request(t: "Trail") -> dict[str, str]:
+    """The Intent's Service Request and squad from intent.md's front matter (v2.16, ADR-0019): sr, sr_title, sr_url
+    and squad, each "" when absent. A Child Intent takes its parent's where its own has none."""
+    meta, _ = frontmatter.parse(t.file("intent.md").read_text(encoding="utf-8")) if t.file("intent.md").is_file() \
+        else ({}, "")
+    out = {k: str(meta.get(k, "")).strip() for k in ("sr", "sr_title", "sr_url", "squad")}
+    parent = t.load().get("parent") if t.file("state.json").is_file() else None
+    if parent and not out["sr"]:
+        inherited = service_request(Trail(t.cfg, parent))
+        out = {k: out[k] or inherited[k] for k in out}
+    return out
+
+
+def service_request_problems(t: "Trail") -> list[str]:
+    path = t.file("intent.md")
+    meta, _ = frontmatter.parse(path.read_text(encoding="utf-8")) if path.is_file() else ({}, "")
+    sr = str(meta.get("sr", "")).strip()
+    if sr and not SR_RE.match(sr):
+        return [f"intent.md: sr {sr!r} is a Service Request number, SR- and digits, such as SR-1042"]
+    url = str(meta.get("sr_url", "")).strip()
+    if url and not url.startswith(("https://", "http://")):
+        return [f"intent.md: sr_url {url!r} must be a link"]
+    return []
 
 
 def _needs_enrichment(t: Trail, state: dict, by: str) -> list[str]:
@@ -1229,7 +1476,13 @@ def _broken_down(t: Trail, state: dict, by: str) -> list[str]:
 ROUND_RE = re.compile(r"^##\s+Round\b", re.M)
 AC_RE = re.compile(r"\bAC-(\d+)\b")
 CRITERION_RE = re.compile(r"^\s*(?:[-*]|\d+\.)\s+(?:\*\*|`)?AC-(\d+)\b", re.M)
-BREAKDOWN_COLUMNS = ("child", "title", "acceptance criteria", "depends on")
+BREAKDOWN_COLUMNS = ("child", "title", "acceptance criteria", "tasks", "min size", "depends on")
+# v2.17 (ADR-0020): a Child Intent must be worth its own loop. Below this many estimated Development Tasks it
+# needs a reason in Min size; the pair of too-large's "about ten".
+MIN_CHILD_TASKS = 3
+# Min size: why a child is big enough. A reason follows "release:" and "DEV:"; integration and data-store
+# need the parent to have fired that rule.
+MIN_SIZE_REASONS = {"ok": None, "integration": "new-integration", "data-store": "new-data-store", "release": None, "dev": None}
 RANGE_RE = re.compile(r"AC-\d+\s*(?:\.\.|–|—|-|to)\s*(?:AC-)?\d+")
 NO_DEPENDENCY = {"", "-", "–", "—", "none", "n/a"}
 
@@ -1262,7 +1515,7 @@ def _section(text: str, heading: str) -> str | None:
 
 
 MATRIX_COLUMNS = ("given", "when", "then", "refines", "origin")
-MATRIX_ORIGINS = ("source", "answer", "assumed", "design")
+MATRIX_ORIGINS = ("source", "answer", "assumed", "design", "code")  # code: a Test Backfill's (v2.13)
 EC_RE = re.compile(r"EC-\d+")
 
 
@@ -1320,6 +1573,8 @@ def matrix_problems(t: Trail) -> list[str]:
             problems.append(f"{ec} refines no acceptance criterion")
         problems += [f"{ec} refines {a}, which is not an acceptance criterion" for a in names if a not in acs]
         refined |= set(names)
+    from . import backfill as bf, supersede
+    problems += (bf.matrix_problems(t, t.load()) + supersede.matrix_problems(t, t.load())) if t.exists() else []
     return problems + [f"{a} is not refined by any Edge-Case Matrix row" for a in acs if a not in refined]
 
 
@@ -1334,12 +1589,14 @@ def _parse_breakdown(t: Trail) -> tuple[list[dict[str, Any]], list[str]]:
     cols = {_plain(name).lower(): i for i, name in enumerate(header)}
     missing = [c for c in BREAKDOWN_COLUMNS if c not in cols]
     if missing:
-        return [], [f"breakdown.md table is missing columns: {missing}"]
+        size = " (v2.17: Tasks is each child's estimated Development Tasks, Min size why it is worth its own loop)" \
+            if {"tasks", "min size"} & set(missing) else ""
+        return [], [f"breakdown.md table is missing columns: {missing}{size}"]
     out, problems = [], []
     for r in rows[rows.index(header) + 1:]:
         if not r or all(set(c) <= set("-: ") for c in r):
             continue  # the |---| separator
-        cell = lambda name: _plain(r[cols[name]]) if cols[name] < len(r) else ""  # noqa: E731
+        cell = lambda name: _plain(r[cols[name]]) if name in cols and cols[name] < len(r) else ""  # noqa: E731
         cid = cell("child")
         if not re.fullmatch(re.escape(t.id) + r"\.\d+", cid):
             problems.append(f"breakdown.md row {r[0]!r} is not a Child Intent of {t.id} (expected {t.id}.<n>)")
@@ -1355,9 +1612,33 @@ def _parse_breakdown(t: Trail) -> tuple[list[dict[str, Any]], list[str]]:
                 problems.append(f"{cid} depends on {token!r}, which is not a Child Intent of {t.id}")
             else:
                 deps.append(token)
+        tasks = cell("tasks")
+        if not tasks.isdigit():
+            problems.append(f"{cid}: Tasks {tasks!r} is not a whole number (the child's estimated Development Tasks)")
         out.append({"id": cid, "title": cell("title"), "acs": sorted(set(f"AC-{n}" for n in AC_RE.findall(acs_cell)),
-                    key=lambda a: int(a[3:])), "depends_on": deps})
+                    key=lambda a: int(a[3:])), "depends_on": deps, "tasks": int(tasks) if tasks.isdigit() else None,
+                    "lines": cell("~lines") or "–", "min_size": cell("min size")})
     return out, problems
+
+
+def min_size_problems(row: dict[str, Any], fired: list[str]) -> list[str]:
+    """v2.17 (ADR-0020): the child's Min size is readable, and a child below MIN_CHILD_TASKS says why it is still
+    worth its own loop: it does the parent's new integration or store, or releases apart (release: or DEV:)."""
+    cid, size = row["id"], row["min_size"]
+    kind, colon, reason = size.partition(":")
+    kind = kind.strip().lower()
+    if kind not in MIN_SIZE_REASONS or (colon and kind not in ("release", "dev")):
+        return [f"{cid}: Min size {size!r} is not one of ok, integration, data-store, release: <reason>, DEV: <reason>"]
+    if kind in ("release", "dev") and not reason.strip():
+        return [f"{cid}: Min size {size!r} needs a reason after the colon"]
+    rule = MIN_SIZE_REASONS[kind]
+    if rule and rule not in fired:
+        return [f"{cid}: Min size {size!r} needs {rule} to have fired for the parent (intent set --rule)"]
+    if kind == "ok" and row["tasks"] is not None and row["tasks"] < MIN_CHILD_TASKS:
+        return [f"{cid} has {row['tasks']} Development Tasks, below the minimum of {MIN_CHILD_TASKS} for its own loop: "
+                "put its acceptance criteria into the child that touches the same repos, or give Min size "
+                "integration, data-store, release: <reason> or DEV: <reason>"]
+    return []
 
 
 def breakdown_rows(t: Trail) -> list[dict[str, Any]]:
@@ -1373,6 +1654,7 @@ def breakdown_problems(t: Trail) -> list[str]:
         return problems
     if len(rows) < 2:
         problems.append("breakdown.md needs at least two Child Intents (one child means the Intent is Simple)")
+    fired = t.load().get("complexity_rules", []) if t.exists() else []
     seen: list[str] = []
     for n, row in enumerate(rows, start=1):
         if row["id"] != f"{t.id}.{n}":
@@ -1384,6 +1666,7 @@ def breakdown_problems(t: Trail) -> list[str]:
         later = [d for d in row["depends_on"] if d not in seen]
         if later:
             problems.append(f"{row['id']} may depend only on earlier Child Intents, not {later}")
+        problems += min_size_problems(row, fired)
         seen.append(row["id"])
     acs = parent_acs(t)
     if not acs:
@@ -1416,6 +1699,8 @@ def waiting_on(cfg: Config | None, state: dict[str, Any]) -> str:
     s = state["state"]
     current = (escalations.open_round(Trail(cfg, state["id"]).file(escalations.FILE))
                if s == "escalated" and cfg is not None and state.get("id") else None)
+    if current is not None and (state.get("escalation") or {}).get("decided"):  # v2.25
+        return f"design, which the reject decided: {state['escalation']['ask']} ({escalations.FILE}, round {current.n})"
     if current is not None:
         kind = escalation_kind(state)
         what = state["escalation"]["ask"] if state.get("escalation") else WAITING_ESCALATED.get(kind or "", "a decision")
@@ -1442,6 +1727,8 @@ def waiting_on(cfg: Config | None, state: dict[str, Any]) -> str:
     else:
         text = WAITING[s]
     trail = Trail(cfg, state["id"]) if cfg is not None and state.get("id") else None
+    if trail and s == "published":
+        text = _published_waiting(cfg, state) or text
     if trail and s == "solution-proposed":
         approval = state.get("last_review") == "pass" and not trail.changed_since_review(state)
         text = ("DEV approval of solution.md" if dev_must_approve(trail) else
@@ -1457,6 +1744,24 @@ def waiting_on(cfg: Config | None, state: dict[str, Any]) -> str:
         if deps:
             text += f" · builds after {', '.join(deps)} merge"
     return text
+
+
+def _published_waiting(cfg: Config, state: dict[str, Any]) -> str:
+    """A published Intent is done once its Intent Branch is in the workspace's Base Branch (v2.14): until then the
+    workspace pull request is still to open or to merge. "" when it has merged, or there is no branch to tell by."""
+    if not intentbranch.active(cfg):
+        return ""
+    ref = intentbranch.name_for(cfg, state)
+    if not gitutil.branch_exists(cfg.root, ref):
+        return ""
+    try:
+        start = intentbranch.start_point(cfg, fetch=False)
+    except FactoryError:
+        return ""
+    if intentbranch.merged(cfg, ref, state["id"], start):
+        return ""
+    # pr workspace records nothing, and a Test Backfill's workspace_pr is its first pull request, already merged
+    return f"the workspace pull request to merge ({ref} into {start.removeprefix('origin/')})"
 
 
 def cycle(state: dict[str, Any]) -> int:
@@ -1583,6 +1888,9 @@ def bug_problems(t: Trail, state: dict) -> list[str]:
     reproduces it: the first Edge-Case Matrix row (v2.8, ADR-0015)."""
     if state.get("kind") != "bug":
         return []
+    if state.get("backfill"):
+        from . import backfill as bf
+        return bf.bug_problems(t)
     problems = []
     cause = root_cause_text(t)
     if not cause:
@@ -1608,7 +1916,9 @@ def bug_problems(t: Trail, state: dict) -> list[str]:
 
 
 def _solution_proposed(t: Trail, state: dict, by: str) -> list[str]:
+    from . import supersede  # v2.14: design may add a Supersedes the DEV answered, and the plan now names the Apps
     return (_needs("solution.md")(t, state, by) + t.plan_problems() + bug_problems(t, state)
+            + supersede.matrix_problems(t, state) + supersede.reopen_problems(t, state)
             + reopen_problems(t, state) + change_history_problems(t, state))
 
 
@@ -1630,8 +1940,8 @@ def dev_must_approve(t: Trail) -> bool:
 
 def _solution_approved(t: Trail, state: dict, by: str) -> list[str]:
     problems = [] if state["last_review"] == "pass" else ["the last Technical Review must be 'pass'"]
-    if state["last_review"] == "pass" and state.get("reviewed_digest") != t.solution_digest():
-        problems.append("solution.md, plan.json or design/ changed after the last Technical Review; review it again")
+    if state["last_review"] == "pass" and not t.reviewed_unchanged(state):
+        problems.append("intent.md, solution.md, plan.json or design/ changed after the last Technical Review; review it again")
     reason = dev_approval_reason(t) if by != "dev" else ""
     if reason:
         problems.append(f"{reason}: the DEV must approve (--by dev)")
@@ -1646,7 +1956,9 @@ def _resume_build(t: Trail, state: dict, by: str) -> list[str]:
 
 
 def _in_review(t: Trail, state: dict, by: str) -> list[str]:
-    return _needs("review.md")(t, state, by) + change_history_problems(t, state)
+    from . import drafts, proof  # v2.24 (ADR-0026), v2.30 (ADR-0034)
+    return (_needs("review.md")(t, state, by) + proof.problems(t, state) + drafts.fill_problems(t, "review.md")
+            + change_history_problems(t, state))
 
 
 # (from, to): (guard, internal-only command name or "", needs DEV)
@@ -1680,16 +1992,41 @@ TRANSITIONS: dict[tuple[str, str], tuple[Guard | None, str, bool]] = {
 
 
 def all_intents(cfg: Config, archived: bool = True) -> list[dict[str, Any]]:
-    """Every Intent in the workspace, as of this checkout. An archived one (v2.7) is marked "archived": True, and
-    left out when `archived` is False."""
-    out = []
-    for base, mark in ((paths.intents_dir(cfg), False), (paths.archive_dir(cfg), True)):
-        if mark and not archived:
-            continue
-        for path in sorted(base.iterdir()) if base.is_dir() else []:
-            state = read_state(cfg, path / "state.json")
-            if state:
-                if mark:
-                    state["archived"] = True
-                out.append(state)
-    return out
+    """Every Intent in the workspace, as of this checkout, in every layout (v2.18). An archived one (v2.7) is marked
+    "archived": True, and left out when `archived` is False. Each carries its Epic as `epic_of` gives it, in
+    `epic` and `epic_recorded`: a Child Intent's is its parent's."""
+    found = []
+    for path in paths.all_trails(cfg):
+        state = read_state(cfg, path / "state.json")
+        if state:
+            if paths.archive_dir(cfg) in path.parents:
+                state["archived"] = True
+            found.append(state)
+    by_id = {s["id"]: s for s in found}
+    for s in found:
+        s["epic"], s["epic_recorded"] = epic_of(cfg, s, by_id)
+    return [s for s in found if archived or not s.get("archived")]
+
+
+def _top(cfg: Config, state: dict[str, Any], known: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The top-level Intent of `state`'s group: itself, or the parent of its parent."""
+    seen = {state["id"]}
+    while state.get("parent") and state["parent"] not in seen:
+        seen.add(state["parent"])
+        parent = (known or {}).get(state["parent"])
+        if parent is None:
+            t = Trail(cfg, state["parent"], anywhere=True)
+            if not t.exists():
+                break
+            parent = t.load()
+        state = parent
+    return state
+
+
+def epic_of(cfg: Config, state: dict[str, Any],
+            known: dict[str, dict[str, Any]] | None = None) -> tuple[dict[str, str] | None, bool]:
+    """The Intent's Epic (v2.18, ADR-0021), from its top-level Intent's state.json: a Child Intent takes its
+    parent's, and stores none of its own. The second value is False for a trail from before v2.18 whose Epic
+    hasn't been recorded yet; None with True is one Housekeeping recorded with no Epic."""
+    top = _top(cfg, state, known)
+    return top.get("epic"), "epic" in top

@@ -14,7 +14,12 @@ if TYPE_CHECKING:
     from .config import Config
 
 INTENTS = ".software-factory/intents"
-LEDGERS = ".software-factory/technical-record"
+LEDGERS = ".software-factory/sds"
+# Where the ledgers were before v2.16 (ADR-0019); a branch from then may still change them there.
+LEDGER_PATHS = (LEDGERS, ".software-factory/technical-record")
+# v2.16: the branches `publish review` and `publish release` record a Service Request's review or release on.
+# v2.16: a Service Request's review or release; v2.19: the pages of a parent's held Child Intents (ADR-0022)
+SDS_BRANCH_RE = re.compile(r"^chore/sds-(?P<sr>[A-Za-z0-9.-]+?)-(?:review|release-(?P<chn>[A-Z]{2,10}-?\d+)|publish)$")
 
 
 def _run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -201,21 +206,54 @@ def in_progress(cfg: "Config") -> list[dict[str, Any]]:
 
 
 def unmerged_publishes(cfg: "Config", start: str, iid: str = "") -> list[str]:
-    """Other Intents' branches whose Publish changed a Technical Record ledger that the Base Branch doesn't have yet:
+    """Other Intents' branches whose Publish changed an SDS ledger that the Base Branch doesn't have yet:
     publishing now would build on a ledger without their change. `iid`'s own branches (an earlier cycle) don't
     count."""
     out = []
     here = current(cfg)
     pat = pattern(cfg)
     for name, where in _refs(cfg):
+        ref = name if where == "local" else f"origin/{name}"
+        chore = SDS_BRANCH_RE.match(name)
+        if chore and name != here:  # v2.16: a review or release not merged yet
+            if _run(cfg.root, "diff", "--quiet", f"{start}...{ref}", "--", *LEDGER_PATHS).returncode == 1 \
+                    and not _recorded(cfg, ref, start):
+                out.append(name)
+            continue
         m = pat.match(name)
         if not m or name == here or name == base(cfg) or m.group("key") == iid:
             continue
-        ref = name if where == "local" else f"origin/{name}"
-        if _run(cfg.root, "diff", "--quiet", f"{start}...{ref}", "--", LEDGERS).returncode == 1 \
+        if _run(cfg.root, "diff", "--quiet", f"{start}...{ref}", "--", *LEDGER_PATHS).returncode == 1 \
                 and not merged(cfg, ref, m.group("key"), start):
             out.append(name)
     return sorted(set(out))
+
+
+def _recorded(cfg: "Config", ref: str, start: str) -> bool:
+    """Whether every review and release a chore/sds branch records, and every page it records (v2.19), is in the
+    Base Branch's ledgers already: the branch merged, by squash too."""
+    import json
+    listed = _run(cfg.root, "ls-tree", "--name-only", ref, f"{LEDGERS}/")
+    for path in [p for p in listed.stdout.split() if p.endswith(".json")]:
+        mine = _run(cfg.root, "show", f"{ref}:{path}")
+        theirs = _run(cfg.root, "show", f"{start}:{path}")
+        if mine.returncode != 0:
+            continue
+        if theirs.returncode != 0:
+            return False
+        pages = json.loads(theirs.stdout).get("pages", {}).get("confluence", {})
+        if any(pages.get(key, {}).get("id") != entry.get("id")
+               for key, entry in json.loads(mine.stdout).get("pages", {}).get("confluence", {}).items()):
+            return False
+        a = json.loads(mine.stdout).get("current", {}).get("service_requests", {})
+        b = json.loads(theirs.stdout).get("current", {}).get("service_requests", {})
+        for srid, entry in a.items():
+            other = b.get(srid, {})
+            if entry.get("review") and entry["review"] != other.get("review"):
+                return False
+            if any(r not in other.get("releases", []) for r in entry.get("releases", [])):
+                return False
+    return True
 
 
 def reopened_elsewhere(cfg: "Config", state: dict[str, Any]) -> str:
@@ -250,33 +288,37 @@ def merged(cfg: "Config", ref: str, iid: str, start: str) -> bool:
 
 def ready_to_merge(cfg: "Config", state: dict[str, Any], action: str) -> str:
     """Refuse `action` unless the Intent Branch contains the latest Base Branch, and no other Intent Branch has a
-    Technical Record ledger change the Base Branch lacks. Returns the start point."""
+    SDS ledger change (or a chore/sds-… branch of a review or release, v2.16) the Base Branch lacks. Returns the start point."""
     require(cfg, state)
     iid = state["id"]
     start = start_point(cfg)
     if not contains(cfg.root, start):
         raise FactoryError(
             f"{iid}: cannot {action}: the Intent Branch '{current(cfg)}' doesn't contain {start}. Rebase it first "
-            f"('git rebase {start}' in the workspace). Where a Technical Record ledger "
+            f"('git rebase {start}' in the workspace). Where an SDS ledger "
             f"({LEDGERS}/) conflicts, keep {start}'s copy ('git checkout --ours <file>' during the rebase): "
             f"'factoryctl publish plan {iid}' rebuilds it from the Trails")
     others = unmerged_publishes(cfg, start, iid)
     if others:
         raise FactoryError(
-            f"{iid}: cannot {action}: other Intent Branches changed a Technical Record ledger and aren't merged "
-            f"into {start} yet: {', '.join(others)}. Publish runs one Intent at a time: once they merge, rebase "
-            "and run this again")
+            f"{iid}: cannot {action}: other branches changed an SDS ledger and aren't merged "
+            f"into {start} yet: {', '.join(others)}. Publish runs one Intent at a time, and waits for a review or "
+            "release (chore/sds-…) to merge: once they merge, rebase and run this again")
     return start
 
 
 def state_at(cfg: "Config", ref: str, iid: str) -> dict[str, Any] | None:
-    """The Intent's state.json in commit `ref`, at the top level or archived there (v2.7), or None."""
+    """The Intent's state.json in commit `ref`, wherever its trail is there (v2.7, v2.18), or None."""
     import json
-    for folder in paths.git_paths(iid):
-        shown = _run(cfg.root, "show", f"{ref}:{folder}/state.json")
-        if shown.returncode == 0:
-            return json.loads(shown.stdout)
-    return None
+    folder = trails_at(cfg, ref).get(iid)
+    shown = _run(cfg.root, "show", f"{ref}:{folder}/state.json") if folder else None
+    return json.loads(shown.stdout) if shown is not None and shown.returncode == 0 else None
+
+
+def trails_at(cfg: "Config", ref: str) -> dict[str, str]:
+    """Every trail folder in commit `ref`, as a git path, by ID, in every layout (v2.18)."""
+    listed = _run(cfg.root, "ls-tree", "-r", "--name-only", ref, "--", paths.INTENTS)
+    return paths.trails_in_tree(listed.stdout.splitlines()) if listed.returncode == 0 else {}
 
 
 def checkout(cfg: "Config", iid: str, worktree: str | None = None) -> dict[str, Any]:
