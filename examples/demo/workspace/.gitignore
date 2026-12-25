@@ -1,2 +1,12 @@
 # Software Factory: KB caches are local working state (Intent Trails are committed)
 .software-factory/cache/
+# Attachments and Proof files stay out of git, as /factory init sets it up
+~$*
+.software-factory/intents/*/attachments/
+.software-factory/intents/_archive/*/attachments/
+.software-factory/intents/*/*/attachments/
+.software-factory/intents/_archive/*/*/attachments/
+.software-factory/intents/*/proofs/
+.software-factory/intents/_archive/*/proofs/
+.software-factory/intents/*/*/proofs/
+.software-factory/intents/_archive/*/*/proofs/

@@ -8,4 +8,4 @@ You see **only the diff**. You don't read the Intent, the solution or any other 
 
 **Report at least `min(floor(sqrt(kB)) + 1, 10)` findings**, where kB is the total size of the patch files in kilobytes, rounded down (so 1 for a diff under 1 kB, 3 for 4 kB, 10 for 81 kB or more). If you have fewer, look again: re-read the riskiest hunks line by line. If a finding is weak, say so and mark it advisory rather than inventing a problem.
 
-Inspect only; never run anything. Report findings in the shape in `README.md`, with severity as you judge it from the code alone.
+Inspect only; run nothing but the command that records your report. Report findings in the shape in `README.md`, with severity as you judge it from the code alone.

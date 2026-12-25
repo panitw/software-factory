@@ -14,7 +14,7 @@
 | PAY | pay-api | `get_payment` (`pay-api/src/pay/payments.py:5`) gains `reference`; new `payment_reference()`; OpenAPI response schema (`pay-api/api/openapi.json`) |
 | PAY | pay-config | none |
 
-Technical Record read: the root `published/PAY/index.md`; no generated pages yet, as nothing has been published to PAY. Risks: none; the change is additive to the response.
+SDS read: the root `published/PAY/index.md`; no generated pages yet, as nothing has been published to PAY. Risks: none; the change is additive to the response.
 
 ## Change history
 

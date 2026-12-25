@@ -15,4 +15,4 @@ You check that the change does what was approved, under any reading of it a reas
 5. Check that nothing in Out of scope was built.
 6. **After a Reopen:** check that the diff resolves the Reopen reason at the decision it names. A diff that leaves the reported problem possible is **blocking**.
 
-Inspect only; never run anything. Report findings in the shape in `README.md`.
+Inspect only; run nothing but the command that records your report. Report findings in the shape in `README.md`.

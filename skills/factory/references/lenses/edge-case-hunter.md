@@ -14,4 +14,4 @@ You trace paths. Your job is to find inputs and states the change doesn't handle
 
 **Then check the matrix:** for each row, does the code produce its Then for its Given and When? Report a row the code gets wrong as blocking. Report a case you traced that has no row as advisory, naming the input and what the code does.
 
-Inspect only; never run anything. Report findings in the shape in `README.md`, naming the triggering input in each.
+Inspect only; run nothing but the command that records your report. Report findings in the shape in `README.md`, naming the triggering input in each.

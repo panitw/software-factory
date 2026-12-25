@@ -6,7 +6,7 @@
 
 ## Root cause
 
-{{For a Bug only (v2.8); delete this section otherwise. Why the Bug happens, citing the code at fault as `repo/path:line`. The helper refuses the solution for a Bug without it.}}
+{{For a Bug only (v2.8); delete this section otherwise. Why the Bug happens, citing the code at fault as `repo/path:line`. The helper refuses the solution for a Bug without it. A Test Backfill of a Bug (v2.13) has `## Earlier fix` here instead: the Intent, pull request or commit that fixed it, and why the Bug happened. Its test passes on the current code.}}
 
 ## Changes per repo
 
@@ -20,6 +20,14 @@
 |---|---|---|
 | AC-1 | {{…}} | {{test name or kind, and the EC-n rows it covers}} |
 
+## Test levels
+
+{{When factory.toml has [e2e] (v2.12); delete this section otherwise.}} One row per Edge-Case Matrix row: the lowest level that proves it, and how much it matters (`../factory/references/test-design.md`). Unit tests live in the App repo. API tests live in the workspace's `tests/api/` and UI tests in its `tests/ui/`, the End-to-End Suite. A P0 row is also proven at API or UI level. Each API or UI row needs a Development Task on `workspace` that writes it. The DEV approves this table with the solution.
+
+| EC | Level | Priority | Why |
+|---|---|---|---|
+| EC-1 | {{Unit, API or UI}} | {{P0–P3}} | {{why this level is the lowest that proves it}} |
+
 ## Development Tasks
 
 The tasks themselves are in `plan.json` (`DT-1`, `DT-2`, …), ordered by dependency, each with its repos, files, action, rationale and the `AC-n` it serves. The DEV approves them with this solution, and build implements them as written.
@@ -27,6 +35,8 @@ The tasks themselves are in `plan.json` (`DT-1`, `DT-2`, …), ordered by depend
 | Task | Action | Serves |
 |---|---|---|
 | DT-1 | {{one line}} | AC-1 |
+
+A task that writes End-to-End Suite tests names the repo `workspace`, with files under `tests/api/` or `tests/ui/` (v2.12). plan.json then has `"workspace": {"paths": ["tests/api/**", …]}` next to `repos`.
 
 For a Bug, DT-1 is the regression test that reproduces it: in `plan.json` it has `"reproduces": ["EC-n"]`, the matrix rows with Origin `source` its test fails on before the fix.
 

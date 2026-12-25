@@ -6,7 +6,7 @@ written to. A file `design/mapping-<name>.md` holds one table whose first column
     | `request.body.amount` | `PAYMENT.amount` | more than 0 | AC-1 |
     | `response.body.at` | `computed: time of the response` | | |
 
-It describes the whole method as built. The AC column belongs to the Intent, so the method's path page leaves it out."""
+It describes the whole method as built. The AC column belongs to the Intent, so the method's page under 4.6 leaves it out."""
 from __future__ import annotations
 
 import re
@@ -100,3 +100,19 @@ def row_problems(name: str, rows: list[dict[str, str]], er: dict[str, set[str]] 
         problems.insert(0, f"{name}: {app} has no ER diagram to check its columns against: draw the whole App's "
                            f"er-{app}.mmd from the code (its first ER diagram), listing every column")
     return problems
+
+
+def changed(text: str) -> tuple[str, int, int] | None:
+    """v2.19: the Field table with only the rows an acceptance criterion names (the fields this Intent changed),
+    as Markdown with the AC column, and (rows kept, rows in all). None: the file has no Field table or no AC column."""
+    found = table(text)
+    if found is None:
+        return None
+    header, body = found
+    ac = next((i for i, h in enumerate(header) if _plain(h).lower() == "ac"), None)
+    if ac is None:
+        return None
+    kept = [r for r in body if _plain(r[ac]) not in ("", "-", "–")]
+    out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    out += ["| " + " | ".join(r[:len(header)]) + " |" for r in kept]
+    return "\n".join(out).replace("|  |", "| |"), len(kept), len(body)

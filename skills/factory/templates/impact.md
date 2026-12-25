@@ -14,9 +14,9 @@ The commit each repo was read at: after `git -C <repo> fetch origin <Base Branch
 |---|---|---|---|
 | {{APP}} | {{repo}} | {{write / read}} | {{what changes, or "none"}} |
 
-## Technical Record read
+## SDS read
 
-- {{APP}}: {{root page id and the pages read, or publish.local_dir/APP/}}, {{last change-log entry, or "no overview on the root: draft written to design/app-APP.md"}}
+- {{APP}}: {{root page id and the pages read (the root and the pages under 1. Overview; 4.2, 4.3, 4.4 and the paths touched under 4.6), or publish.local_dir/APP/ and its files read}}; {{the latest row of page 7, or "no Intent published to it yet: no 4.2–4.6 or 7 pages"}}; {{"overview read on the root", or "no overview on the root: draft written to design/app-APP.md"}}
 
 ## Existing behaviour this builds on
 

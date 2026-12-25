@@ -73,14 +73,16 @@ def crowded_warning(where: str, text: str) -> str:
             "put each option, and the proposal, on its own list item (references/writing-for-people.md)")
 
 
-def round_problems(path: Path, kind: str) -> list[str]:
+def round_problems(path: Path, kind: str, decided: bool = False) -> list[str]:
     """What keeps an AI-chosen escalation of `kind` from going ahead: its round, unanswered and last, must say
-    what happened in plain terms and what each role is asked."""
+    what happened in plain terms and what each role is asked. `decided` (v2.25): the DEV's reject already says what
+    to change, so the round says what was decided and asks nobody."""
     current = open_round(path)
     if current is None:
         n = len(rounds(path)) + 1
         return [f"write round {n} of {FILE} first ('## Round {n} · <date> · <stage> · {kind}'): what happened in plain "
-                f"terms under '### What happened', then a '### For <role>' section per role asked"]
+                f"terms under '### What happened', then " + ("'### What was decided'" if decided else
+                                                         "a '### For <role>' section per role asked")]
     where = f"round {current.n} of {FILE}"
     problems = []
     if current.kind != kind:
@@ -88,7 +90,13 @@ def round_problems(path: Path, kind: str) -> list[str]:
                         else f"{where}: end its heading with ' · {kind}'")
     if not current.section("What happened"):
         problems.append(f"{where} needs '### What happened': the situation in plain terms, for a reader who starts here")
-    if not current.roles():
+    if decided:
+        if not current.section("What was decided"):
+            problems.append(f"{where} needs '### What was decided': the reject's words, what changes, and what stays")
+        if current.roles():
+            problems.append(f"{where} asks {', '.join(current.roles())} a question, so the reject doesn't decide it: "
+                            "escalate without --decided")
+    elif not current.roles():
         problems.append(f"{where} needs a '### For <role>' section: the question for each role, with options")
     return problems
 
